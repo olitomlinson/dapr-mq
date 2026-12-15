@@ -1,6 +1,6 @@
 # Renew only the locks a handler is working on
 
-**Status:** proposed. Follows the KEDA load tests of 2026-10-18 (`examples/keda/test/load.sh`). It's
+**Status:** implemented (885589a8, 2026-10-18). Follows the KEDA load tests of 2026-10-18 (`examples/keda/test/load.sh`). It's
 related to [per-queue-ack-aggregator.md](../open/per-queue-ack-aggregator.md), which covers a different cost:
 acks, not renewals.
 
