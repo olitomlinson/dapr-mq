@@ -1,13 +1,13 @@
 # Message expiry
 
 **Status:** implemented, except the pubsub component (phase 3) and the shared topic blob parts, which wait on
-[large-payload-offload.md](large-payload-offload.md). Needed by that proposal's topic design (open question 2).
+[large-payload-offload.md](../open/large-payload-offload.md). Needed by that proposal's topic design (open question 2).
 
 ## Context
 
 A queued item lives until a consumer takes it. DaprMQ has TTLs on locks, session leases, idempotency
 markers and claim tokens, but not on messages
-([QueueActor.cs:78](../server/src/DaprMQ/QueueActor.cs#L78) holds only `ItemJson`, `Sequence` and
+([QueueActor.cs:78](../../server/src/DaprMQ/QueueActor.cs#L78) holds only `ItemJson`, `Sequence` and
 `DeliveryCount`). That has two costs:
 
 - **Producers can't say "worthless after X".** A price quote, a one-time code, or a notification that
@@ -55,7 +55,7 @@ expiry is today.
   [Dead-letter queue](#dead-letter-queue)).
 
 **gRPC field numbers.** `EnqueueItem` uses fields 1 to 4 today, and
-[scheduled-delivery.md](scheduled-delivery.md) also adds a field to it (`deliver_at`). Whichever of
+[scheduled-delivery.md](../open/scheduled-delivery.md) also adds a field to it (`deliver_at`). Whichever of
 the two lands first takes field 5 and the other takes 6; both proposals say so. The delivered-item
 messages gain new fields after their current last field:
 
@@ -72,7 +72,7 @@ the proto when each proposal is implemented, in case another change claims them 
 
 **HTTP sink post.** Each element of the JSON array the sink posts gains `expiryAt`, `expiryTtlSeconds`
 and, from a dead-letter queue, `originalExpiryTtlSeconds`, beside the existing `item`, `priority`,
-`lockId` and `lockExpiresAt` ([HttpSinkActor.cs](../server/src/DaprMQ/HttpSinkActor.cs)). They are
+`lockId` and `lockExpiresAt` ([HttpSinkActor.cs](../../server/src/DaprMQ/HttpSinkActor.cs)). They are
 body fields, not headers, because one post carries many items.
 
 **Every message-expiry name contains "expiry"** (`expiryTtlSeconds`, `expiryAt`, `ExpiryTtlSeconds`,
@@ -122,9 +122,9 @@ can acknowledge, extend, nack or dead-letter it normally, even past expiry, as A
 | Path | Behaviour |
 |---|---|
 | `Dequeue` / `DequeueLocked` (and everything built on them: consume streams, HTTP sink) | While popping the head, an expired item is removed and the pop continues. |
-| Lock expiry sweep ([QueueActor.cs:671](../server/src/DaprMQ/QueueActor.cs#L671)) | An expired item is removed instead of restored. |
+| Lock expiry sweep ([QueueActor.cs:671](../../server/src/DaprMQ/QueueActor.cs#L671)) | An expired item is removed instead of restored. |
 | `Nack` | An expired item is removed instead of restored. |
-| Session lease lapse ([QueueActor.cs:837](../server/src/DaprMQ/QueueActor.cs#L837)) | Expired items are removed instead of bulk-restored to the front. |
+| Session lease lapse ([QueueActor.cs:837](../../server/src/DaprMQ/QueueActor.cs#L837)) | Expired items are removed instead of bulk-restored to the front. |
 | `Acknowledge`, `ExtendLock`, `DeadLetter` | Unchanged. The consumer holds the item. |
 
 Removal happens in the same actor turn as the dequeue, staged and saved with the turn's one
@@ -148,7 +148,7 @@ A per-queue override can come later.
 - **Off (default):** the item is dropped, and the actor logs the count at Information level.
 - **On:** the item is dead-lettered. Every expired item a turn removes goes to `{id}-deadletter` in
   one `Enqueue` call, made before the local commit, as dead-lettering does today
-  ([QueueActor.cs:991](../server/src/DaprMQ/QueueActor.cs#L991)). A failure leaves the items in
+  ([QueueActor.cs:991](../../server/src/DaprMQ/QueueActor.cs#L991)). A failure leaves the items in
   place for the next turn, so an item may be dead-lettered twice but never lost. Each gets the
   dead-letter expiry described below, and a shared topic blob is copied as described there.
 - **Never from a dead-letter queue.** An expired item in a dead-letter queue is always dropped,
@@ -182,7 +182,7 @@ and is deleted at its own `reapAt`, so the dead-lettered item gets its own copy:
 3. Enqueue the item to the dead-letter queue, with an envelope pointing at the copy and `reapAt` set
    to the copy's deletion time.
 4. Commit locally, as dead-lettering does today
-   ([QueueActor.cs:991](../server/src/DaprMQ/QueueActor.cs#L991)).
+   ([QueueActor.cs:991](../../server/src/DaprMQ/QueueActor.cs#L991)).
 
 A crash at any step leaves at most a copy whose deletion is already scheduled, so nothing leaks. The
 original blob is left alone and is deleted on its own schedule.
@@ -199,7 +199,7 @@ original blob is left alone and is deleted on its own schedule.
 
 An item in a dead-letter queue can't move to another dead-letter queue under any circumstances. Today
 a dead-letter queue is an ordinary `QueueActor` whose id ends in `-deadletter`
-([QueueActor.cs:192](../server/src/DaprMQ/QueueActor.cs#L192)). Three paths can therefore create
+([QueueActor.cs:192](../../server/src/DaprMQ/QueueActor.cs#L192)). Three paths can therefore create
 `{id}-deadletter-deadletter`, and expiry would add a fourth. ASB doesn't allow dead-lettering from a
 dead-letter queue either.
 
@@ -218,7 +218,7 @@ trying to process. Without the cap a poison item can be redelivered repeatedly, 
 
 ### Offloaded payloads
 
-How expiry interacts with [large-payload offload](large-payload-offload.md):
+How expiry interacts with [large-payload offload](../open/large-payload-offload.md):
 
 - **Consumer-owned blobs** (plain queues, no `reapAt`): dropping an expired item schedules its blob's
   reap, the same as a plain dequeue does today. Otherwise the blob would leak.
@@ -335,7 +335,7 @@ expired items count towards depth until then.
    `pkg/runtime/subscription`). Expiry would then be applied twice, once by Dapr on the CloudEvent and
    once by DaprMQ. A `ttlInSeconds` below `DAPRMQ_MIN_EXPIRY_TTL_SECONDS` fails the publish with the
    API's 400, which the component returns as a publish error.
-4. **Docs:** [API_REFERENCE.md](../docs/API_REFERENCE.md), [ARCHITECTURE.md](../docs/ARCHITECTURE.md),
+4. **Docs:** [API_REFERENCE.md](../../docs/API_REFERENCE.md), [ARCHITECTURE.md](../../docs/ARCHITECTURE.md),
    and a line in `CLAUDE.md` Domain Knowledge.
 
 ## Decisions

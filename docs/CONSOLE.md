@@ -2,7 +2,7 @@
 
 A read-only web console for looking inside DaprMQ: which queues, dead-letter queues, topics and HTTP sinks exist, what
 is in them, and what is locked. It is served by `DaprMQ.Operator` when `CONSOLE_ENABLED` is set. The design is in
-[proposals/admin-console.md](../proposals/admin-console.md).
+[proposals/done/admin-console.md](../proposals/done/admin-console.md).
 
 ## Security
 

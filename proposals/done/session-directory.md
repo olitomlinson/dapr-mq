@@ -5,7 +5,7 @@ set of active sessions next to the session directory. This one puts the same ide
 directory itself.
 
 **Addresses:** directions 1 and 4 of
-[keda-sessions-depth-read-is-unbounded.md](../docs/issues/keda-sessions-depth-read-is-unbounded.md).
+[keda-sessions-depth-read-is-unbounded.md](../../docs/issues/keda-sessions-depth-read-is-unbounded.md).
 It makes directions 2, 3 and 6 unnecessary, and defers direction 5 (see
 [Why the directory isn't segmented](#why-the-directory-isnt-segmented)).
 
@@ -281,7 +281,7 @@ private async Task<bool> HasWorkAsync()
   from activation to the first non-empty save.
 - **Locked items count as work.** A session abandoned mid-consumption keeps its items in locks until
   the next lease restores them, so it has to stay claimable. This is the same `IsEmpty` rule the
-  sweep uses today ([SessionCoordinatorActor.cs:504-511](../server/src/DaprMQ/SessionCoordinatorActor.cs#L504-L511)).
+  sweep uses today ([SessionCoordinatorActor.cs:504-511](../../server/src/DaprMQ/SessionCoordinatorActor.cs#L504-L511)).
 - **No call back into the coordinator from its own calls.** The hook skips the direct
   `RegisterSession` after `SetSessionLease` and `ClearSessionLease`. Those come from the
   coordinator, which learns the session's state from them anyway, and calling back mid-turn would
@@ -571,7 +571,7 @@ as a slow backstop.
 #### What a session state read is
 
 It's the same read today's sweep and the lease-expiry path use:
-`IQueueActorStateReader.ReadSessionStateAsync` ([QueueActorStateReader.cs:88](../server/src/DaprMQ/QueueActorStateReader.cs#L88)).
+`IQueueActorStateReader.ReadSessionStateAsync` ([QueueActorStateReader.cs:88](../../server/src/DaprMQ/QueueActorStateReader.cs#L88)).
 
 1. **The coordinator calls its own worker's Dapr sidecar:**
    `GET /v1.0/actors/{QueueActorType}/{queueId}-session-{sessionId}/state/metadata`.

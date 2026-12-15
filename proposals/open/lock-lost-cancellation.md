@@ -5,10 +5,10 @@
 A handler has no way to know that its message's lock has gone.
 
 - **`Consume` (queue).** The handler's cancellation token is `_handlerCts.Token`
-  ([QueueConsumer.cs](../sdks/dotnet/src/DaprMQ.Client/QueueConsumer.cs)). It's cancelled only on
+  ([QueueConsumer.cs](../../sdks/dotnet/src/DaprMQ.Client/QueueConsumer.cs)). It's cancelled only on
   shutdown (`StopAsync`, or the drain timeout).
   - The server drops a lock from a stream in two places in `RenewDueLocksAsync`
-    ([DaprMQGrpcService.cs](../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs)):
+    ([DaprMQGrpcService.cs](../../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs)):
     - a lock it no longer renews has lapsed. Either `MaxAutoLockRenewalDuration` was reached, or the
       lock was never started under `RENEW_STARTED`.
     - an `ExtendLockBatch` outcome other than `EXTENDED`, such as `LOCK_NOT_FOUND` or `LOCK_EXPIRED`.

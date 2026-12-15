@@ -11,7 +11,7 @@ using GrpcService = DaprMQ.ApiServer.Grpc.DaprMQ;
 namespace DaprMQ.IntegrationTests.Tests;
 
 /// <summary>
-/// Per-message expiry over HTTP and gRPC (proposals/message-expiry.md). The test stack sets
+/// Per-message expiry over HTTP and gRPC (proposals/done/message-expiry.md). The test stack sets
 /// DAPRMQ_MIN_EXPIRY_TTL_SECONDS to 1 so an item can expire within a test.
 /// </summary>
 [Collection("Dapr Collection")]

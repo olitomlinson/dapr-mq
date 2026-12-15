@@ -1,7 +1,7 @@
 # Renew only the locks a handler is working on
 
 **Status:** proposed. Follows the KEDA load tests of 2026-10-18 (`examples/keda/test/load.sh`). It's
-related to [per-queue-ack-aggregator.md](per-queue-ack-aggregator.md), which covers a different cost:
+related to [per-queue-ack-aggregator.md](../open/per-queue-ack-aggregator.md), which covers a different cost:
 acks, not renewals.
 
 ## Context
@@ -10,11 +10,11 @@ acks, not renewals.
 
 A Consume stream keeps up to `prefetch_count` messages delivered and locked. Every `lock_ttl / 3`, it
 renews **every** delivered lock that hasn't been settled
-([DaprMQGrpcService.cs](../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs),
+([DaprMQGrpcService.cs](../../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs),
 `RenewLocksAsync`). That includes messages sitting in the client's buffer that no handler has picked
 up. The protocol documents this: "The server renews each outstanding lock every lock_ttl_seconds/3
 for as long as the stream stays open" (`ConsumeStart.lock_ttl_seconds` in
-[daprmq.proto](../server/src/DaprMQ.ApiServer/Protos/daprmq.proto)).
+[daprmq.proto](../../server/src/DaprMQ.ApiServer/Protos/daprmq.proto)).
 
 All five SDK `QueueConsumer`s default to `MaxActiveMessages = 100` (the window) and
 `MaxConcurrentHandlers = 0` (unlimited).

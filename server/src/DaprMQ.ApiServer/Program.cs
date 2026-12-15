@@ -62,7 +62,7 @@ builder.Services.AddCors(options =>
 // undelivered calls are retried for up to DELIVERY_RETRY_MAX_SECONDS (or the caller's shorter
 // daprmq-retry-timeout); a delivered call runs until the caller goes away, its own deadline
 // (daprmq-timeout / gRPC deadline), or the DELIVERY_ATTEMPT_MAX_SECONDS safety limit.
-// See proposals/readiness-and-retries.md, section 3.
+// See proposals/done/readiness-and-retries.md, section 3.
 builder.Services.AddSingleton(new DeliveryBudgetOptions
 {
     RetryMax = TimeSpan.FromSeconds(builder.Configuration.GetValue("DELIVERY_RETRY_MAX_SECONDS", 30)),
@@ -248,7 +248,7 @@ var lockConfig = new LockConfig
 };
 builder.Services.AddSingleton(lockConfig);
 
-// Message expiry (proposals/message-expiry.md). Validated here so a setting no request could satisfy
+// Message expiry (proposals/done/message-expiry.md). Validated here so a setting no request could satisfy
 // fails startup rather than every enqueue.
 var expiryConfig = new ExpiryConfig
 {
@@ -263,7 +263,7 @@ builder.Services.AddSingleton(expiryConfig);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<MessageExpiryStamper>();
 
-// Session directory timings (proposals/session-directory.md). Overridable mainly so tests can run
+// Session directory timings (proposals/done/session-directory.md). Overridable mainly so tests can run
 // the report/defer/evict cycle in seconds rather than minutes.
 var sessionDirectoryConfig = new SessionDirectoryConfig
 {
@@ -362,7 +362,7 @@ var healthChecks = builder.Services.AddHealthChecks()
 // "Can queue operations be served?" (daprmq.DaprMQ.operations, /health/operations), for monitoring
 // and clients that choose to wait. An instance hosting the queues answers from its own readiness; a
 // gateway asks its workers, under a tag readiness never includes, so a worker outage doesn't take
-// gateways out of rotation (proposals/readiness-and-retries.md, section 5).
+// gateways out of rotation (proposals/done/readiness-and-retries.md, section 5).
 var operationsTag = registerActors ? "ready" : "operations";
 if (!registerActors)
 {

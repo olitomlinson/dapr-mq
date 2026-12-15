@@ -9,7 +9,7 @@ namespace DaprMQ.ApiServer.Services;
 /// How a delivery failure (<see cref="ActorCallException"/>) reaches callers: UNAVAILABLE when the
 /// operation certainly didn't run, DELIVERY_UNKNOWN when it may have, each with a daprmq-delivery
 /// marker (REST header / gRPC trailer). Public names and messages never mention actors.
-/// See proposals/readiness-and-retries.md, section 2.
+/// See proposals/done/readiness-and-retries.md, section 2.
 /// </summary>
 public static class DeliveryFailures
 {

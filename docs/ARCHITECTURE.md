@@ -296,7 +296,7 @@ with the dead-letter period from that moment and keeps the producer's time to li
 
 ## Message expiry
 
-Every message expires (proposals/message-expiry.md). The API server validates the producer's time to live and stamps
+Every message expires (proposals/done/message-expiry.md). The API server validates the producer's time to live and stamps
 `ExpiryAt` (Unix seconds) and `ExpiryTtlSeconds` on the `EnqueueItem` once, using `DAPRMQ_DEFAULT_EXPIRY_TTL_SECONDS` (one
 year) when none is given; actors never compute either. Both are stored on the segment item and the lock, so they survive
 lock, restore, nack and dead-letter, and `TopicActor` forwards them unchanged so every subscriber's copy expires together.
@@ -388,7 +388,7 @@ across priorities. Locked items always count: they are out of the queue's `Count
 the next dequeue, so scaling consumers to zero over a fully locked queue would strand any lock a scaled-in pod left
 behind. Sessions mode: the number of the queue's sessions holding any ready or locked items, read as one key
 (`dir_summary.activeCount`) that the SessionCoordinatorActor keeps up to date from worker reports
-([proposals/session-directory.md](../proposals/session-directory.md)); no session is read.
+([proposals/done/session-directory.md](../proposals/done/session-directory.md)); no session is read.
 
 **Failure.** A failed read is gRPC `Unavailable`, never 0 - reporting 0 would scale consumers to zero during a DaprMQ
 outage. Configure the ScaledObject's `fallback` for what should happen instead.
@@ -407,7 +407,7 @@ Trigger fields and a full example: [examples/keda/consumer-scaledobject.yaml](..
 
 Queues are virtual actors that exist only by id, and Dapr actor state has no key enumeration, so nothing could list
 them. The catalog is a registry of queues, DLQs, topics and HTTP sinks, read by the admin console
-([proposals/admin-console.md](../proposals/admin-console.md)).
+([proposals/done/admin-console.md](../proposals/done/admin-console.md)).
 
 - **Shards.** 64 `CatalogActor` instances, `catalog-{n}`, where n is a stable FNV-1a hash of the entity id
   (`CatalogShards`). Each holds its entries in one `entries` key. It isn't segmented: nothing consumes from a head,
@@ -452,7 +452,7 @@ The workers serve the console's other reads the same way, from committed state a
 (`AdminReadEndpoints` / `AdminReadService`): queue detail, ready messages (walking `queue_{p}_seg_{n}` head to tail,
 including offloaded segments, which keep their key), locks (through the expiry-bucket or session lock index), sessions,
 topics, and blob payloads resolved from a named message or lock. Browsing loads whole segments, so it is paged (≤ 100)
-and never polled. See [proposals/admin-console.md](../proposals/admin-console.md#2-worker-read-only-admin-endpoints)
+and never polled. See [proposals/done/admin-console.md](../proposals/done/admin-console.md#2-worker-read-only-admin-endpoints)
 for the routes. The operator serves them to the browser as the admin console ([CONSOLE.md](CONSOLE.md)).
 
 ## Integration Patterns

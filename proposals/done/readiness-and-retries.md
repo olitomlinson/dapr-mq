@@ -103,13 +103,13 @@ classification is built from observed daprd behaviour (phase 0), and **when in d
 unknown**.
 
 Every actor invoker (Queue, Topic, HttpSink, SessionCoordinator, BlobReaper) runs its call through
-`ActorCall.RunAsync` ([ActorCall.cs](../server/src/DaprMQ.Interfaces/ActorCall.cs)). That classifies
+`ActorCall.RunAsync` ([ActorCall.cs](../../server/src/DaprMQ.Interfaces/ActorCall.cs)). That classifies
 transport and runtime failures with `ActorCallClassifier`, using the phase-0 table, and throws them
 as `ActorCallException` carrying the outcome. Failures inside the actor method itself
 (`ActorMethodInvocationException`, `ActorInvokeException`) and caller cancellation pass through
 unchanged. Each endpoint's catch-all gains one clause in front, which maps the exception with the
 shared helpers in
-[DeliveryFailures.cs](../server/src/DaprMQ.ApiServer/Services/DeliveryFailures.cs):
+[DeliveryFailures.cs](../../server/src/DaprMQ.ApiServer/Services/DeliveryFailures.cs):
 `DeliveryFailureResult` for REST, `DeliveryFailures.ToRpcException` for gRPC. Error bodies gain an
 optional `errorCode`, omitted when null.
 
@@ -158,8 +158,8 @@ How it's built:
   request in an async-local: by `DeliveryBudgetFilter` (REST, every controller action) and
   `DeliveryBudgetInterceptor` (gRPC unary calls). `ActorCall` retries only when a budget is present.
   Actor callbacks arrive as separate requests, so they never inherit one.
-  ([ActorCall.cs](../server/src/DaprMQ.Interfaces/ActorCall.cs),
-  [DeliveryBudgetSources.cs](../server/src/DaprMQ.ApiServer/Services/DeliveryBudgetSources.cs))
+  ([ActorCall.cs](../../server/src/DaprMQ.Interfaces/ActorCall.cs),
+  [DeliveryBudgetSources.cs](../../server/src/DaprMQ.ApiServer/Services/DeliveryBudgetSources.cs))
 - **Each attempt is bounded by the call deadline, or the safety limit** (phase-0 finding 4: not the
   actor client's 100 s default alone). An attempt cut off this way is reported as `DELIVERY_UNKNOWN`,
   because it may have reached the actor.
@@ -248,7 +248,7 @@ callers care about rather than how it's built: actors and workers are implementa
 - **An instance hosting the queues** (combined, or a worker) reports its own instance readiness:
   it serves the operations itself.
 - **A gateway asks its workers**, through Dapr service invocation rather than placement
-  ([OperationsHealthCheck.cs](../server/src/DaprMQ.ApiServer/Services/OperationsHealthCheck.cs)).
+  ([OperationsHealthCheck.cs](../../server/src/DaprMQ.ApiServer/Services/OperationsHealthCheck.cs)).
   It calls `GET /internal/operations-ready` through its own sidecar
   (`{DAPR_HTTP_ENDPOINT}/v1.0/invoke/{WORKER_APP_ID}/method/internal/operations-ready`). That route
   runs the worker's instance readiness and is mapped only where queues are hosted, so a gateway can
@@ -285,7 +285,7 @@ sidecar and would be circular.
 ## Phase 0 findings: what daprd 1.18.4 actually does
 
 Recorded on the split test stack by the opt-in diagnostic
-[ActorFailureCatalogue.cs](../server/tests/DaprMQ.IntegrationTests/Diagnostics/ActorFailureCatalogue.cs)
+[ActorFailureCatalogue.cs](../../server/tests/DaprMQ.IntegrationTests/Diagnostics/ActorFailureCatalogue.cs)
 (`DAPRMQ_FAILURE_CATALOGUE=<out.md> dotnet test --filter ActorFailureCatalogue`). Each row is what
 the gateway's actor proxy threw (`QueueController`'s catch-all logs it); the caller saw a `500` with
 the message in every failure case.

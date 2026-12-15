@@ -5,7 +5,7 @@ using DaprMQ.Interfaces;
 namespace DaprMQ.Tests;
 
 /// <summary>
-/// The phase-0 failure catalogue (proposals/readiness-and-retries.md, "Phase 0 findings"), one row
+/// The phase-0 failure catalogue (proposals/done/readiness-and-retries.md, "Phase 0 findings"), one row
 /// per observed daprd 1.18 failure. Only an exception proven never to have reached an actor is
 /// NotDelivered; anything else from the transport or runtime is Unknown.
 /// </summary>

@@ -1,4 +1,4 @@
-"""Message expiry (proposals/message-expiry.md): a time to live on enqueue, and each delivered
+"""Message expiry (proposals/done/message-expiry.md): a time to live on enqueue, and each delivered
 item's expiry_at, expiry_ttl_seconds and original_expiry_ttl_seconds."""
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 # Dropping the per-session lease reminders
 
 > **Status: proposed (2026-10-25).** It follows the segmented directory
-> ([session-directory-segments.md](session-directory-segments.md), #109). It's independent of
+> ([session-directory-segments.md](../done/session-directory-segments.md), #109). It's independent of
 > sharding the coordinator, and applies with or without it. Measurements are from kind (a laptop).
 
 With the directory segmented, one combined release-and-claim in the r20 10,000-session run takes
@@ -104,9 +104,9 @@ without the per-claim cost.
 
 ## Related work
 
-- [session-directory-segments.md](session-directory-segments.md): the change that made these calls
+- [session-directory-segments.md](../done/session-directory-segments.md): the change that made these calls
   the larger part of a claim.
-- [session-coordinator-sharding.md](session-coordinator-sharding.md): the other way to raise the
+- [session-coordinator-sharding.md](../done/session-coordinator-sharding.md): the other way to raise the
   coordinator's claim rate, by running more coordinators.
-- [async-session-registration.md](async-session-registration.md): the session actor's own
+- [async-session-registration.md](../done/async-session-registration.md): the session actor's own
   registration backstop reminder, which this doesn't touch.

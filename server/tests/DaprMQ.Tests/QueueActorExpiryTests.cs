@@ -6,7 +6,7 @@ using DaprMQ.Interfaces;
 namespace DaprMQ.Tests;
 
 /// <summary>
-/// Message expiry in QueueActor (proposals/message-expiry.md): an item waiting in the queue past its
+/// Message expiry in QueueActor (proposals/done/message-expiry.md): an item waiting in the queue past its
 /// ExpiryAt is never delivered, and is removed when a dequeue, lock sweep, nack or session lease lapse
 /// reaches it. A locked item belongs to its consumer until it would go back into the queue.
 /// </summary>

@@ -6,7 +6,7 @@ using DaprMQ.IntegrationTests.Fixtures;
 namespace DaprMQ.IntegrationTests.Diagnostics;
 
 /// <summary>
-/// Phase 0 of proposals/readiness-and-retries.md: causes each actor-call failure mode on a split
+/// Phase 0 of proposals/done/readiness-and-retries.md: causes each actor-call failure mode on a split
 /// stack and records what the caller sees and what the gateway logged, so failures can be
 /// classified as not-delivered / unknown from observed daprd behaviour, not assumptions.
 ///

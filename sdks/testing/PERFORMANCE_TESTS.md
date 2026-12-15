@@ -122,7 +122,7 @@ consumer, so the wall clock includes publishing.
 
 This is the plain-queue counterpart of `P-04`, and the stream-based counterpart of `P-03`'s
 `dequeueLocked` loop: the profiles mirror the handler times measured when the `Consume` stream was
-introduced ([proposals/continuous-receive.md](../../proposals/continuous-receive.md#results)).
+introduced ([proposals/done/continuous-receive.md](../../proposals/done/continuous-receive.md#results)).
 
 | Profile | Scale | Messages | Settle | Consumer | Other |
 |---|---|---|---|---|---|

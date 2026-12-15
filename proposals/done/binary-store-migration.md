@@ -10,13 +10,13 @@
 ## Context
 
 `POST /queue/{id}/enqueue-object` puts large payloads in object storage, through
-`IObjectStore` → [DaprBindingObjectStore.cs](server/src/DaprMQ.ApiServer/Services/DaprBindingObjectStore.cs)
+`IObjectStore` → [DaprBindingObjectStore.cs](../../server/src/DaprMQ.ApiServer/Services/DaprBindingObjectStore.cs)
 (Dapr output bindings `create`/`get`/`delete`). Problems with this today:
-- **Fully buffered.** Upload copies `Request.Body` into a `MemoryStream`, and download does `response.Data.ToArray()`. daprd buffers too, so the payload size is capped by `-max-body-size 16Mi` ([docker-compose.yml:115](docker-compose.yml#L115)).
+- **Fully buffered.** Upload copies `Request.Body` into a `MemoryStream`, and download does `response.Data.ToArray()`. daprd buffers too, so the payload size is capped by `-max-body-size 16Mi` ([docker-compose.yml:115](../../docker-compose.yml#L115)).
 - **Per-binding hacks.** The same key is set under three metadata names (`fileName`/`blobName`/`key`), and each binding reports errors in its own shape.
 - **localstorage needs a shared volume.** That forces an RWX PVC in k8s and a bind-mounted directory in every compose, test and SDK stack.
 
-The README already lists this as a pending item ([README.md:162](README.md#L162)).
+The README already lists this as a pending item ([README.md:162](../../README.md#L162)).
 
 **What the Binary Store offers (alpha, `v1.0-alpha1`):**
 - gRPC calls: client-streaming `SetBinaryFileAlpha1` (with an `overwrite` flag), server-streaming `GetBinaryFileAlpha1`, and unary `DeleteBinaryFileAlpha1`.
@@ -36,14 +36,14 @@ The README already lists this as a pending item ([README.md:162](README.md#L162)
 
 ## Approach
 
-`IObjectStore` ([IObjectStore.cs](server/src/DaprMQ.Interfaces/IObjectStore.cs)) is the only place that touches storage. `QueueController`, `BlobReaperActor`, `AdminReadService`, claim tokens, the reaper TTLs and every client SDK stay as they are. Replace the single implementation.
+`IObjectStore` ([IObjectStore.cs](../../server/src/DaprMQ.Interfaces/IObjectStore.cs)) is the only place that touches storage. `QueueController`, `BlobReaperActor`, `AdminReadService`, claim tokens, the reaper TTLs and every client SDK stay as they are. Replace the single implementation.
 
 ### 1. Packages and versions
 - Set `DaprActorsSdkVersion` to `1.19.x` in the three csproj files, plus the hard-coded `Dapr.AspNetCore` and `Dapr.Testcontainers` pins.
-- Add `Dapr.BinaryStore` to [DaprMQ.ApiServer.csproj](server/src/DaprMQ.ApiServer/DaprMQ.ApiServer.csproj).
+- Add `Dapr.BinaryStore` to [DaprMQ.ApiServer.csproj](../../server/src/DaprMQ.ApiServer/DaprMQ.ApiServer.csproj).
 - Runtime 1.19.x everywhere:
   - `.env` (daprd, placement, scheduler)
-  - [DaprTestEnvironment.cs](server/tests/DaprMQ.IntegrationTests/Infrastructure/DaprTestEnvironment.cs) (4 pins)
+  - [DaprTestEnvironment.cs](../../server/tests/DaprMQ.IntegrationTests/Infrastructure/DaprTestEnvironment.cs) (4 pins)
   - SDK integration stacks: go `main_test.go`, python `stack.py`, ts `daprmqServer.ts`, java `DaprMQServer.java`, `sdks/testing/INTEGRATION_TESTS.md`
   - `site/index.html`
 
@@ -56,7 +56,7 @@ To make it testable, put a thin internal seam over `DaprBinaryStoreClient`, or m
 
 Delete `DaprBindingObjectStore.cs` and `DaprBindingObjectStoreTests.cs`.
 
-### 3. Config and wiring ([Program.cs:195-202](server/src/DaprMQ.ApiServer/Program.cs#L195-L202))
+### 3. Config and wiring ([Program.cs:195-202](../../server/src/DaprMQ.ApiServer/Program.cs#L195-L202))
 - `builder.Services.AddDaprBinaryStoreClient()`, then register `IObjectStore` → `DaprBinaryStoreObjectStore`.
 - `ObjectStoreConfig`: replace `BindingName` with `StoreName`, read from `DAPRMQ_BLOB_STORE_NAME` (default `daprmq-blobstore`).
 - **Drop `DAPRMQ_BLOB_GLOBAL_PREFIX` / `GlobalPrefix`.** The component's `prefix` metadata does the same job on every backend.
@@ -84,10 +84,10 @@ Delete `DaprBindingObjectStore.cs` and `DaprBindingObjectStoreTests.cs`.
   scopes: [daprmq-service, daprmq-gateway]
   ```
   Check the exact Azurite endpoint form (with or without the account path segment) against the GA component.
-- **docker-compose:** Azurite already exists at [docker-compose.yml:497](docker-compose.yml#L497). Remove the `blobstore-data` mounts (4 sidecars) and the `DAPRMQ_BLOB_BINDING_NAME` override in `.env`.
+- **docker-compose:** Azurite already exists at [docker-compose.yml:497](../../docker-compose.yml#L497). Remove the `blobstore-data` mounts (4 sidecars) and the `DAPRMQ_BLOB_BINDING_NAME` override in `.env`.
 - **Server integration tests:** start an Azurite Testcontainer on the test network in `DaprTestEnvironment`, swap the component, and drop `BlobStoreDirectory` and the `/tmp/blobstore` mounts.
 - **SDK integration stacks** (go, py, ts, java, dotnet tests and perf): none of these SDKs touch large objects. Delete the component and the `/tmp/blobstore` mount; no Azurite needed. Without the component daprd still starts, and only `enqueue-object` would fail.
-- **Helm** ([values.yaml:161-194](helm/values.yaml#L161-L194)):
+- **Helm** ([values.yaml:161-194](../../helm/values.yaml#L161-L194)):
   - Remove `localStorage.*`, `globalPrefix`, and the `dapr.io/volume-mounts` blocks in `deployment-{gateway,worker}.yaml`.
   - Rename `bindingName` → `storeName` and update the env mapping.
   - Rewrite `helm-components/objectstore-k8s.yaml` as a `binarystore.azure.blobstorage` example that reads the connection string from a secret, with an s3 variant in comments.
@@ -102,12 +102,12 @@ Delete `DaprBindingObjectStore.cs` and `DaprBindingObjectStoreTests.cs`.
   - other errors propagate
 - Controller: 404 on a missing blob; 413/507 passthrough; `DAPRMQ_OBJECT_MAX_BYTES` enforced.
 - `BlobReaperActorTests`: delete of a missing blob → stop reaping, no retry. This may already pass with the store swallowing NotFound; add it as a regression test.
-- Integration [LargeObjectTests.cs](server/tests/DaprMQ.IntegrationTests/Tests/LargeObjectTests.cs):
+- Integration [LargeObjectTests.cs](../../server/tests/DaprMQ.IntegrationTests/Tests/LargeObjectTests.cs):
   - Replace the filesystem assertions (`Directory.GetFiles`) with Azurite checks. Either use `Azure.Storage.Blobs` as a test-only package, or call the sidecar's `GET /v1.0-alpha1/binarystore/daprmq-blobstore/{key}` and expect 404.
   - Add a round trip **larger than 16 MiB** to prove streaming works.
 
 ### 7. Docs
-- [API_REFERENCE.md:70-167](docs/API_REFERENCE.md#L70-L167): new 404/413/507 behaviour, size cap env var, and the component type.
+- [API_REFERENCE.md:70-167](../../docs/API_REFERENCE.md#L70-L167): new 404/413/507 behaviour, size cap env var, and the component type.
 - README: mark "Optimised large message support" done.
 - ARCHITECTURE: the object store section.
 - Helm README.

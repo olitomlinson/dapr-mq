@@ -12,10 +12,10 @@ and batches their acks. When the stream closes, it returns unsettled messages st
 the Dapr pub/sub component it handled messages 3 to 9 times faster than polling `DequeueLocked`.
 
 Today only the Go SDK exposes it (`Client.Consume` returning a `QueueStream`;
-[sdks/go/queue_stream.go](../sdks/go/queue_stream.go)). Every SDK has a managed
+[sdks/go/queue_stream.go](../../sdks/go/queue_stream.go)). Every SDK has a managed
 `SessionQueueConsumer` for session queues, built on `ConsumeSession`, but none has one for plain
 queues. Plain-queue consumers are loops users write around `DequeueLocked`, for example
-[examples/python/consumer/scenarios.py](../examples/python/consumer/scenarios.py) and
+[examples/python/consumer/scenarios.py](../../examples/python/consumer/scenarios.py) and
 `examples/typescript/consumer/src/scenarios.ts`.
 
 **Decision: the stream becomes the recommended way to run a long-lived consumer, and the REST
@@ -60,7 +60,7 @@ Record results under a Results section in this file.
 ### Step 1: `Consume` in .NET, Python, TypeScript and Java
 
 Mirror the Go API (`Client.Consume`, `QueueStream`, `QueueDelivery`, `ConsumeOptions`;
-[sdks/go/queue_stream.go](../sdks/go/queue_stream.go), [sdks/go/types.go](../sdks/go/types.go)) in
+[sdks/go/queue_stream.go](../../sdks/go/queue_stream.go), [sdks/go/types.go](../../sdks/go/types.go)) in
 each language's idiom, next to its existing `ConsumeSession`.
 
 - **Options:**
@@ -89,13 +89,13 @@ Where each SDK keeps its session stream, and how it gets the proto:
 
 **Tests:**
 - Unit tests against each SDK's existing fake for `ConsumeSession`.
-- Integration tests for QS-01 to QS-04 in [sdks/testing/INTEGRATION_TESTS.md](../sdks/testing/INTEGRATION_TESTS.md); tick each SDK's column as it passes.
+- Integration tests for QS-01 to QS-04 in [sdks/testing/INTEGRATION_TESTS.md](../../sdks/testing/INTEGRATION_TESTS.md); tick each SDK's column as it passes.
 - The Go tests in `sdks/go/integration/queue_stream_test.go` are the reference.
 
 ### Step 2: managed `QueueConsumer` in all five SDKs
 
 A handler-based consume loop over `Consume`, shaped like each SDK's `SessionQueueConsumer` (Go:
-[sdks/go/session_queue_consumer.go](../sdks/go/session_queue_consumer.go)).
+[sdks/go/session_queue_consumer.go](../../sdks/go/session_queue_consumer.go)).
 
 Options:
 
@@ -125,7 +125,7 @@ Behaviour, matching the Dapr component's stream mode (`serveStream` in component
 
   This is the same half-close-not-cancel rule the session consumers follow (K-09).
 
-New matrix rows in [INTEGRATION_TESTS.md](../sdks/testing/INTEGRATION_TESTS.md):
+New matrix rows in [INTEGRATION_TESTS.md](../../sdks/testing/INTEGRATION_TESTS.md):
 
 | ID | Capability |
 | --- | --- |
@@ -141,10 +141,10 @@ New matrix rows in [INTEGRATION_TESTS.md](../sdks/testing/INTEGRATION_TESTS.md):
 - Move the long-running example consumers (`examples/*/consumer`) to `QueueConsumer`, keeping any
   scenario that exists to demonstrate `DequeueLocked`.
 - Leave the KEDA ScaledJob example on `DequeueLocked` and say why in its README.
-- [docs/CLIENT_SDK.md](../docs/CLIENT_SDK.md): add `consume` and `QueueConsumer` to the shared
+- [docs/CLIENT_SDK.md](../../docs/CLIENT_SDK.md): add `consume` and `QueueConsumer` to the shared
   shape, with a short "which to use" note covering the cases in Context.
 - Each SDK's own doc: add a Consume section, as
-  [sdks/go/docs/CLIENT_SDK.md](../sdks/go/docs/CLIENT_SDK.md) has.
+  [sdks/go/docs/CLIENT_SDK.md](../../sdks/go/docs/CLIENT_SDK.md) has.
 
 ## Order and checks
 

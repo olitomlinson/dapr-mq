@@ -8,7 +8,7 @@
 ## Context
 
 When a session actor makes its first call with work in an activation, it registers itself with
-the queue's `SessionCoordinatorActor` from inside its own turn ([QueueActor.cs](../server/src/DaprMQ/QueueActor.cs),
+the queue's `SessionCoordinatorActor` from inside its own turn ([QueueActor.cs](../../server/src/DaprMQ/QueueActor.cs),
 `AfterActorMethodAsync`). The enqueue that caused the call doesn't return until the registration
 does. That makes a new session claimable the moment its first enqueue returns. It also makes every
 publisher wait on the coordinator, which runs one turn at a time for the whole queue.

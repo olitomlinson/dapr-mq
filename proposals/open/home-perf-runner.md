@@ -2,8 +2,8 @@
 
 ## Context
 
-The perf workflows ([perf.yml](../.github/workflows/perf.yml),
-[perf-extreme.yml](../.github/workflows/perf-extreme.yml)) run on GitHub-hosted `ubuntu-latest`
+The perf workflows ([perf.yml](../../.github/workflows/perf.yml),
+[perf-extreme.yml](../../.github/workflows/perf-extreme.yml)) run on GitHub-hosted `ubuntu-latest`
 runners. Each job gets its own fresh 4-vCPU VM, so jobs never compete with each other. The VMs
 themselves are the problem:
 

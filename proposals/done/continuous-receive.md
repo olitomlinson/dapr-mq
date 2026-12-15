@@ -24,7 +24,7 @@ to that credit, and settling a message on the same link frees credit for the nex
 DaprMQ already has that model, but only for sessions. `ConsumeSession` is a bidirectional gRPC
 stream: the client opens it with a prefetch window, the server streams deliveries, the client sends
 Ack, Nack and DeadLetter frames back on the stream, and since
-[ADR 0001](../docs/ADR/0001-consume-session-ack-driven-prefetch-refill.md) the server refills the
+[ADR 0001](../../docs/ADR/0001-consume-session-ack-driven-prefetch-refill.md) the server refills the
 window when acks bring it down to half. Moving the component's polling to the existing unary gRPC
 `DequeueLocked` would save JSON encoding but keep every round trip, so it is not proposed.
 
@@ -172,7 +172,7 @@ when a tick runs past `lockRenewalInterval`.
 
 ## Related work
 
-- [ADR 0001](../docs/ADR/0001-consume-session-ack-driven-prefetch-refill.md): the refill-on-settle
+- [ADR 0001](../../docs/ADR/0001-consume-session-ack-driven-prefetch-refill.md): the refill-on-settle
   rule this stream reuses.
 - Retry pacing (`maxRetriableErrorsPerSec`), above: a prerequisite.
 - Notify-on-enqueue from the queue actor: removes the remaining idle poll for both `Consume` and

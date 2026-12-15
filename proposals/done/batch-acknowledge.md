@@ -7,7 +7,7 @@
 
 An acknowledge settles exactly one lock, end to end. The REST body is `{ "lockId": … }`, the gRPC
 `AcknowledgeRequest` has one `lock_id`, and `QueueActor.Acknowledge`
-([QueueActor.cs](../server/src/DaprMQ/QueueActor.cs), `Acknowledge(AcknowledgeRequest)`) takes one.
+([QueueActor.cs](../../server/src/DaprMQ/QueueActor.cs), `Acknowledge(AcknowledgeRequest)`) takes one.
 A consumer that dequeues 1,000 locked items in one call (bulk dequeue allows up to 1,000) must make
 1,000 separate acknowledge calls to settle them.
 
@@ -135,7 +135,7 @@ actor per batch. Out of scope for the first version (open question 2).
    per batch, `LockCount` decremented by the settled count, session index rewritten once, blob reaping
    for offloaded payloads only, single `Acknowledge` delegating with unchanged results.
 4. **SDKs:** unit tests per SDK (result mapping, automatic retry of an unknown batch), and new rows in
-   the SDK integration matrix ([INTEGRATION_TESTS.md](../sdks/testing/INTEGRATION_TESTS.md)) for all
+   the SDK integration matrix ([INTEGRATION_TESTS.md](../../sdks/testing/INTEGRATION_TESTS.md)) for all
    four SDKs.
 
 ## Phases

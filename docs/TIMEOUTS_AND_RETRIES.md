@@ -2,7 +2,7 @@
 
 ## The short version
 
-A DaprMQ SDK call waits through a short outage for up to 30 seconds, then fails with an error that tells you whether the operation happened. This guide is for application developers using the .NET, Python, TypeScript, Java or Go SDK. It describes the retry and readiness behaviour from [proposals/readiness-and-retries.md](../proposals/readiness-and-retries.md); the contract every SDK implements is [sdks/testing/RETRIES_AND_READINESS.md](../sdks/testing/RETRIES_AND_READINESS.md).
+A DaprMQ SDK call waits through a short outage for up to 30 seconds, then fails with an error that tells you whether the operation happened. This guide is for application developers using the .NET, Python, TypeScript, Java or Go SDK. It describes the retry and readiness behaviour from [proposals/done/readiness-and-retries.md](../proposals/done/readiness-and-retries.md); the contract every SDK implements is [sdks/testing/RETRIES_AND_READINESS.md](../sdks/testing/RETRIES_AND_READINESS.md).
 
 The rules to program for:
 

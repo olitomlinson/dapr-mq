@@ -20,7 +20,7 @@ Every session of a queue converges on one `SessionCoordinatorActor`. It does two
    (`RenewSessionLease`) and ends it (`ReleaseSession` → `ClearSessionLease`, or the reminder).
 
 The second job doesn't need to be central, and it's the expensive one. In one coordinator turn,
-`RenewSessionLease` ([SessionCoordinatorActor.cs](../server/src/DaprMQ/SessionCoordinatorActor.cs)) does:
+`RenewSessionLease` ([SessionCoordinatorActor.cs](../../server/src/DaprMQ/SessionCoordinatorActor.cs)) does:
 
 - a state read of `session-lock_{id}`
 - a cross-actor `SetSessionLease`, which is itself a lock sweep and a save on the session actor
@@ -32,7 +32,7 @@ That's about five round trips, two of them to the scheduler. `AcceptSession` and
 have similar work inside them.
 
 Renewals scale with active streams × time, not with sessions. `ConsumeSession` renews every
-`leaseSeconds / 2` inside its delivery loop ([DaprMQGrpcService.cs](../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs)),
+`leaseSeconds / 2` inside its delivery loop ([DaprMQGrpcService.cs](../../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs)),
 so a stream delivers nothing while its renewal waits.
 
 ### What the session throughput test measured
@@ -112,7 +112,7 @@ own actor without changing the protocol below.
 
 ### Call direction
 
-Reentrancy is off ([ADR 0003](../docs/ADR/0003-disable-actor-reentrancy.md)), so no call chain may
+Reentrancy is off ([ADR 0003](../../docs/ADR/0003-disable-actor-reentrancy.md)), so no call chain may
 re-enter an actor:
 
 - **The coordinator never awaits a session actor inside a turn.** Today's claim, renewal and release
@@ -165,7 +165,7 @@ sequenceDiagram
   claim does today.
 - **Only a gateway that crashed mid-claim waits for the window.** A `Reserved` entry older than
   `Until` is treated as a lapsed lease. The eviction pass already pushes "Active, not queued, lease
-  lapsed" entries back onto the `ReadyQueue` ([session-directory.md](session-directory.md)), so
+  lapsed" entries back onto the `ReadyQueue` ([session-directory.md](../done/session-directory.md)), so
   recovery takes `GrantWindow` plus up to one `EvictionPeriod` (30s).
 - The public API is unchanged. `AcceptSession` (REST and gRPC) still returns
   `sessionId, leaseId, leaseExpiresAt`. The gateway makes the two calls behind it.
