@@ -1,7 +1,7 @@
 namespace DaprMQ.Interfaces;
 
 /// <summary>
-/// Broker-wide message expiry settings (proposals/message-expiry.md). Every message gets an expiry:
+/// Broker-wide message expiry settings (proposals/done/message-expiry.md). Every message gets an expiry:
 /// the producer's time to live, or DefaultExpiryTtlSeconds. Expired items are removed lazily, when a
 /// dequeue reaches them; there is no background sweep.
 /// </summary>

@@ -9,7 +9,7 @@ namespace DaprMQ.Tests;
 /// <summary>
 /// A gateway's "daprmq.DaprMQ.operations" signal: can any worker serve queue operations? Asked
 /// through the gateway's own sidecar (Dapr service invocation reaches one worker per call), so any
-/// success proves it. Never part of the gateway's readiness (proposals/readiness-and-retries.md, section 5).
+/// success proves it. Never part of the gateway's readiness (proposals/done/readiness-and-retries.md, section 5).
 /// </summary>
 public class OperationsHealthCheckTests
 {

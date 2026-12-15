@@ -12,7 +12,7 @@ namespace DaprMQ.IntegrationTests.Tests;
 /// <summary>
 /// With no worker reachable, a gateway's actor call is certainly not delivered: the gateway retries
 /// it within the caller's deadline (section 3), and if no worker returns in time, says so (section 2)
-/// instead of a 500 that looks like a bug. See proposals/readiness-and-retries.md.
+/// instead of a 500 that looks like a bug. See proposals/done/readiness-and-retries.md.
 /// </summary>
 [Collection("Dapr Split Topology Collection")]
 public class WorkerOutageTests(SplitTopologyFixture fixture)

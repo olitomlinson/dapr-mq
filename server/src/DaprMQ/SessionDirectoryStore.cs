@@ -17,7 +17,7 @@ public record ReadyMeta
 /// <summary>
 /// The SessionCoordinatorActor's state keys. The directory is split into fixed hash buckets and the
 /// ReadyQueue into FIFO segments, so a turn writes only the few small keys it changed rather than
-/// every session (proposals/session-directory-segments.md).
+/// every session (proposals/done/session-directory-segments.md).
 /// </summary>
 public static class SessionDirectoryKeys
 {

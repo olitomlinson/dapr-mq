@@ -9,7 +9,7 @@
 ## Context
 
 Every session of a queue goes through one `SessionCoordinatorActor`, whose id is the queue id. One
-actor runs one call at a time (reentrancy is off, [ADR 0003](../docs/ADR/0003-disable-actor-reentrancy.md)),
+actor runs one call at a time (reentrancy is off, [ADR 0003](../../docs/ADR/0003-disable-actor-reentrancy.md)),
 so every one of these waits for the same turn:
 
 | Call | Caller | Per session |
@@ -114,7 +114,7 @@ Do both, cheapest first. Phase 1 makes every shard of phase 2 cheaper too.
    throughput didn't move (575 msg/s, against 524–580 at 30s): renewals had already become cheap
    (item 4). Doubling the time before a crashed consumer's session is taken over isn't worth it.
    Moving renewals off the coordinator entirely is
-   [session-lease-on-session-actor.md](session-lease-on-session-actor.md), which stays deferred.
+   [session-lease-on-session-actor.md](../open/session-lease-on-session-actor.md), which stays deferred.
 4. **Renewals leave the lease reminder alone** (built). The reminder re-arms itself for the time left
    when it fires on a renewed lease. A renewal drops from 42 ms to 9–13 ms, and scheduler calls halve.
 
@@ -238,7 +238,7 @@ those 21.5 ms is now mostly waiting on other services:
 | The save | Postgres | 5.1 ms |
 
 The remaining per-claim cost has its own proposal, separate from sharding:
-[drop-lease-reminders.md](drop-lease-reminders.md) removes the two lease-reminder calls from every
+[drop-lease-reminders.md](../open/drop-lease-reminders.md) removes the two lease-reminder calls from every
 claim.
 
 ### Phase 2: shard the coordinator
@@ -380,7 +380,7 @@ where random moves would spread them out. So the two moves are kept separate:
 | Only phase 1 | It's bounded at about 2×; a queue of short sessions stays capped at ~100 msg/s |
 | Only sharding | It works, but every shard still spends half its turns on empty accepts and renewals, and empty accepts multiply by N |
 | Shorter turns (move the reminder, the saves or the sync out of the turn) | Measured: −7% busy time, no throughput change. The sync and the saves are what make a claim safe |
-| Leases on the session actor ([proposal](session-lease-on-session-actor.md)) | Removes renewals and lease ends from the coordinator (about 2.6 turns per session). Larger change, and still one coordinator for claims. Compatible with sharding, and the natural phase 3 |
+| Leases on the session actor ([proposal](../open/session-lease-on-session-actor.md)) | Removes renewals and lease ends from the coordinator (about 2.6 turns per session). Larger change, and still one coordinator for claims. Compatible with sharding, and the natural phase 3 |
 | Turn reentrancy back on | Superseded by ADR 0003. It removed the turn as a limit only by risking interleaved state writes |
 
 ## Tests (TDD order, per CLAUDE.md)
@@ -439,8 +439,8 @@ of the measurement.
 
 - [session-directory.md](session-directory.md): the directory, `ReadyQueue` and eviction pass each
   shard keeps.
-- [session-lease-on-session-actor.md](session-lease-on-session-actor.md): deferred; listed sharding as
+- [session-lease-on-session-actor.md](../open/session-lease-on-session-actor.md): deferred; listed sharding as
   its phase 4.
-- `CatalogShards` ([CatalogModels.cs](../server/src/DaprMQ.Interfaces/CatalogModels.cs)): the hash
+- `CatalogShards` ([CatalogModels.cs](../../server/src/DaprMQ.Interfaces/CatalogModels.cs)): the hash
   and the merge-on-read pattern reused here.
 - PR #103: phase 1 (the combined call, the handoff and the reminder change).

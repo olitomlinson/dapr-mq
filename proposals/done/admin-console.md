@@ -9,11 +9,11 @@ out.
 DaprMQ has no way to see what exists or what is inside it:
 
 - **Nothing lists queues or topics.** Queues are Dapr virtual actors that exist only by id, and
-  Dapr actor state has no key enumeration ([QueueActor.cs](../server/src/DaprMQ/QueueActor.cs)).
+  Dapr actor state has no key enumeration ([QueueActor.cs](../../server/src/DaprMQ/QueueActor.cs)).
 - **Nothing browses messages without consuming them.** `IQueueActor` has only consuming operations,
   so the only way to see what is in a DLQ is to dequeue from it.
 - **Nothing records throughput.** The only meter is `DaprMQ.Delivery`
-  ([ActorCall.cs](../server/src/DaprMQ.Interfaces/ActorCall.cs)), and nothing exports it.
+  ([ActorCall.cs](../../server/src/DaprMQ.Interfaces/ActorCall.cs)), and nothing exports it.
 - **`dashboard/` is a test playground**, built for enqueue/dequeue and WireMock. It is not an admin
   tool.
 
@@ -40,8 +40,8 @@ The backend lives in `DaprMQ.Operator`. Despite the name it is a control-plane s
 Kubernetes operator. It already has the pattern the console needs. Dapr keys actor state by the
 caller's app-id, so only workers can read `QueueActor` state, and the operator reads it by calling
 worker-internal endpoints over Dapr service invocation
-([WorkerDepthClient.cs](../server/src/DaprMQ.Operator/Scaling/WorkerDepthClient.cs),
-[QueueDepthEndpoint.cs](../server/src/DaprMQ.ApiServer/Endpoints/QueueDepthEndpoint.cs)).
+([WorkerDepthClient.cs](../../server/src/DaprMQ.Operator/Scaling/WorkerDepthClient.cs),
+[QueueDepthEndpoint.cs](../../server/src/DaprMQ.ApiServer/Endpoints/QueueDepthEndpoint.cs)).
 
 ```
 browser ─► operator  /api/console/*  (also serves the SPA)
@@ -51,7 +51,7 @@ browser ─► operator  /api/console/*  (also serves the SPA)
 ```
 
 **The console never calls or activates a queue actor.** Every read goes through Dapr's actor-state
-API ([QueueActorStateReader.cs](../server/src/DaprMQ/QueueActorStateReader.cs)), which reads
+API ([QueueActorStateReader.cs](../../server/src/DaprMQ/QueueActorStateReader.cs)), which reads
 committed rows directly. Browsing never takes an actor's turn and never contends with
 Enqueue, Dequeue or Ack. Postgres readers do not block writers. What the console shows is a snapshot
 of committed state.
@@ -129,7 +129,7 @@ Payloads are resolved from a named message or lock rather than from a raw blob r
 endpoint can't be used to read arbitrary keys from the object store binding.
 
 Lock ids are returned in full, by the workers and by the console API. They authorise
-Ack/Nack/ExtendLock, so this is part of the v1 security posture ([CONSOLE.md](../docs/CONSOLE.md#security)).
+Ack/Nack/ExtendLock, so this is part of the v1 security posture ([CONSOLE.md](../../docs/CONSOLE.md#security)).
 
 ## 3. Metrics (OpenTelemetry → Prometheus)
 
@@ -173,7 +173,7 @@ The worker holds a singleton `HostedQueueDepths`: a `ConcurrentDictionary` of qu
   gap in depth history only: current depth in the UI always comes from a state read.
 
 This gauge is for history only. It is **not** suitable for KEDA: a missing entry would read as 0
-and scale consumers to zero (see [the KEDA sessions issue](../docs/issues/keda-sessions-depth-read-is-unbounded.md)
+and scale consumers to zero (see [the KEDA sessions issue](../../docs/issues/keda-sessions-depth-read-is-unbounded.md)
 for the scaler's own fix).
 
 ### Export
@@ -200,7 +200,7 @@ instances.
 
 No Kubernetes API access is needed. Every KEDA call into the scaler carries
 `ScaledObjectRef { name, namespace, scalerMetadata }`
-([externalscaler.proto](../server/src/DaprMQ.Operator/Protos/externalscaler.proto)), and
+([externalscaler.proto](../../server/src/DaprMQ.Operator/Protos/externalscaler.proto)), and
 `scalerMetadata.queueId` names the queue.
 
 - `DaprMQExternalScaler` records the link on every call, in an in-memory `ScalerBindingRegistry`
@@ -518,7 +518,7 @@ everything that fed it was removed:
 
 The overview's totals, top queues and DLQs with messages, which came from the depth gauge, now come from state:
 `GET /api/console/overview` reads every catalogued queue's depth and its DLQ's through the depth read the queue list
-already uses, capped at 10,000 queues and cached like other list reads ([CONSOLE.md](../docs/CONSOLE.md#overview)).
+already uses, capped at 10,000 queues and cached like other list reads ([CONSOLE.md](../../docs/CONSOLE.md#overview)).
 Session items aren't counted, as in the queue list. The removal also took with it two depth-gauge bugs (session queues
 reported by more than one worker were miscounted, and the gauge kept an entry for every session ever hosted).
 

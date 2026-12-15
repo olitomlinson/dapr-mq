@@ -20,7 +20,7 @@ public class OperationsHealthCheckOptions
 /// are hosted) through this gateway's sidecar. Service invocation reaches one load-balanced worker
 /// per call, so any success proves one is available; a few attempts ride out an unready one.
 /// For monitoring and clients that choose to wait - never part of this gateway's readiness, so a
-/// worker outage doesn't take gateways out of rotation (proposals/readiness-and-retries.md, section 5).
+/// worker outage doesn't take gateways out of rotation (proposals/done/readiness-and-retries.md, section 5).
 /// </summary>
 public class OperationsHealthCheck(IHttpClientFactory httpClientFactory, OperationsHealthCheckOptions options) : IHealthCheck
 {

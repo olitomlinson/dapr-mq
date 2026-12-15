@@ -85,7 +85,7 @@ public record AdminMessage
     public int Priority { get; init; }
     public long Sequence { get; init; }
     public int DeliveryCount { get; init; }
-    /// <summary>When the message expires (Unix seconds); null if it never does. See proposals/message-expiry.md.</summary>
+    /// <summary>When the message expires (Unix seconds); null if it never does. See proposals/done/message-expiry.md.</summary>
     public double? ExpiryAt { get; init; }
     public int? ExpiryTtlSeconds { get; init; }
 
@@ -114,7 +114,7 @@ public record AdminLock
     public int Priority { get; init; }
     public long Sequence { get; init; }
     public int DeliveryCount { get; init; }
-    /// <summary>When the locked message expires - not the lock (Unix seconds); null if it never does. See proposals/message-expiry.md.</summary>
+    /// <summary>When the locked message expires - not the lock (Unix seconds); null if it never does. See proposals/done/message-expiry.md.</summary>
     public double? ExpiryAt { get; init; }
     public int? ExpiryTtlSeconds { get; init; }
 

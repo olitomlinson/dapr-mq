@@ -24,7 +24,7 @@ This enables use cases like versioned message processing where older versions ar
 
 **ActorMetadata unchanged** - CurrentPriority moved to MonotonicPriorityConfig
 
-**Add PriorityMode enum** ([Models.cs](server/src/DaprMQ.Interfaces/Models.cs)):
+**Add PriorityMode enum** ([Models.cs](../../server/src/DaprMQ.Interfaces/Models.cs)):
 ```csharp
 public enum PriorityMode
 {
@@ -33,7 +33,7 @@ public enum PriorityMode
 }
 ```
 
-**Add MonotonicPriorityConfig** ([QueueActor.cs or Models.cs](server/src/DaprMQ/QueueActor.cs)):
+**Add MonotonicPriorityConfig** ([QueueActor.cs or Models.cs](../../server/src/DaprMQ/QueueActor.cs)):
 ```csharp
 public record MonotonicPriorityConfig
 {
@@ -43,7 +43,7 @@ public record MonotonicPriorityConfig
 }
 ```
 
-**Extend MetadataConfig** ([QueueActor.cs:24-28](server/src/DaprMQ/QueueActor.cs#L24-L28)):
+**Extend MetadataConfig** ([QueueActor.cs:24-28](../../server/src/DaprMQ/QueueActor.cs#L24-L28)):
 ```csharp
 public record MetadataConfig
 {
@@ -54,7 +54,7 @@ public record MetadataConfig
 }
 ```
 
-**Add ConfigureQueue API** ([Models.cs](server/src/DaprMQ.Interfaces/Models.cs)):
+**Add ConfigureQueue API** ([Models.cs](../../server/src/DaprMQ.Interfaces/Models.cs)):
 ```csharp
 public record ConfigureQueueRequest
 {
@@ -81,7 +81,7 @@ public record ResetPriorityResponse
 }
 ```
 
-**Extend EnqueueResponse with ErrorCode** ([Models.cs:38-54](server/src/DaprMQ.Interfaces/Models.cs#L38-L54)):
+**Extend EnqueueResponse with ErrorCode** ([Models.cs:38-54](../../server/src/DaprMQ.Interfaces/Models.cs#L38-L54)):
 ```csharp
 public record EnqueueResponse
 {
@@ -95,7 +95,7 @@ public record EnqueueResponse
 
 ### 2. Enqueue Validation Logic
 
-**Modify QueueActor.EnqueueInternal** ([QueueActor.cs:130-134](server/src/DaprMQ/QueueActor.cs#L130-L134)):
+**Modify QueueActor.EnqueueInternal** ([QueueActor.cs:130-134](../../server/src/DaprMQ/QueueActor.cs#L130-L134)):
 ```csharp
 // After existing validation (priority >= 0)
 if (metadata.Config.PriorityMode == PriorityMode.Monotonic)
@@ -166,7 +166,7 @@ if (metadata.Config.PriorityMode == PriorityMode.Monotonic)
 
 ### 3. Dequeue Auto-Advancement Logic
 
-**Modify QueueActor.DequeueWithPriorityAsync** ([QueueActor.cs:441-444](server/src/DaprMQ/QueueActor.cs#L441-L444)):
+**Modify QueueActor.DequeueWithPriorityAsync** ([QueueActor.cs:441-444](../../server/src/DaprMQ/QueueActor.cs#L441-L444)):
 ```csharp
 foreach (var priority in sortedPriorities)
 {
@@ -197,7 +197,7 @@ foreach (var priority in sortedPriorities)
 
 ### 4. Configuration & Reset Endpoints
 
-**Add IQueueActor methods** ([IQueueActor.cs](server/src/DaprMQ.Interfaces/IQueueActor.js)):
+**Add IQueueActor methods** ([IQueueActor.cs](../../server/src/DaprMQ.Interfaces/IQueueActor.js)):
 ```csharp
 Task<ConfigureQueueResponse> ConfigureQueue(ConfigureQueueRequest request);
 Task<ResetPriorityResponse> ResetCurrentPriority(ResetPriorityRequest request);
@@ -230,12 +230,12 @@ E2E tests covering HTTP contract for regression rejection, auto-advancement, DLQ
 
 ## Critical Files
 
-- [QueueActor.cs](server/src/DaprMQ/QueueActor.cs)
-- [Models.cs](server/src/DaprMQ.Interfaces/Models.cs)
-- [IQueueActor.cs](server/src/DaprMQ.Interfaces/IQueueActor.cs)
-- [QueueController.cs](server/src/DaprMQ.ApiServer/Controllers/QueueController.cs)
-- [QueueActorTests.cs](server/tests/DaprMQ.Tests/QueueActorTests.cs)
-- [MonotonicPriorityTests.cs](server/tests/DaprMQ.IntegrationTests/Tests/MonotonicPriorityTests.cs)
+- [QueueActor.cs](../../server/src/DaprMQ/QueueActor.cs)
+- [Models.cs](../../server/src/DaprMQ.Interfaces/Models.cs)
+- [IQueueActor.cs](../../server/src/DaprMQ.Interfaces/IQueueActor.cs)
+- [QueueController.cs](../../server/src/DaprMQ.ApiServer/Controllers/QueueController.cs)
+- [QueueActorTests.cs](../../server/tests/DaprMQ.Tests/QueueActorTests.cs)
+- [MonotonicPriorityTests.cs](../../server/tests/DaprMQ.IntegrationTests/Tests/MonotonicPriorityTests.cs)
 
 ## Verification
 

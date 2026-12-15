@@ -14,7 +14,7 @@ namespace DaprMQ.Tests;
 
 /// <summary>
 /// Where an API request's delivery budget comes from: the REST daprmq-timeout header or the gRPC
-/// deadline, capped by DELIVERY_RETRY_MAX_SECONDS (proposals/readiness-and-retries.md, section 3).
+/// deadline, capped by DELIVERY_RETRY_MAX_SECONDS (proposals/done/readiness-and-retries.md, section 3).
 /// </summary>
 public class DeliveryBudgetSourceTests
 {

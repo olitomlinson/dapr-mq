@@ -1,7 +1,7 @@
 # Per-queue ack aggregator in the gateway
 
 **Status:** proposed. Follows the KEDA load tests of 2026-10-18 (`examples/keda/test/load.sh`) and
-[docs/issues/lock-sweep-reads-are-unbounded.md](../docs/issues/lock-sweep-reads-are-unbounded.md).
+[docs/issues/lock-sweep-reads-are-unbounded.md](../../docs/issues/lock-sweep-reads-are-unbounded.md).
 
 ## Context
 
@@ -11,7 +11,7 @@ a metadata read, the expiry sweep on a dequeue, and one state transaction. On th
 for the load tests, a transaction averaged 57ms.
 
 Each Consume stream settles its own acks
-([DaprMQGrpcService.cs](../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs), the settler in
+([DaprMQGrpcService.cs](../../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs), the settler in
 `Consume`):
 - The reader puts each Ack frame on the stream's own channel.
 - The stream's settler drains that channel into one `AcknowledgeBatch`.
@@ -158,7 +158,7 @@ These are separate proposals or phases, each measured on its own:
 2. **Route unary acks through the aggregator.** `POST /queue/{id}/acknowledge` and gRPC
    `Acknowledge`/`AcknowledgeBatch` would share it, so polling consumers benefit too. This needs care
    with per-call timeouts and with the readiness rules in
-   [readiness-and-retries.md](readiness-and-retries.md).
+   [readiness-and-retries.md](../done/readiness-and-retries.md).
 3. **Aggregate refills.** Merge `DequeueLocked` calls across streams and split the items between them.
    This is harder: it means sharing out items fairly, and writing to each stream's window.
 

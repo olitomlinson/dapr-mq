@@ -2,7 +2,7 @@ namespace DaprMQ.Interfaces;
 
 /// <summary>
 /// Timings for the session directory: how workers report session changes, and how the
-/// SessionCoordinatorActor defers, evicts and backstops entries. See proposals/session-directory.md.
+/// SessionCoordinatorActor defers, evicts and backstops entries. See proposals/done/session-directory.md.
 /// </summary>
 public class SessionDirectoryConfig
 {

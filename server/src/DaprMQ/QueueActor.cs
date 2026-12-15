@@ -589,7 +589,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// Session actors only, after every successful method: tells the worker's reporter whether the
     /// session has work (in-process). The reporter registers a session that gets work with the
     /// SessionCoordinatorActor straight away, outside this turn, so an enqueue never waits on the
-    /// coordinator (see proposals/async-session-registration.md).
+    /// coordinator (see proposals/done/async-session-registration.md).
     ///
     /// A lease end changes what the coordinator believes without a report from this worker, so the
     /// reporter's record has to follow it. On release, the coordinator marks the session Idle exactly

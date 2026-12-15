@@ -2,7 +2,7 @@
 
 **Status:** implemented (server, REST, gRPC, SDK doc comments, docs, the Python example producer).
 Still to do: the `pubsub.daprmq` component check, which lives in its own repository. A
-prerequisite for [scheduled-delivery.md](scheduled-delivery.md).
+prerequisite for [scheduled-delivery.md](../open/scheduled-delivery.md).
 
 ## Context
 
@@ -10,10 +10,10 @@ Today one enqueue call can mix items for different sessions, and items with no s
 endpoints group the items by target actor and make one actor `Enqueue` call per group:
 
 - REST: `QueueController.Enqueue`
-  ([QueueController.cs](../server/src/DaprMQ.ApiServer/Controllers/QueueController.cs)), which groups
+  ([QueueController.cs](../../server/src/DaprMQ.ApiServer/Controllers/QueueController.cs)), which groups
   by `ResolveTargetActorId(queueId, item.SessionId)`.
 - gRPC: `DaprMQGrpcService.Enqueue`
-  ([DaprMQGrpcService.cs](../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs)), which does
+  ([DaprMQGrpcService.cs](../../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs)), which does
   the same and is commented "Mirrors QueueController.Enqueue".
 
 **A mixed batch is not atomic, and a failure doesn't say what happened.**
@@ -89,11 +89,11 @@ calling enqueue.
 
 ### Docs
 
-- [API_REFERENCE.md](../docs/API_REFERENCE.md): replace "A single request can mix items with
+- [API_REFERENCE.md](../../docs/API_REFERENCE.md): replace "A single request can mix items with
   different (or no) `sessionId`; each distinct target is enqueued to in one batched call" with the
   rule and the `400`.
-- [design/sessions.md](../docs/design/sessions.md): note that one enqueue targets one session.
-- [scheduled-delivery.md](scheduled-delivery.md): drop the per-session split from its "Mixed batches"
+- [design/sessions.md](../../docs/design/sessions.md): note that one enqueue targets one session.
+- [scheduled-delivery.md](../open/scheduled-delivery.md): drop the per-session split from its "Mixed batches"
   section.
 
 ### Not changed
@@ -107,11 +107,11 @@ calling enqueue.
 
 ## Tests (TDD order, per CLAUDE.md)
 
-1. **Integration** ([SessionTests.cs](../server/tests/DaprMQ.IntegrationTests/Tests/SessionTests.cs)):
+1. **Integration** ([SessionTests.cs](../../server/tests/DaprMQ.IntegrationTests/Tests/SessionTests.cs)):
    - A mixed-session batch gets `400`, and nothing is enqueued to the plain queue or to either session.
    - A single-session batch still reaches its session.
 2. **Controller**
-   ([QueueControllerSessionTests.cs](../server/tests/DaprMQ.Tests/QueueControllerSessionTests.cs)):
+   ([QueueControllerSessionTests.cs](../../server/tests/DaprMQ.Tests/QueueControllerSessionTests.cs)):
    - Replace `Enqueue_MixedSessionAndPlainItems_IssuesOneCallPerTarget` with tests that these return
      `400` with no actor call:
      - two different session ids;
@@ -119,7 +119,7 @@ calling enqueue.
    - A same-session batch makes exactly one `Enqueue` call, to `{queueId}-session-{sessionId}`.
    - The existing routing and `Enqueue_InvalidSessionId_Returns400` tests stay.
 3. **gRPC**
-   ([DaprMQGrpcServiceSessionTests.cs](../server/tests/DaprMQ.Tests/DaprMQGrpcServiceSessionTests.cs)):
+   ([DaprMQGrpcServiceSessionTests.cs](../../server/tests/DaprMQ.Tests/DaprMQGrpcServiceSessionTests.cs)):
    the same, with `InvalidArgument`, replacing its `Enqueue_MixedSessionAndPlainItems_IssuesOneCallPerTarget`.
 4. **SDKs:** only tests that sent a mixed batch change.
 

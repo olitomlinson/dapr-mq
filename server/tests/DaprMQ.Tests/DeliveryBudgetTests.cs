@@ -5,7 +5,7 @@ using DaprMQ.Interfaces;
 namespace DaprMQ.Tests;
 
 /// <summary>
-/// Server retries (proposals/readiness-and-retries.md, section 3): only inside an API request's
+/// Server retries (proposals/done/readiness-and-retries.md, section 3): only inside an API request's
 /// delivery budget, and two separate limits. The retry window bounds how long a not-delivered call is
 /// repeated; a delivered call runs until the caller goes away, its explicit call deadline, or the
 /// per-attempt safety limit - never cut off by the retry window.

@@ -3,7 +3,7 @@ using Dapr.Actors;
 
 namespace DaprMQ.Interfaces;
 
-/// <summary>Whether a failed actor call could have reached the actor (proposals/readiness-and-retries.md, section 2).</summary>
+/// <summary>Whether a failed actor call could have reached the actor (proposals/done/readiness-and-retries.md, section 2).</summary>
 public enum DeliveryOutcome
 {
     /// <summary>The call certainly never reached an actor, so it had no effect. Safe to repeat.</summary>
@@ -56,7 +56,7 @@ public static class ActorCallClassifier
 /// <summary>
 /// The limits an API request puts on its actor calls, set per API request (never inside an actor
 /// turn); only then does <see cref="ActorCall"/> retry. Two separate limits
-/// (proposals/readiness-and-retries.md, section 3):
+/// (proposals/done/readiness-and-retries.md, section 3):
 /// <list type="bullet">
 /// <item><see cref="RetryDeadline"/>: how long a call that certainly wasn't delivered may be repeated.</item>
 /// <item>A delivered call runs until the caller goes away, its explicit <see cref="CallDeadline"/>, or

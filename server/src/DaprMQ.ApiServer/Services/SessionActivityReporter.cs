@@ -19,7 +19,7 @@ namespace DaprMQ.ApiServer.Services;
 /// until its call succeeds, so a failed or deferred change is never resent as it was: the next send
 /// carries each session's state as it is then. Reports from one reporter therefore arrive in order;
 /// the coordinator's deferral window covers races with other workers.
-/// See proposals/async-session-registration.md.
+/// See proposals/done/async-session-registration.md.
 /// </summary>
 public sealed class SessionActivityReporter : BackgroundService, ISessionActivityReporter
 {

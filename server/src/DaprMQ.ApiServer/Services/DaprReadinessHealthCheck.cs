@@ -21,7 +21,7 @@ public class DaprReadinessOptions
 /// invoking or activating an actor. An actor host is ready once it hosts QueueActor; a gateway once
 /// its sidecar is connected to placement. A gateway deliberately doesn't depend on any worker: a full
 /// worker outage must not take every gateway out of rotation, since callers' requests can wait for a
-/// worker within their deadline (proposals/readiness-and-retries.md, section 1).
+/// worker within their deadline (proposals/done/readiness-and-retries.md, section 1).
 /// </summary>
 public class DaprReadinessHealthCheck(
     DaprClient daprClient,

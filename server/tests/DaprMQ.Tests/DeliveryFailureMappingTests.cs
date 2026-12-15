@@ -16,7 +16,7 @@ using ActorModels = DaprMQ.Interfaces;
 namespace DaprMQ.Tests;
 
 /// <summary>
-/// Delivery failures (proposals/readiness-and-retries.md, section 2) reach callers as
+/// Delivery failures (proposals/done/readiness-and-retries.md, section 2) reach callers as
 /// UNAVAILABLE (503 / gRPC UNAVAILABLE, never ran) or DELIVERY_UNKNOWN (504 / gRPC UNKNOWN, may have
 /// run), each with a daprmq-delivery marker, instead of a 500 that looks like a bug.
 /// </summary>

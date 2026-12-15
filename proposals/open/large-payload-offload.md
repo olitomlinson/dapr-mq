@@ -1,20 +1,20 @@
 # Large payload offload and streaming enqueue/dequeue
 
-**Status:** proposed. Not yet implemented. Builds on [binary-store-migration.md](binary-store-migration.md) (implemented).
+**Status:** proposed. Not yet implemented. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
 
 ## Context
 
 Today a payload goes to the Binary Store only when the producer chooses `POST /queue/{id}/enqueue-object`
-([QueueController.cs:190](../server/src/DaprMQ.ApiServer/Controllers/QueueController.cs#L190)). Plain
+([QueueController.cs:190](../../server/src/DaprMQ.ApiServer/Controllers/QueueController.cs#L190)). Plain
 enqueue has no size threshold, so whatever the producer sends is stored inline in the segment.
 
 That costs every queue, not only deep ones:
 
 - **Every enqueue rewrites the whole tail segment**
-  ([SegmentedQueue.cs:47](../server/src/DaprMQ/SegmentedQueue.cs#L47)). One 5 MB item makes each of
+  ([SegmentedQueue.cs:47](../../server/src/DaprMQ/SegmentedQueue.cs#L47)). One 5 MB item makes each of
   the next 99 enqueues to that segment write at least 5 MB to the state store.
 - **The only cap is the transport.** gRPC allows 16 MB per message
-  ([Program.cs:75](../server/src/DaprMQ.ApiServer/Program.cs#L75)) and HTTP uses Kestrel's ~30 MB
+  ([Program.cs:75](../../server/src/DaprMQ.ApiServer/Program.cs#L75)) and HTTP uses Kestrel's ~30 MB
   default. A 100-item segment can therefore reach hundreds of MB, past state store item limits such
   as Cosmos DB's 2 MB.
 - **Large items go through the actor.** The full payload is serialized into the actor call, held in
@@ -23,17 +23,17 @@ That costs every queue, not only deep ones:
 There are also two gaps in the existing object path:
 
 - **gRPC drops the claim token.** gRPC `Dequeue`, `DequeueLocked`, `Consume` and `ConsumeSession` copy
-  only `ItemJson` ([DaprMQGrpcService.cs:199](../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs#L199),
-  [:298](../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs#L298),
-  [:1026](../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs#L1026),
-  [:1387](../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs#L1387)). For an object item
+  only `ItemJson` ([DaprMQGrpcService.cs:199](../../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs#L199),
+  [:298](../../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs#L298),
+  [:1026](../../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs#L1026),
+  [:1387](../../server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs#L1387)). For an object item
   that is the internal `{"__daprmq_blob_ref__": ...}` marker
-  ([BlobReferenceEnvelope.cs](../server/src/DaprMQ.Interfaces/BlobReferenceEnvelope.cs)). The
+  ([BlobReferenceEnvelope.cs](../../server/src/DaprMQ.Interfaces/BlobReferenceEnvelope.cs)). The
   consumer can't fetch the payload, and the raw blob reference leaks, which
-  [Models.cs:270](../server/src/DaprMQ.Interfaces/Models.cs#L270) says must never happen.
+  [Models.cs:270](../../server/src/DaprMQ.Interfaces/Models.cs#L270) says must never happen.
 - **A failed enqueue leaks its blob.** `enqueue-object` uploads first, then calls the actor. Reaping
   is only scheduled on dequeue or acknowledge
-  ([QueueActor.cs:388](../server/src/DaprMQ/QueueActor.cs#L388)). If the actor call fails, nothing
+  ([QueueActor.cs:388](../../server/src/DaprMQ/QueueActor.cs#L388)). If the actor call fails, nothing
   ever deletes the blob, and the Binary Store has no list operation to find it later.
 
 ## Proposal
@@ -102,10 +102,10 @@ unavailable store. Nothing is enqueued.
 **Dequeue.** Every delivery path puts the payload back inline before replying:
 
 - HTTP `dequeue` (plain and locked): in `ResolveItemElement`
-  ([QueueController.cs:454](../server/src/DaprMQ.ApiServer/Controllers/QueueController.cs#L454)).
+  ([QueueController.cs:454](../../server/src/DaprMQ.ApiServer/Controllers/QueueController.cs#L454)).
 - gRPC `Dequeue`, `DequeueLocked`, `Consume`, `ConsumeSession`.
 - `HttpSinkActor`: it already has `IObjectStore` in the actor host. It sends JSON payloads inline and
-  keeps claim tokens for objects ([HttpSinkActor.cs:172](../server/src/DaprMQ/HttpSinkActor.cs#L172)).
+  keeps claim tokens for objects ([HttpSinkActor.cs:172](../../server/src/DaprMQ/HttpSinkActor.cs#L172)).
 - `AdminReadService` peek: shows size and an "offloaded" badge, and reads the payload only when it's
   opened.
 
@@ -161,7 +161,7 @@ because each frame is a separate message.
 - Other responses match `dequeue`: 204 empty, 423 locked, 410 lease expired, 503 and 504.
 
 **Failure part-way through the body.** `DownloadAsync` reads the first chunk before returning
-([DaprBinaryStoreObjectStore.cs:61](../server/src/DaprMQ.ApiServer/Services/DaprBinaryStoreObjectStore.cs#L61)),
+([DaprBinaryStoreObjectStore.cs:61](../../server/src/DaprMQ.ApiServer/Services/DaprBinaryStoreObjectStore.cs#L61)),
 so a missing blob fails before the status line goes out. A later failure aborts the connection, and
 `Content-Length` lets the client see the body was cut short.
 
@@ -297,7 +297,7 @@ lost actor response.
 3. **gRPC streaming.** `EnqueueStream`, `DequeueStream`, `GetObject`, claim tokens on consume streams.
 4. **SDKs.** All five get `enqueueStream`/`dequeueStream` and object payloads as a lazy stream in
    consume handlers.
-5. **Docs.** [API_REFERENCE.md](../docs/API_REFERENCE.md), [ARCHITECTURE.md](../docs/ARCHITECTURE.md),
+5. **Docs.** [API_REFERENCE.md](../../docs/API_REFERENCE.md), [ARCHITECTURE.md](../../docs/ARCHITECTURE.md),
    Helm values, and a line in `CLAUDE.md` Domain Knowledge.
 
 ## Open questions
@@ -321,7 +321,7 @@ payloads up to 100 MB in the broker, and anything larger is left to client-side 
      deletes no blobs, and NServiceBus deprecated its built-in cleanup in favour of time-based external
      cleanup. Neither reference-counts.
    - *Recommendation:* topic publishes stay inline until DaprMQ has **message expiry**, proposed in
-     [message-expiry.md](message-expiry.md), which defines the details. Then the
+     [message-expiry.md](../done/message-expiry.md), which defines the details. Then the
      API server uploads the payload once and every subscriber queue references the same blob. The blob
      is reaped after the message expires, not when any subscriber settles it. No subscriber can be
      delivered the message after that, because an expired message is never delivered.

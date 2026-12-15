@@ -318,7 +318,7 @@ joined.
   item 1, and the measurements above.
 - [session-directory.md](session-directory.md): the directory, eviction pass, and why it wasn't
   segmented then.
-- `CatalogShards` ([CatalogModels.cs](../server/src/DaprMQ.Interfaces/CatalogModels.cs)): the hash
+- `CatalogShards` ([CatalogModels.cs](../../server/src/DaprMQ.Interfaces/CatalogModels.cs)): the hash
   and the merged reads.
-- [QueueActor.cs](../server/src/DaprMQ/QueueActor.cs): the segmented FIFO pattern the ReadyQueue
+- [QueueActor.cs](../../server/src/DaprMQ/QueueActor.cs): the segmented FIFO pattern the ReadyQueue
   follows.

@@ -10,7 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Message expiry (proposals/message-expiry.md): a time to live on enqueue and publish, and each
+// Message expiry (proposals/done/message-expiry.md): a time to live on enqueue and publish, and each
 // delivered item's ExpiryAt, ExpiryTTL and OriginalExpiryTTL.
 
 var wantExpiry = MessageExpiry{
