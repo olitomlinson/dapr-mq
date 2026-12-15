@@ -1,6 +1,6 @@
 # Registering sessions off the enqueue path
 
-> **Status: proposed (2026-10-25).** This comes first among the session-throughput work. It is phase
+> **Status: implemented (f7bcd4c4, 2026-10-25).** This comes first among the session-throughput work. It is phase
 > 1b, item 2, of [session-coordinator-sharding.md](session-coordinator-sharding.md), brought forward
 > ahead of the segmented directory ([session-directory-segments.md](session-directory-segments.md)).
 > Measurements are from kind (a laptop).
