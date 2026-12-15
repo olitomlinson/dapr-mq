@@ -1002,3 +1002,65 @@ public record CircuitBreakerStatusResponse
     public double? NextRetryAt { get; init; }
     public bool Blacklisted { get; init; }
 }
+
+/// <summary>One item handed to a ScheduleActor: the enqueue item, forwarded unchanged when due, and its due time.</summary>
+public record ScheduleItem
+{
+    public EnqueueItem Item { get; init; } = new();
+
+    /// <summary>Deliver no sooner than this (Unix seconds, fractional). Null or past: due at once.</summary>
+    public double? DeliverAt { get; init; }
+}
+
+/// <summary>Request to a ScheduleActor: hold these items and forward them to its target when due.</summary>
+public record ScheduleRequest
+{
+    public List<ScheduleItem> Items { get; init; } = new();
+
+    /// <summary>The session the target belongs to, if any; it becomes the fourth part of each scheduleId.</summary>
+    public string? SessionId { get; init; }
+}
+
+public record ScheduleResponse
+{
+    public bool Success { get; init; }
+
+    /// <summary>Null on success. VALIDATION_ERROR for a request the actor rejects.</summary>
+    public string? ErrorCode { get; init; }
+
+    public string? ErrorMessage { get; init; }
+
+    /// <summary>Parallel to the request's items.</summary>
+    public List<string> ScheduleIds { get; init; } = new();
+}
+
+public record CancelScheduledRequest
+{
+    public required string ScheduleId { get; init; }
+}
+
+public record CancelScheduledResponse
+{
+    public bool Success { get; init; }
+
+    /// <summary>Null on success. SCHEDULE_NOT_FOUND: delivered, already cancelled, or never existed.</summary>
+    public string? ErrorCode { get; init; }
+
+    public string? ErrorMessage { get; init; }
+}
+
+/// <summary>
+/// An entry in a ScheduleActor's per-second list. A cancelled entry stays in place as a tombstone with
+/// Item cleared, so segments never shrink except from the head.
+/// </summary>
+public record ScheduledItem
+{
+    public required string ScheduleId { get; init; }
+
+    /// <summary>The requested time (Unix seconds, fractional); the second only picks the list.</summary>
+    public double DueAt { get; init; }
+
+    public EnqueueItem? Item { get; init; }
+
+    public bool Cancelled { get; init; }
+}

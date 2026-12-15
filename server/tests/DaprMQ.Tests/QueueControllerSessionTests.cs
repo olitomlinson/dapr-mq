@@ -43,7 +43,7 @@ public class QueueControllerSessionTests
             _mockBlobReaperActorInvoker.Object,
             _blobReapConfig,
             (sessionCoordinatorActorInvoker ?? new Mock<ISessionCoordinatorActorInvoker>().Object),
-            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System));
+            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>());
 
     // ---- AcceptSession ----
 

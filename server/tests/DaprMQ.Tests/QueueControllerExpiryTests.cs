@@ -49,7 +49,7 @@ public class QueueControllerExpiryTests
             Mock.Of<IBlobReaperActorInvoker>(),
             new BlobReapConfig { BackstopSeconds = 86400, PostDownloadSeconds = 86400 },
             Mock.Of<ISessionCoordinatorActorInvoker>(),
-            new MessageExpiryStamper(expiryConfig ?? new ExpiryConfig(), new FakeTimeProvider(Now)));
+            new MessageExpiryStamper(expiryConfig ?? new ExpiryConfig(), new FakeTimeProvider(Now)), Mock.Of<IScheduleActorInvoker>());
 
     private static ApiEnqueueRequest Request(int? expiryTtlSeconds) =>
         new([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }), ExpiryTtlSeconds: expiryTtlSeconds)]);

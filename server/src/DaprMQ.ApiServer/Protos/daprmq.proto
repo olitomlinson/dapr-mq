@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package daprmq;
 
+import "google/protobuf/timestamp.proto";
+
 option csharp_namespace = "DaprMQ.ApiServer.Grpc";
 option java_package = "com.daprmq.grpc";
 option java_multiple_files = true;
@@ -70,6 +72,10 @@ service DaprMQ {
   // long as the stream stays open - the client never calls ExtendLock. When the stream ends, every
   // still-outstanding item is nacked back to its position straight away.
   rpc Consume(stream ConsumeRequest) returns (stream ConsumeResponse);
+
+  // Cancel a scheduled item before it is delivered, by the schedule_id its enqueue returned.
+  // NOT_FOUND once it has been delivered, was already cancelled, or never existed.
+  rpc CancelScheduled(CancelScheduledRequest) returns (CancelScheduledResponse);
 }
 
 // Individual item in an enqueue request
@@ -95,6 +101,11 @@ message EnqueueItem {
   // Omitted means the broker default (DAPRMQ_DEFAULT_EXPIRY_TTL_SECONDS). An item waiting in the
   // queue past its expiry is never delivered.
   optional int32 expiry_ttl_seconds = 5;
+
+  // Optional: deliver no sooner than this time (UTC). If any item in the enqueue has a future
+  // deliver_at, the whole enqueue is scheduled; its other items are delivered about a second later.
+  // The item's expiry counts from deliver_at.
+  google.protobuf.Timestamp deliver_at = 6;
 }
 
 // Request to enqueue items to a queue
@@ -120,6 +131,23 @@ message EnqueueResponse {
   // Number of items skipped because their idempotency_key was already used within the TTL
   // window. Not an error - success stays true.
   int32 items_deduplicated = 4;
+
+  // Number of items scheduled for later delivery (0 when the enqueue took the immediate path).
+  int32 items_scheduled = 5;
+
+  // Parallel to the request's items when the enqueue was scheduled; empty otherwise. Opaque: pass
+  // one back unchanged to CancelScheduled.
+  repeated string schedule_ids = 6;
+}
+
+// Request to cancel a scheduled item
+message CancelScheduledRequest {
+  string queue_id = 1;
+  string schedule_id = 2;
+}
+
+message CancelScheduledResponse {
+  bool success = 1;
 }
 
 // Request to dequeue items without acknowledgment

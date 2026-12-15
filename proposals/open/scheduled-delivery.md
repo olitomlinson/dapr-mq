@@ -1,6 +1,9 @@
 # Scheduled delivery
 
-**Status:** proposed. Phase 0 (`SegmentedQueue<T>`) merged in PR #121; the rest is not yet implemented. Builds on [single-session-enqueue.md](../done/single-session-enqueue.md) (merged in PR #119).
+**Status:** phases 0 and 1 (server) implemented; phases 2–4 (SDKs, pubsub component, docs) not yet. Phase 0 (`SegmentedQueue<T>`) merged in PR #121.
+Deviations in phase 1:
+- The synthesized idempotency key is `sched:{second}.{segment}.{random}`, without the session part. `QueueActor` caps keys at 128 characters, which a long session id would exceed, and dedup is per target actor, where a session already has its own.
+- `UpdateInSegmentAsync(segment, match, update)` takes no range; the caller checks the segment lies within it. Builds on [single-session-enqueue.md](../done/single-session-enqueue.md) (merged in PR #119).
 
 ## Context
 

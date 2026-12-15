@@ -81,6 +81,47 @@ internal sealed class SegmentedQueue<T>(IActorStateManager state, string keyPref
         return (item, null, false);
     }
 
+    /// <summary>Reads up to <paramref name="max"/> items from the head, in order, without removing any.</summary>
+    public async Task<IReadOnlyList<T>> PeekHeadAsync(QueueMetadata range, int max)
+    {
+        var items = new List<T>(Math.Min(max, range.Count));
+        for (int segmentNum = range.HeadSegment; segmentNum <= range.TailSegment && items.Count < max; segmentNum++)
+        {
+            var segment = await state.TryGetStateAsync<Queue<T>>(SegmentKey(segmentNum));
+            if (!segment.HasValue)
+            {
+                break;
+            }
+            items.AddRange(segment.Value.Take(max - items.Count));
+        }
+        return items;
+    }
+
+    /// <summary>
+    /// Replaces the first item in <paramref name="segment"/> that matches, rewriting only that segment.
+    /// The number of items never changes. False if the segment or a match isn't there.
+    /// </summary>
+    public async Task<bool> UpdateInSegmentAsync(int segment, Func<T, bool> match, Func<T, T> update)
+    {
+        string segmentKey = SegmentKey(segment);
+        var stored = await state.TryGetStateAsync<Queue<T>>(segmentKey);
+        if (!stored.HasValue)
+        {
+            return false;
+        }
+
+        var items = stored.Value.ToList();
+        int index = items.FindIndex(i => match(i));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        items[index] = update(items[index]);
+        await state.SetStateAsync(segmentKey, new Queue<T>(items));
+        return true;
+    }
+
     /// <summary>
     /// Merges items back in at the head, by <paramref name="key"/>. The head segment is already in key
     /// order, so this is a linear merge; the merged run is laid out ending on the original head slot so

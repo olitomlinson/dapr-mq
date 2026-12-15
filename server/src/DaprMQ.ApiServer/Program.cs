@@ -105,6 +105,7 @@ var actorConfig = new
     HttpSinkActorTypeName = builder.Configuration.GetValue("HTTP_SINK_ACTOR_TYPE_NAME", "HttpSinkActor"),
     BlobReaperActorTypeName = builder.Configuration.GetValue("BLOB_REAPER_ACTOR_TYPE_NAME", "BlobReaperActor"),
     TopicActorTypeName = builder.Configuration.GetValue("TOPIC_ACTOR_TYPE_NAME", "TopicActor"),
+    ScheduleActorTypeName = builder.Configuration.GetValue("SCHEDULE_ACTOR_TYPE_NAME", "ScheduleActor"),
     SessionCoordinatorActorTypeName = builder.Configuration.GetValue("SESSION_COORDINATOR_ACTOR_TYPE_NAME", "SessionCoordinatorActor"),
     CatalogActorTypeName = builder.Configuration.GetValue("CATALOG_ACTOR_TYPE_NAME", "CatalogActor"),
     ScalingRegistryActorTypeName = builder.Configuration.GetValue("SCALING_REGISTRY_ACTOR_TYPE_NAME", ScalingRegistry.DefaultActorType)
@@ -135,6 +136,11 @@ builder.Services.AddSingleton<ITopicActorInvoker>(sp =>
     new TopicActorInvoker(
         sp.GetRequiredService<Dapr.Actors.Client.IActorProxyFactory>(),
         actorConfig.TopicActorTypeName));
+
+builder.Services.AddSingleton<IScheduleActorInvoker>(sp =>
+    new ScheduleActorInvoker(
+        sp.GetRequiredService<Dapr.Actors.Client.IActorProxyFactory>(),
+        actorConfig.ScheduleActorTypeName));
 
 // Register SessionCoordinatorActor invoker (dedicated invoker for SessionCoordinatorActor
 // operations, used by QueueActor to self-register a session actor into its directory)
@@ -296,6 +302,7 @@ if (registerActors)
         options.Actors.RegisterActor<DaprMQ.HttpSinkActor>(actorConfig.HttpSinkActorTypeName);
         options.Actors.RegisterActor<DaprMQ.BlobReaperActor>(actorConfig.BlobReaperActorTypeName);
         options.Actors.RegisterActor<DaprMQ.TopicActor>(actorConfig.TopicActorTypeName);
+        options.Actors.RegisterActor<DaprMQ.ScheduleActor>(actorConfig.ScheduleActorTypeName);
         options.Actors.RegisterActor<DaprMQ.SessionCoordinatorActor>(actorConfig.SessionCoordinatorActorTypeName);
         options.Actors.RegisterActor<DaprMQ.CatalogActor>(actorConfig.CatalogActorTypeName);
         options.Actors.RegisterActor<DaprMQ.ScalingRegistryActor>(actorConfig.ScalingRegistryActorTypeName);

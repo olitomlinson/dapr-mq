@@ -12,7 +12,9 @@ public record ApiEnqueueItem(
     int Priority = 1,
     string? IdempotencyKey = null,
     string? SessionId = null,
-    int? ExpiryTtlSeconds = null
+    int? ExpiryTtlSeconds = null,
+    // No sooner than this time. A future one sends the whole enqueue to the target's ScheduleActor.
+    DateTimeOffset? DeliverAt = null
 );
 
 public record ApiAcknowledgeRequest(
@@ -37,7 +39,10 @@ public record ApiEnqueueResponse(
     bool Success,
     string Message,
     int ItemsEnqueued,
-    int ItemsDeduplicated = 0
+    int ItemsDeduplicated = 0,
+    int ItemsScheduled = 0,
+    // Parallel to the request's items when the enqueue was scheduled; null when it took the immediate path.
+    List<string>? ScheduleIds = null
 );
 
 public record ApiDequeueResponse(
@@ -153,6 +158,16 @@ public record ApiPublishResponse(
     bool Accepted,
     string PublishId,
     long Sequence
+);
+
+/// <summary>A scheduled publish: the topic hasn't received the items yet, so there is no publish id or sequence.</summary>
+public record ApiScheduledPublishResponse(
+    bool Accepted,
+    List<string> ScheduleIds
+);
+
+public record ApiCancelScheduledResponse(
+    bool Success
 );
 
 public record ApiSubscribeRequest(
