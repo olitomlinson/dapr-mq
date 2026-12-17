@@ -5,7 +5,7 @@ namespace DaprMQ.Client;
 // Mirrors DaprMQ.ApiServer.Models.ApiModels.cs, client side. Field names/casing match the
 // server's camelCase JSON convention (System.Text.Json, PropertyNamingPolicy.CamelCase).
 
-internal record EnqueueResponseWire(bool Success, string Message, int ItemsEnqueued, int ItemsDeduplicated = 0);
+internal record EnqueueResponseWire(bool Success, string Message, int ItemsEnqueued, int ItemsDeduplicated = 0, int ItemsScheduled = 0, List<string>? ScheduleIds = null);
 
 internal record DequeueLockedItemWire(
     JsonElement Item, int Priority, string LockId, double LockExpiresAt,

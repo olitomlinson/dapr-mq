@@ -90,6 +90,13 @@ if (result is not null)
 await client.EnqueueAsync("quotes", [new EnqueueItemDto(new { price = 42 }, ExpiryTtlSeconds: 3600)]);
 ```
 
+**Scheduled delivery.** Set `DeliverAt` on an `EnqueueItemDto` to deliver it no sooner than that time (up to about a second after). If any item in a call has a future `DeliverAt`, the whole call is scheduled: `EnqueueResult.ScheduleIds` then has one id per item, and items without a future `DeliverAt` arrive about a second later. A scheduled item's expiry counts from its `DeliverAt`. Cancel one before it is delivered with `CancelScheduledAsync(queueId, scheduleId)`; once it has been delivered, was already cancelled, or never existed, that throws `ScheduleNotFoundException`.
+
+```csharp
+var result = await client.EnqueueAsync("reminders", [new EnqueueItemDto(new { userId = 7 }, DeliverAt: DateTimeOffset.UtcNow.AddHours(24))]);
+await client.CancelScheduledAsync("reminders", result.ScheduleIds![0]);
+```
+
 **Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass `allowCompetingConsumers: true` so each can hold its own locks concurrently.
 
 ## Consuming a queue over a stream (`ConsumeAsync`, `QueueConsumer`)

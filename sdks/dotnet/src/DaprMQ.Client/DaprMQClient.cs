@@ -93,7 +93,8 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                 priority = i.Priority,
                 idempotencyKey = i.IdempotencyKey,
                 sessionId = i.SessionId,
-                expiryTtlSeconds = i.ExpiryTtlSeconds
+                expiryTtlSeconds = i.ExpiryTtlSeconds,
+                deliverAt = i.DeliverAt?.ToUniversalTime()
             })
         };
         var keys = keyed.Select(i => i.IdempotencyKey).ToList();
@@ -108,7 +109,25 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         }
 
         var result = await ReadRequiredAsync<EnqueueResponseWire>(response, ct);
-        return new EnqueueResult(result.Success, result.Message, result.ItemsEnqueued, result.ItemsDeduplicated);
+        return new EnqueueResult(result.Success, result.Message, result.ItemsEnqueued, result.ItemsDeduplicated, result.ItemsScheduled, result.ScheduleIds);
+    }
+
+    public async Task CancelScheduledAsync(string queueId, string scheduleId, CancellationToken ct = default)
+    {
+        // Not repeated on an unknown outcome: a second cancel of one that went through says SCHEDULE_NOT_FOUND.
+        using var response = await SendAsync("CancelScheduled", queueId,
+            () => new HttpRequestMessage(HttpMethod.Delete, Path(queueId, $"scheduled/{Uri.EscapeDataString(scheduleId)}")),
+            unknownIsRetryable: false, null, ct);
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw new ScheduleNotFoundException(await ReadErrorMessageAsync(response, ct));
+        }
+        throw await MapGenericErrorAsync(response, ct);
     }
 
     public async Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int ttlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default)
