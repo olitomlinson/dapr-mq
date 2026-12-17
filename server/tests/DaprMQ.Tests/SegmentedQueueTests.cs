@@ -235,12 +235,100 @@ public class SegmentedQueueTests
         Assert.Equal((2, 2), (ex.Range.HeadOffloadedSegment, ex.Range.TailOffloadedSegment));
     }
 
+    // --- PeekHead ---
+
+    [Fact]
+    public async Task PeekHead_ReadsAcrossSegmentsInFifoOrder_UpToMax()
+    {
+        var range = await AppendRangeAsync(null, Enumerable.Range(0, SegmentSize + 50).Select(i => (long)i));
+
+        var items = await _queue.PeekHeadAsync(range, SegmentSize + 10);
+
+        Assert.Equal(Enumerable.Range(0, SegmentSize + 10).Select(i => (long)i), items);
+    }
+
+    [Fact]
+    public async Task PeekHead_FewerItemsThanMax_ReturnsThemAll()
+    {
+        var range = await AppendRangeAsync(null, [1, 2, 3]);
+
+        Assert.Equal([1L, 2L, 3L], await _queue.PeekHeadAsync(range, 1000));
+    }
+
+    [Fact]
+    public async Task PeekHead_RemovesNothing()
+    {
+        var range = await AppendRangeAsync(null, Enumerable.Range(0, SegmentSize + 1).Select(i => (long)i));
+
+        await _queue.PeekHeadAsync(range, 1000);
+
+        Assert.Equal(SegmentSize, ((Queue<long>)_data[Key(0)]).Count);
+        Assert.Single((Queue<long>)_data[Key(1)]);
+        _state.Verify(m => m.SetStateAsync(It.IsAny<string>(), It.IsAny<Queue<long>>(), It.IsAny<CancellationToken>()), Times.Exactly(SegmentSize + 1));
+        _state.Verify(m => m.RemoveStateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PeekHead_StartsAtTheHeadSegment()
+    {
+        Seed(3, [30, 31]);
+        Seed(4, [40]);
+
+        var items = await _queue.PeekHeadAsync(new QueueMetadata { HeadSegment = 3, TailSegment = 4, Count = 3 }, 10);
+
+        Assert.Equal([30L, 31L, 40L], items);
+    }
+
+    // --- UpdateInSegment ---
+
+    [Fact]
+    public async Task UpdateInSegment_ReplacesTheFirstMatch_InThatSegmentOnly()
+    {
+        Seed(0, [1, 2, 3]);
+        Seed(1, [2, 5]);
+
+        bool found = await _queue.UpdateInSegmentAsync(1, i => i == 2, _ => -2);
+
+        Assert.True(found);
+        Assert.Equal([1L, 2L, 3L], (Queue<long>)_data[Key(0)]);
+        Assert.Equal([-2L, 5L], (Queue<long>)_data[Key(1)]);
+    }
+
+    [Fact]
+    public async Task UpdateInSegment_KeepsTheEntryCountAndOrder()
+    {
+        Seed(0, [1, 2, 3]);
+
+        await _queue.UpdateInSegmentAsync(0, i => i == 2, _ => 20);
+
+        Assert.Equal([1L, 20L, 3L], (Queue<long>)_data[Key(0)]);
+    }
+
+    [Fact]
+    public async Task UpdateInSegment_NoMatch_ReportsNotFound_AndWritesNothing()
+    {
+        Seed(0, [1, 2, 3]);
+
+        bool found = await _queue.UpdateInSegmentAsync(0, i => i == 9, _ => 0);
+
+        Assert.False(found);
+        _state.Verify(m => m.SetStateAsync(It.IsAny<string>(), It.IsAny<Queue<long>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateInSegment_MissingSegment_ReportsNotFound()
+    {
+        Assert.False(await _queue.UpdateInSegmentAsync(7, _ => true, _ => 0));
+    }
+
     // --- Staging ---
 
     [Fact]
     public async Task NoOperation_SavesState()
     {
         var range = await AppendRangeAsync(null, Enumerable.Range(0, SegmentSize * 4).Select(i => (long)i));
+        await _queue.PeekHeadAsync(range, 10);
+        await _queue.UpdateInSegmentAsync(range.TailSegment, i => i == SegmentSize * 4 - 1, i => i);
         range = await _queue.OffloadAsync(range, bufferSegments: 1);
         range = await _queue.LoadAsync(range with { HeadSegment = 2 }, bufferSegments: 1);
         range = await _queue.MergeAtHeadAsync(range, [-1], i => i);

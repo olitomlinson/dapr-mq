@@ -34,6 +34,9 @@ public static class ActorMethodNames
     public const string ReleaseAndAcceptSession = "ReleaseAndAcceptSession";
     public const string ReportSessionChanges = "ReportSessionChanges";
 
+    public const string Schedule = "Schedule";
+    public const string CancelScheduled = "CancelScheduled";
+
     public const string RegisterCatalogBatch = "RegisterBatchAsync";
     public const string RegisterScaledObjects = "RegisterAsync";
 }

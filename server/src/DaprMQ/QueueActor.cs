@@ -428,40 +428,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// or on Acknowledge for DequeueLocked. This is a backstop only - if the issued ObjectClaimToken
     /// is redeemed via the download endpoint, deletion gets postponed further from that point.
     /// </summary>
-    private async Task ScheduleBlobReapingIfNeeded(string? itemJson)
-    {
-        if (itemJson == null || !BlobReferenceEnvelope.TryParse(itemJson, out var blobReference))
-        {
-            return;
-        }
-
-        // Blob references contain '/' (e.g. "prefix/objectId"), which breaks Dapr's actor HTTP
-        // routing if used directly as an ActorId (the id is embedded as a URL path segment).
-        // Derive a stable, slash-free id instead, so repeated calls for the same blob target the
-        // same reaper actor instance rather than fanning out unboundedly.
-        var reaperActorId = new ActorId(HashBlobReference(blobReference!));
-        try
-        {
-            await _blobReaperActorInvoker.InvokeMethodAsync<ScheduleDeletionRequest>(
-                reaperActorId,
-                "ScheduleDeletion",
-                new ScheduleDeletionRequest
-                {
-                    BlobReference = blobReference!,
-                    DelaySeconds = _blobReapConfig.BackstopSeconds
-                });
-        }
-        catch (Exception ex)
-        {
-            Logger.LogWarning(ex, "Failed to schedule blob reaping for {BlobReference}", blobReference);
-        }
-    }
-
-    private static string HashBlobReference(string blobReference)
-    {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(blobReference));
-        return Convert.ToHexString(hash);
-    }
+    private Task ScheduleBlobReapingIfNeeded(string? itemJson) =>
+        BlobReaping.ScheduleIfNeededAsync(_blobReaperActorInvoker, _blobReapConfig, itemJson, Logger);
 
     /// <summary>
     /// Validates a client-supplied IdempotencyKey before it's used as (a suffix of) an actor

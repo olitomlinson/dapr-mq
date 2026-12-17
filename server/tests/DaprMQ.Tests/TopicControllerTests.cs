@@ -17,8 +17,58 @@ public class TopicControllerTests
 
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
 
-    private TopicController CreateController(ITopicActorInvoker invoker, ExpiryConfig? expiryConfig = null) =>
-        new(_mockLogger.Object, invoker, new MessageExpiryStamper(expiryConfig ?? new ExpiryConfig(), new FakeTimeProvider(Now)));
+    private TopicController CreateController(ITopicActorInvoker invoker, ExpiryConfig? expiryConfig = null, IScheduleActorInvoker? schedule = null) =>
+        new(_mockLogger.Object, invoker, new MessageExpiryStamper(expiryConfig ?? new ExpiryConfig(), new FakeTimeProvider(Now)), schedule ?? Mock.Of<IScheduleActorInvoker>());
+
+    [Fact]
+    public async Task Publish_WithAFutureDeliverAt_SchedulesOnTheTopicsScheduleActor_AndReturns202WithScheduleIds()
+    {
+        var (invoker, captured) = CapturingInvoker();
+        var schedule = new Mock<IScheduleActorInvoker>();
+        ActorId? actor = null;
+        ScheduleRequest? scheduled = null;
+        schedule.Setup(i => i.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(
+                It.IsAny<ActorId>(), DaprMQ.ApiServer.Constants.ActorMethodNames.Schedule, It.IsAny<ScheduleRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<ActorId, string, ScheduleRequest, CancellationToken>((id, _, req, _) => (actor, scheduled) = (id, req))
+            .ReturnsAsync(new ScheduleResponse { Success = true, ScheduleIds = ["s1"] });
+        var request = new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { a = 1 }), ExpiryTtlSeconds: 3600, DeliverAt: Now.AddHours(1))]);
+
+        var result = await CreateController(invoker.Object, schedule: schedule.Object).Publish("topic-a", request);
+
+        var accepted = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(202, accepted.StatusCode);
+        Assert.Equal(["s1"], Assert.IsType<ApiScheduledPublishResponse>(accepted.Value).ScheduleIds);
+        Assert.Equal("topic:topic-a", actor!.GetId());
+        Assert.Null(scheduled!.SessionId);
+        Assert.Equal(Now.AddHours(1).ToUnixTimeSeconds() + 3600, Assert.Single(scheduled.Items).Item.ExpiryAt);
+        Assert.Null(captured());
+    }
+
+    [Fact]
+    public async Task CancelScheduled_CallsTheTopicsScheduleActor_AndMapsNotFoundTo404()
+    {
+        var schedule = new Mock<IScheduleActorInvoker>();
+        ActorId? actor = null;
+        schedule.Setup(i => i.InvokeMethodAsync<CancelScheduledRequest, CancelScheduledResponse>(
+                It.IsAny<ActorId>(), DaprMQ.ApiServer.Constants.ActorMethodNames.CancelScheduled, It.IsAny<CancelScheduledRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<ActorId, string, CancelScheduledRequest, CancellationToken>((id, _, _, _) => actor = id)
+            .ReturnsAsync(new CancelScheduledResponse { Success = false, ErrorCode = "SCHEDULE_NOT_FOUND" });
+
+        var result = await CreateController(Mock.Of<ITopicActorInvoker>(), schedule: schedule.Object).CancelScheduled("topic-a", "1794223200.0.k3Jq9xZ2LmA");
+
+        Assert.IsType<NotFoundObjectResult>(result);
+        Assert.Equal("topic:topic-a", actor!.GetId());
+    }
+
+    [Theory]
+    [InlineData("garbage")]
+    [InlineData("1794223200.0.k3Jq9xZ2LmA.b3JkZXItNDI")]
+    public async Task CancelScheduled_MalformedOrSessionId_Returns400(string scheduleId)
+    {
+        var result = await CreateController(Mock.Of<ITopicActorInvoker>()).CancelScheduled("topic-a", scheduleId);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
 
     private static ApiPublishRequest PublishRequestWithExpiry(int? expiryTtlSeconds) => new(new List<ApiEnqueueItem>
     {

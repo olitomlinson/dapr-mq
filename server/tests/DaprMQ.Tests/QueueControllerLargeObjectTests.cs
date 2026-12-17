@@ -45,7 +45,7 @@ public class QueueControllerLargeObjectTests
             (mockBlobReaperActorInvoker ?? new Mock<IBlobReaperActorInvoker>()).Object,
             new BlobReapConfig { BackstopSeconds = 86400, PostDownloadSeconds = 86400 },
             _mockSessionCoordinatorActorInvoker.Object,
-            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System));
+            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>());
         var httpContext = new DefaultHttpContext();
         httpContext.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };

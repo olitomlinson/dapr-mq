@@ -25,6 +25,7 @@ public class QueueController : ControllerBase
     private readonly BlobReapConfig _blobReapConfig;
     private readonly ISessionCoordinatorActorInvoker _sessionCoordinatorActorInvoker;
     private readonly MessageExpiryStamper _expiryStamper;
+    private readonly IScheduleActorInvoker _scheduleActorInvoker;
 
     private const int MaxSessionIdLength = 256;
     private const string MixedSessionsError = "All items in one enqueue must have the same sessionId";
@@ -40,7 +41,8 @@ public class QueueController : ControllerBase
         IBlobReaperActorInvoker blobReaperActorInvoker,
         BlobReapConfig blobReapConfig,
         ISessionCoordinatorActorInvoker sessionCoordinatorActorInvoker,
-        MessageExpiryStamper expiryStamper)
+        MessageExpiryStamper expiryStamper,
+        IScheduleActorInvoker scheduleActorInvoker)
     {
         _logger = logger;
         _actorInvoker = actorInvoker;
@@ -53,6 +55,7 @@ public class QueueController : ControllerBase
         _blobReapConfig = blobReapConfig;
         _sessionCoordinatorActorInvoker = sessionCoordinatorActorInvoker;
         _expiryStamper = expiryStamper;
+        _scheduleActorInvoker = scheduleActorInvoker;
     }
 
     /// <summary>
@@ -84,14 +87,6 @@ public class QueueController : ControllerBase
         error = null;
         return true;
     }
-
-    /// <summary>
-    /// Resolves the ActorId an Enqueue (or a session lease op) should target - the plain queue actor
-    /// when sessionId is absent, or its dedicated per-session QueueActor instance otherwise. See
-    /// plan §2.2 - routing is a controller-layer concern, never an actor-to-actor forward.
-    /// </summary>
-    private static string ResolveTargetActorId(string queueId, string? sessionId) =>
-        string.IsNullOrEmpty(sessionId) ? queueId : $"{queueId}-session-{sessionId}";
 
     /// <summary>
     /// Enqueue items to the queue with optional priority per item.
@@ -147,9 +142,15 @@ public class QueueController : ControllerBase
                 ItemJson = apiItem.Item.GetRawText(),
                 Priority = apiItem.Priority,
                 IdempotencyKey = apiItem.IdempotencyKey
-            }, apiItem.ExpiryTtlSeconds)).ToList();
+            }, apiItem.ExpiryTtlSeconds, apiItem.DeliverAt)).ToList();
 
-            return await EnqueueItemsAsync(queueId, ResolveTargetActorId(queueId, sessionId), actorItems);
+            var deliverAt = request.Items.Select(i => i.DeliverAt).ToList();
+            if (deliverAt.Any(_expiryStamper.IsFuture))
+            {
+                return await ScheduleItemsAsync(queueId, sessionId, actorItems, deliverAt);
+            }
+
+            return await EnqueueItemsAsync(queueId, TargetActorIds.Resolve(queueId, sessionId), actorItems);
         }
         catch (ActorCallException ex)
         {
@@ -183,6 +184,33 @@ public class QueueController : ControllerBase
         return BuildEnqueueResponse(queueId, result.ItemsEnqueued, result.ItemsDeduplicated);
     }
 
+    /// <summary>
+    /// A scheduled enqueue: the whole batch, in one call, to the target's ScheduleActor, which enqueues it
+    /// on the target when due. Items with no future deliverAt are due at once (on its next turn).
+    /// </summary>
+    private async Task<IActionResult> ScheduleItemsAsync(string queueId, string? sessionId, List<EnqueueItem> items, List<DateTimeOffset?> deliverAt)
+    {
+        var result = await _scheduleActorInvoker.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(
+            new ActorId(ScheduleActorIds.ForQueue(queueId, sessionId)),
+            ActorMethodNames.Schedule,
+            new ScheduleRequest
+            {
+                SessionId = sessionId,
+                Items = items.Select((item, i) => new ScheduleItem { Item = item, DeliverAt = ToUnixSeconds(deliverAt[i]) }).ToList()
+            });
+
+        if (!result.Success)
+        {
+            DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+            return BadRequest(new ApiErrorResponse(result.ErrorMessage ?? "Failed to schedule items"));
+        }
+
+        return new OkObjectResult(new ApiEnqueueResponse(true, $"Scheduled {items.Count} items to queue {queueId}", 0,
+            ItemsScheduled: items.Count, ScheduleIds: result.ScheduleIds));
+    }
+
+    internal static double? ToUnixSeconds(DateTimeOffset? time) => time?.ToUnixTimeMilliseconds() / 1000.0;
+
     private static IActionResult BuildEnqueueResponse(string queueId, int itemsEnqueued, int itemsDeduplicated)
     {
         var message = itemsDeduplicated > 0
@@ -205,10 +233,22 @@ public class QueueController : ControllerBase
         [FromHeader(Name = "idempotency-key")] string? idempotencyKey = null,
         [FromHeader(Name = "session-id")] string? sessionId = null,
         [FromHeader(Name = "expiry-ttl-seconds")] int? expiryTtlSeconds = null,
+        [FromHeader(Name = "deliver-at")] string? deliverAtHeader = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
+            DateTimeOffset? deliverAt = null;
+            if (deliverAtHeader != null)
+            {
+                if (!DateTimeOffset.TryParse(deliverAtHeader, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var parsed))
+                {
+                    return BadRequest(new ApiErrorResponse("deliver-at must be an ISO 8601 time"));
+                }
+                deliverAt = parsed;
+            }
+
             if (priority < 0)
             {
                 return BadRequest(new ApiErrorResponse("Priority must be non-negative"));
@@ -267,10 +307,15 @@ public class QueueController : ControllerBase
                     ItemJson = itemJson,
                     Priority = priority,
                     IdempotencyKey = idempotencyKey
-                }, expiryTtlSeconds)
+                }, expiryTtlSeconds, deliverAt)
             };
 
-            return await EnqueueItemsAsync(queueId, ResolveTargetActorId(queueId, sessionId), actorItems);
+            if (_expiryStamper.IsFuture(deliverAt))
+            {
+                return await ScheduleItemsAsync(queueId, sessionId, actorItems, [deliverAt]);
+            }
+
+            return await EnqueueItemsAsync(queueId, TargetActorIds.Resolve(queueId, sessionId), actorItems);
         }
         catch (ActorCallException ex)
         {
@@ -282,6 +327,52 @@ public class QueueController : ControllerBase
             _logger.LogError(ex, $"Error enqueuing object to queue {queueId}");
             return StatusCode(500, new ApiErrorResponse($"Internal error: {ex.Message}"));
         }
+    }
+
+    /// <summary>
+    /// Cancel a scheduled item before it is delivered. The scheduleId names the session, if any, so the
+    /// queue id is all else that is needed.
+    /// </summary>
+    [HttpDelete("{queueId}/scheduled/{scheduleId}")]
+    public async Task<IActionResult> CancelScheduled(string queueId, string scheduleId)
+    {
+        try
+        {
+            if (!ScheduleId.TryParse(scheduleId, out var parsed))
+            {
+                return BadRequest(new ApiErrorResponse("Malformed scheduleId"));
+            }
+
+            var result = await _scheduleActorInvoker.InvokeMethodAsync<CancelScheduledRequest, CancelScheduledResponse>(
+                new ActorId(ScheduleActorIds.ForQueue(queueId, parsed.SessionId)),
+                ActorMethodNames.CancelScheduled,
+                new CancelScheduledRequest { ScheduleId = scheduleId });
+
+            return ToCancelResult(result);
+        }
+        catch (ActorCallException ex)
+        {
+            _logger.LogWarning(ex, "Error cancelling scheduled item {ScheduleId} on queue {QueueId}", scheduleId, queueId);
+            return new DeliveryFailureResult(ex);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error cancelling scheduled item {ScheduleId} on queue {QueueId}", scheduleId, queueId);
+            return StatusCode(500, new ApiErrorResponse($"Internal error: {ex.Message}"));
+        }
+    }
+
+    internal static IActionResult ToCancelResult(CancelScheduledResponse result)
+    {
+        if (result.Success)
+        {
+            return new OkObjectResult(new ApiCancelScheduledResponse(true));
+        }
+
+        DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+        return result.ErrorCode == "SCHEDULE_NOT_FOUND"
+            ? new NotFoundObjectResult(new ApiErrorResponse(result.ErrorMessage ?? "Scheduled item not found", ErrorCode: result.ErrorCode))
+            : new ObjectResult(new ApiErrorResponse(result.ErrorMessage ?? "Failed to cancel", ErrorCode: result.ErrorCode)) { StatusCode = 500 };
     }
 
     /// <summary>

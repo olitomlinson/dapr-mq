@@ -14,12 +14,14 @@ public class TopicController : ControllerBase
     private readonly ILogger<TopicController> _logger;
     private readonly ITopicActorInvoker _actorInvoker;
     private readonly MessageExpiryStamper _expiryStamper;
+    private readonly IScheduleActorInvoker _scheduleActorInvoker;
 
-    public TopicController(ILogger<TopicController> logger, ITopicActorInvoker actorInvoker, MessageExpiryStamper expiryStamper)
+    public TopicController(ILogger<TopicController> logger, ITopicActorInvoker actorInvoker, MessageExpiryStamper expiryStamper, IScheduleActorInvoker scheduleActorInvoker)
     {
         _logger = logger;
         _actorInvoker = actorInvoker;
         _expiryStamper = expiryStamper;
+        _scheduleActorInvoker = scheduleActorInvoker;
     }
 
     /// <summary>
@@ -50,7 +52,27 @@ public class TopicController : ControllerBase
                 ItemJson = apiItem.Item.GetRawText(),
                 Priority = apiItem.Priority,
                 IdempotencyKey = apiItem.IdempotencyKey
-            }, apiItem.ExpiryTtlSeconds)).ToList();
+            }, apiItem.ExpiryTtlSeconds, apiItem.DeliverAt)).ToList();
+
+            if (request.Items.Any(i => _expiryStamper.IsFuture(i.DeliverAt)))
+            {
+                var scheduled = await _scheduleActorInvoker.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(
+                    new ActorId(ScheduleActorIds.ForTopic(topicId)),
+                    ActorMethodNames.Schedule,
+                    new ScheduleRequest
+                    {
+                        Items = actorItems.Select((item, i) => new ScheduleItem { Item = item, DeliverAt = QueueController.ToUnixSeconds(request.Items[i].DeliverAt) }).ToList()
+                    });
+
+                if (!scheduled.Success)
+                {
+                    DeliveryFailures.ThrowIfUnavailable(scheduled.ErrorCode, scheduled.ErrorMessage);
+                    return BadRequest(new ApiErrorResponse(scheduled.ErrorMessage ?? "Failed to schedule"));
+                }
+
+                // The topic hasn't received the items yet, so there is no publish id or sequence.
+                return StatusCode(202, new ApiScheduledPublishResponse(true, scheduled.ScheduleIds));
+            }
 
             var result = await _actorInvoker.InvokeMethodAsync<PublishRequest, PublishResponse>(
                 new ActorId(topicId),
@@ -72,6 +94,37 @@ public class TopicController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, $"Error publishing to topic {topicId}");
+            return StatusCode(500, new ApiErrorResponse($"Internal error: {ex.Message}"));
+        }
+    }
+
+    /// <summary>Cancel a scheduled publish before it is delivered.</summary>
+    [HttpDelete("{topicId}/scheduled/{scheduleId}")]
+    public async Task<IActionResult> CancelScheduled(string topicId, string scheduleId)
+    {
+        try
+        {
+            // Topic schedule ids never carry a session.
+            if (!ScheduleId.TryParse(scheduleId, out var parsed) || parsed.SessionId != null)
+            {
+                return BadRequest(new ApiErrorResponse("Malformed scheduleId"));
+            }
+
+            var result = await _scheduleActorInvoker.InvokeMethodAsync<CancelScheduledRequest, CancelScheduledResponse>(
+                new ActorId(ScheduleActorIds.ForTopic(topicId)),
+                ActorMethodNames.CancelScheduled,
+                new CancelScheduledRequest { ScheduleId = scheduleId });
+
+            return QueueController.ToCancelResult(result);
+        }
+        catch (ActorCallException ex)
+        {
+            _logger.LogWarning(ex, "Error cancelling scheduled publish {ScheduleId} on topic {TopicId}", scheduleId, topicId);
+            return new DeliveryFailureResult(ex);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error cancelling scheduled publish {ScheduleId} on topic {TopicId}", scheduleId, topicId);
             return StatusCode(500, new ApiErrorResponse($"Internal error: {ex.Message}"));
         }
     }

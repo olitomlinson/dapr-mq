@@ -19,6 +19,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     private readonly ActorModels.ISessionCoordinatorActorInvoker _sessionCoordinatorActorInvoker;
     private readonly SessionReleaseHandoff? _releaseHandoff;
     private readonly MessageExpiryStamper _expiryStamper;
+    private readonly ActorModels.IScheduleActorInvoker? _scheduleActorInvoker;
 
     /// <summary>
     /// ConsumeSession's fallback wait between polls, when the window is full or the queue is empty.
@@ -45,23 +46,16 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         ActorModels.IQueueActorInvoker queueActorInvoker,
         ActorModels.ISessionCoordinatorActorInvoker sessionCoordinatorActorInvoker,
         SessionReleaseHandoff? releaseHandoff = null,
-        MessageExpiryStamper? expiryStamper = null)
+        MessageExpiryStamper? expiryStamper = null,
+        ActorModels.IScheduleActorInvoker? scheduleActorInvoker = null)
     {
         _logger = logger;
         _queueActorInvoker = queueActorInvoker;
         _sessionCoordinatorActorInvoker = sessionCoordinatorActorInvoker;
         _releaseHandoff = releaseHandoff;
         _expiryStamper = expiryStamper ?? new MessageExpiryStamper(new ActorModels.ExpiryConfig(), TimeProvider.System);
+        _scheduleActorInvoker = scheduleActorInvoker;
     }
-
-    /// <summary>
-    /// Resolves the ActorId an Enqueue (or a session lease op) should target - the plain queue actor
-    /// when sessionId is absent, or its dedicated per-session QueueActor instance otherwise.
-    /// Mirrors QueueController.ResolveTargetActorId (plan §2.2 - routing is a
-    /// controller/gRPC-service-layer concern, never an actor-to-actor forward).
-    /// </summary>
-    private static string ResolveTargetActorId(string queueId, string? sessionId) =>
-        string.IsNullOrEmpty(sessionId) ? queueId : $"{queueId}-session-{sessionId}";
 
     public override async Task<EnqueueResponse> Enqueue(EnqueueRequest request, ServerCallContext context)
     {
@@ -80,7 +74,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
             // Validate priorities, and that every item targets the same actor - the plain queue or a
             // single session - so the enqueue commits as one transaction or not at all.
-            var targetActorId = ResolveTargetActorId(request.QueueId, request.Items[0].HasSessionId ? request.Items[0].SessionId : null);
+            var targetActorId = ActorModels.TargetActorIds.Resolve(request.QueueId, request.Items[0].HasSessionId ? request.Items[0].SessionId : null);
             foreach (var item in request.Items)
             {
                 if (item.Priority < 0)
@@ -88,7 +82,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     throw new RpcException(new Status(StatusCode.InvalidArgument, "Priority must be non-negative"));
                 }
 
-                if (ResolveTargetActorId(request.QueueId, item.HasSessionId ? item.SessionId : null) != targetActorId)
+                if (ActorModels.TargetActorIds.Resolve(request.QueueId, item.HasSessionId ? item.SessionId : null) != targetActorId)
                 {
                     throw new RpcException(new Status(StatusCode.InvalidArgument, "All items in one enqueue must have the same sessionId"));
                 }
@@ -106,7 +100,13 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 ItemJson = grpcItem.ItemJson,
                 Priority = grpcItem.Priority,
                 IdempotencyKey = grpcItem.HasIdempotencyKey ? grpcItem.IdempotencyKey : null
-            }, grpcItem.HasExpiryTtlSeconds ? grpcItem.ExpiryTtlSeconds : null)).ToList();
+            }, grpcItem.HasExpiryTtlSeconds ? grpcItem.ExpiryTtlSeconds : null, grpcItem.DeliverAt?.ToDateTimeOffset())).ToList();
+
+            var deliverAt = request.Items.Select(i => i.DeliverAt?.ToDateTimeOffset()).ToList();
+            if (deliverAt.Any(_expiryStamper.IsFuture))
+            {
+                return await ScheduleAsync(request, targetActorId, actorItems, deliverAt, context);
+            }
 
             var result = await _queueActorInvoker.InvokeMethodAsync<ActorModels.EnqueueRequest, ActorModels.EnqueueResponse>(
                 new ActorId(targetActorId),
@@ -141,6 +141,71 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         {
             _logger.LogError(ex, $"Error enqueuing items to queue {request.QueueId}");
             throw new RpcException(new Status(StatusCode.Internal, $"Internal error: {ex.Message}"));
+        }
+    }
+
+    /// <summary>A scheduled enqueue: the whole batch, in one call, to the target's ScheduleActor.</summary>
+    private async Task<EnqueueResponse> ScheduleAsync(EnqueueRequest request, string targetActorId, List<ActorModels.EnqueueItem> items,
+        List<DateTimeOffset?> deliverAt, ServerCallContext context)
+    {
+        var sessionId = request.Items[0].HasSessionId ? request.Items[0].SessionId : null;
+        var result = await RequireScheduleInvoker().InvokeMethodAsync<ActorModels.ScheduleRequest, ActorModels.ScheduleResponse>(
+            new ActorId(ActorModels.ScheduleActorIds.QueuePrefix + targetActorId),
+            ActorMethodNames.Schedule,
+            new ActorModels.ScheduleRequest
+            {
+                SessionId = string.IsNullOrEmpty(sessionId) ? null : sessionId,
+                Items = items.Select((item, i) => new ActorModels.ScheduleItem { Item = item, DeliverAt = deliverAt[i]?.ToUnixTimeMilliseconds() / 1000.0 }).ToList()
+            },
+            context.CancellationToken);
+
+        if (!result.Success)
+        {
+            DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+            throw new RpcException(new Status(StatusCode.InvalidArgument, result.ErrorMessage ?? "Failed to schedule items"));
+        }
+
+        return new EnqueueResponse
+        {
+            Success = true,
+            Message = $"Scheduled {items.Count} items to queue {request.QueueId}",
+            ItemsScheduled = items.Count,
+            ScheduleIds = { result.ScheduleIds }
+        };
+    }
+
+    private ActorModels.IScheduleActorInvoker RequireScheduleInvoker() =>
+        _scheduleActorInvoker ?? throw new RpcException(new Status(StatusCode.Unimplemented, "Scheduled delivery is not configured"));
+
+    public override async Task<CancelScheduledResponse> CancelScheduled(CancelScheduledRequest request, ServerCallContext context)
+    {
+        if (!ActorModels.ScheduleId.TryParse(request.ScheduleId, out var parsed))
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Malformed schedule_id"));
+        }
+
+        try
+        {
+            var result = await RequireScheduleInvoker().InvokeMethodAsync<ActorModels.CancelScheduledRequest, ActorModels.CancelScheduledResponse>(
+                new ActorId(ActorModels.ScheduleActorIds.ForQueue(request.QueueId, parsed.SessionId)),
+                ActorMethodNames.CancelScheduled,
+                new ActorModels.CancelScheduledRequest { ScheduleId = request.ScheduleId },
+                context.CancellationToken);
+
+            if (!result.Success)
+            {
+                DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+                throw new RpcException(new Status(
+                    result.ErrorCode == "SCHEDULE_NOT_FOUND" ? StatusCode.NotFound : StatusCode.Internal,
+                    result.ErrorMessage ?? "Failed to cancel"));
+            }
+
+            return new CancelScheduledResponse { Success = true };
+        }
+        catch (ActorModels.ActorCallException ex)
+        {
+            _logger.LogWarning(ex, "Error cancelling scheduled item {ScheduleId} on queue {QueueId}", request.ScheduleId, request.QueueId);
+            throw DeliveryFailures.ToRpcException(ex);
         }
     }
 
@@ -829,7 +894,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
         var sessionId = acceptResult.SessionId!;
         var leaseId = acceptResult.LeaseId!;
-        var sessionActorId = new ActorId(ResolveTargetActorId(start.QueueId, sessionId));
+        var sessionActorId = new ActorId(ActorModels.TargetActorIds.Resolve(start.QueueId, sessionId));
 
         // The reader and the poll loop both write, and gRPC forbids overlapping writes on one stream.
         using var writeLock = new SemaphoreSlim(1, 1);
