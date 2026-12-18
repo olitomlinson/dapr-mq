@@ -1,4 +1,4 @@
-# Large payload offload and streaming enqueue/dequeue
+# Large payloads: one storage rule, consumer-chosen delivery
 
 **Status:** proposed. Not yet implemented. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
 
@@ -35,140 +35,174 @@ There are also two gaps in the existing object path:
   is only scheduled on dequeue or acknowledge
   ([QueueActor.cs:388](../../server/src/DaprMQ/QueueActor.cs#L388)). If the actor call fails, nothing
   ever deletes the blob, and the Binary Store has no list operation to find it later.
+- **A producer can forge a blob reference.** An item counts as an envelope only because of its JSON:
+  [BlobReferenceEnvelope.TryParseEnvelope](../../server/src/DaprMQ.Interfaces/BlobReferenceEnvelope.cs)
+  matches any item with a string `__daprmq_blob_ref__` property, and no enqueue path rejects one. A
+  producer who enqueues `{"__daprmq_blob_ref__": "<key>"}` through plain `enqueue` gets a valid claim
+  token for that key on dequeue ([QueueActor.cs:1515](../../server/src/DaprMQ/QueueActor.cs#L1515)),
+  so they can read any blob whose key they know. Settling the item schedules a reap for that key, so
+  they can delete it too. Keys are random GUIDs, but claim tokens are signed, not encrypted, so anyone
+  holding a token can read the key inside it. With no authentication on the API today there's no
+  access boundary to cross yet, but the hole opens as soon as there is one.
+
+The second gap belongs to `enqueue-object`, which this proposal removes. The third is fixed in phase
+1, by moving the blob reference out of the payload ([The blob reference](#the-blob-reference)). The
+first is fixed in phase 2, when every buffered path returns a claim token.
 
 ## Proposal
 
-Two features that share one storage path:
+**One way to store a payload, and the consumer chooses how to receive it.**
 
-1. **Transparent offload.** The API server sends any enqueued payload over a configured size to the
-   Binary Store and enqueues a small envelope in its place. On every delivery path, the server reads
-   the payload back and returns it inline. Producers, consumers and SDKs see no difference.
-2. **Streaming enqueue and dequeue.** New opt-in calls, over HTTP and gRPC, that move a payload in
-   chunks between the client and the Binary Store. DaprMQ never holds the whole message in memory.
+- **Storage rule.** A payload is bytes plus a content type. The API server stores it inline in the
+  segment when it is JSON and no larger than `DAPRMQ_INLINE_MAX_BYTES`, and in the Binary Store
+  otherwise. The rule is the same whichever enqueue call the producer used.
+- **Delivery rule.** How the payload comes back depends on the call the consumer makes, never on how it
+  was enqueued:
+  - **Streaming calls** (`dequeue-stream`, `DequeueStream`) always return the raw bytes.
+  - **Buffered calls** (`dequeue`, `Dequeue`, `DequeueLocked`, `Consume`, `ConsumeSession`, HTTP
+    sinks) return the payload inline when it is JSON and no larger than
+    `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`. Otherwise they return the item's metadata with a signed claim
+    token, `payloadSize` and `contentType`, and the consumer fetches the payload with the token
+    ([Delivery: signed claim tokens](#delivery-signed-claim-tokens)).
 
-`QueueActor` stays almost unchanged. It stores and moves envelopes, as it already does for
-`enqueue-object` items. All upload, download and rehydration happens in the API server (and in
-`HttpSinkActor` for HTTP sinks).
+`QueueActor` stores and moves each item's blob reference alongside its payload. All upload, download,
+read-back and token signing happens in the API server (and in `HttpSinkActor` for HTTP sinks).
 
-### Payload kinds
+### What changes first
 
-The envelope gains a `kind` string so the server knows how to deliver an offloaded payload:
+Pre-v1, so no alias and no migration. Object items already stored in a deployment become unreadable.
 
-```json
-{"__daprmq_blob_ref__": "orders/9f2c...", "size": 5242880, "contentType": "application/json", "kind": "item"}
+- `POST /queue/{id}/enqueue-object` and its config are removed. `enqueue-stream` replaces it in
+  phase 3.
+- The blob reference moves out of `ItemJson` into its own field, and `BlobReferenceEnvelope`'s
+  in-payload marker is removed.
+- Until phase 2, nothing creates blob references, so every item is inline and no claim token is
+  issued.
+
+Kept: `IObjectStore`, `BlobReaperActor`, the Binary Store component, `ObjectClaimToken` and
+`IObjectClaimTokenIssuer`, `GET /object/{token}`, and `BlobReapConfig`.
+
+### The blob reference
+
+An offloaded item's reference is a field beside its payload, never inside it:
+
+```csharp
+public record BlobRef(string Key, long Size, string ContentType);
+
+// On EnqueueItem, QueueSegmentItem, LockState, TopicItem and ScheduledItem:
+public string ItemJson { get; init; }   // empty when Blob is set
+public BlobRef? Blob { get; init; }     // set only by the API server
 ```
 
-- **`kind` says how the payload is delivered, which follows from how it was enqueued.** `"item"`
-  means it was a queue item offloaded by transparent offload, and is returned inline. `"object"`
-  means it was streamed in, and is returned as a claim token or a stream.
-- **`contentType` says what format it's in**, and takes any value (`application/json`,
-  `application/x-ndjson`, `image/png`, ...). A new format needs no envelope change. A new `kind` is
-  only needed for a new way of delivering.
+- **Only the API server sets `Blob`.** Producers reach the actor through the API's own request types
+  (`ApiEnqueueRequest`, the gRPC `EnqueueItem`), which have no such field. Whatever JSON a producer
+  sends stays opaque payload, so a reference can't be forged on any path, now or in future.
+- **The actor decides whether an item is offloaded from `Blob`,** not by parsing `ItemJson`. It signs
+  tokens and schedules reaps only for items with `Blob` set.
+- **Every move carries `Blob` with the item:** segments, locks, nack, lock expiry, session restore,
+  dead-lettering, `ScheduleActor` and topic fan-out.
+- **There is no `kind`.** Delivery depends only on the consumer's call, `ContentType` and `Size`, so
+  the reference doesn't need to record how the payload arrived.
+- **The reference never leaves the server.** A consumer sees the payload, or a claim token for it.
 
-| Payload | Created by | Buffered dequeue returns | Streaming dequeue returns |
-|---|---|---|---|
-| Inline item | `enqueue`, under the threshold | the JSON | the JSON as the body |
-| Offloaded item (`kind: "item"`) | `enqueue`, over the threshold | the JSON, read back from the blob | the blob as the body |
-| Object (`kind: "object"`) | `enqueue-stream`, any content type | `{objectClaimToken, contentType}`, as today | the blob as the body |
+### Storage: transparent offload
 
-Only transparent offload creates `"item"`. Its payload arrived as a JSON item that was already
-parsed, so it is known to be valid JSON and safe to return inline. A streamed body is never
-validated, may not be a single JSON value (JSON Lines isn't), and may be far larger than a caller
-expects inline, so it is always an object, whatever its content type. Buffered dequeue keeps returning
-a claim token for objects. Streaming dequeue returns every payload as raw bytes, so a streaming
-consumer never needs claim tokens.
+**Thresholds.**
 
-Pre-v1, existing envelopes without `kind` are read as `"object"`. No migration.
+| Setting | Default | Meaning |
+|---|---|---|
+| `DAPRMQ_INLINE_MAX_BYTES` | 64 KiB | Largest JSON payload stored inline. Larger ones go to the Binary Store. |
+| `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` | 4 MiB | Largest payload a buffered call returns inline. Must be at least the storage threshold. |
+| `DAPRMQ_OBJECT_MAX_BYTES` | 100 MiB | Largest payload accepted by any enqueue call. |
 
-### Transparent offload
+Helm: `blobStore.inlineMaxBytes`, `blobStore.inlineDeliveryMaxBytes`, `blobStore.objectMaxBytes`.
 
-**Threshold.** `DAPRMQ_INLINE_MAX_BYTES`, deployment-wide, default 64 KiB; `0` turns the feature
-off. It's measured on the UTF-8 length of the item's JSON. Helm: `blobStore.inlineMaxBytes`.
-
-**Enqueue** (HTTP `enqueue`, gRPC `Enqueue`, both of which already hold the item in memory):
+**Enqueue** (HTTP `enqueue`, gRPC `Enqueue`, which already hold every item in memory):
 
 1. Validate the request as today.
-2. For each item over the threshold, upload its JSON with content type `application/json` and
-   replace `ItemJson` with a `kind: "item"` envelope. A batch uploads in parallel, at most 8 at once,
-   and every upload finishes before the actor call.
+2. Upload each item over the threshold with content type `application/json`, set its `Blob`, and
+   clear its `ItemJson`. A batch uploads at most 8 at once, and every upload finishes before
+   the actor call.
 3. Make the one actor call, unchanged.
 
-The blobs are durable before the actor commits, so a 200 still means every item is stored.
+The blobs are durable before the actor commits, so a 200 still means every item is stored. If an
+upload fails, the server deletes the blobs already uploaded for that request and returns the upload's
+error: 413 for too large, 507 when the store is full, 503 when it's unavailable. Nothing is enqueued.
 
-If an upload fails, the server deletes the blobs it already uploaded for that request and returns the
-upload's error: 413 for an object that's too large, 507 when the store is full, and 503 for an
-unavailable store. Nothing is enqueued.
+**Topic publish isn't offloaded in the first phase.** One blob shared by N subscriber queues would be
+reaped on the first subscriber's acknowledge. See [Open questions](#open-questions) 2.
 
-**Dequeue.** Every delivery path puts the payload back inline before replying:
+### Delivery: signed claim tokens
 
-- HTTP `dequeue` (plain and locked): in `ResolveItemElement`
-  ([QueueController.cs:454](../../server/src/DaprMQ.ApiServer/Controllers/QueueController.cs#L454)).
-- gRPC `Dequeue`, `DequeueLocked`, `Consume`, `ConsumeSession`.
-- `HttpSinkActor`: it already has `IObjectStore` in the actor host. It sends JSON payloads inline and
-  keeps claim tokens for objects ([HttpSinkActor.cs:172](../../server/src/DaprMQ/HttpSinkActor.cs#L172)).
-- `AdminReadService` peek: shows size and an "offloaded" badge, and reads the payload only when it's
-  opened.
+A buffered call that doesn't return a payload inline signs a claim token for it. The token is the
+existing `ObjectClaimToken`: an HMAC-signed JWT carrying the blob reference, content type and expiry,
+signed with `DAPRMQ_OBJECT_CLAIM_SIGNING_KEY`. It gains the queue id, so per-queue authorization can
+check it when DaprMQ has any.
 
-A batch downloads in parallel, at most 8 at once. Response sizes are the same as when these payloads
-were inline, so transport limits apply exactly as they do today.
+The consumer fetches the payload with the token, on any API server pod:
 
-**If a blob is missing on delivery:** the server logs an error and fails the call. A locked item
-comes back when its lock expires, and goes to the dead-letter queue after `MaxDeliveryCount`. A plain
-dequeue has already removed the item, so it's lost. That is the same at-most-once delivery as any
-plain dequeue whose response fails. A missing blob for a live item means a reaping bug, not a normal
-state.
+- HTTP: `GET /object/{token}`, as today. The body is the payload, `Content-Type` is the stored
+  content type, and `Content-Length` is its size.
+- gRPC: `rpc GetObject(GetObjectRequest) returns (stream ObjectChunk)`, chunks of at most 64 KiB.
 
-**Reaping.** The actor schedules the reap on plain dequeue and on acknowledge, as today. Offloaded
-items (`kind: "item"`) use a shorter delay, `DAPRMQ_BLOB_REAP_ITEM_SECONDS` (default 300), because
-the server delivers them inline and nothing redeems them later; see [Open questions](#open-questions) 3. Objects
-keep the 24-hour backstop. Dead-letter, nack, lock expiry, session restore and scheduled delivery all move the
-envelope as-is, so the blob lives exactly as long as the item.
+The server verifies the signature and expiry, then streams the blob. It never calls the actor.
 
-**Not offloaded in phase 1: topic publish.** `TopicActor` fans one publish out to N subscriber queues.
-A shared blob would be reaped on the first subscriber's acknowledge while the others still need it.
-Topic publishes stay inline until DaprMQ has message expiry; see [Open questions](#open-questions) 2.
+- **A token can't be altered, but it can be read.** It's a signed JWT, not an encrypted one, so its
+  holder can decode the blob key. That's harmless: with the reference outside the payload, knowing a
+  key doesn't let anyone build an item or a token for it. Changing the token fails verification. The
+  rule that a raw `BlobReference` is never exposed
+  ([Models.cs:285](../../server/src/DaprMQ.Interfaces/Models.cs#L285)) means no response field carries
+  one. It doesn't make the key secret.
+- **Every buffered call works the same way, locked or plain.** A plain dequeue gets a token too, and
+  the blob outlives the dequeue by the reap delay ([Reaping](#reaping)), so the consumer can still
+  fetch it.
+- **The lock isn't checked.** A fetch after the lock is lost wastes a read, but the ack still fails,
+  so correctness doesn't depend on it.
+- **HTTP sinks** send the token, as they do today ([HttpSinkActor.cs:172](../../server/src/DaprMQ/HttpSinkActor.cs#L172)).
+  The endpoint fetches the payload with `GET /object/{token}`.
+
+Fetching by lock id, with a read-only actor turn to find the blob and check the lock, was considered
+and rejected. It costs a turn on the queue's actor for every fetch, and that actor is the per-queue
+bottleneck ([per-queue-ack-aggregator.md](per-queue-ack-aggregator.md)).
+
+**If a blob is missing on delivery or fetch,** the server logs an error and fails the call. A locked
+item comes back when its lock expires, and goes to the dead-letter queue after `MaxDeliveryCount`. A
+missing blob for a live item means a reaping bug, not a normal state.
 
 ### Streaming enqueue and dequeue
 
-These are for payloads too large to buffer, or for producers and consumers that already work with
-streams. Server memory per call is bounded by the chunk size and pipe buffer, not by the payload
-size. The size cap is `DAPRMQ_OBJECT_MAX_BYTES` (default 100 MiB), not the 16 MB gRPC message limit,
-because each frame is a separate message.
+Required now. These calls move a payload in chunks between the client and the Binary Store, so server
+memory per call depends on the chunk size and pipe buffer, not the payload size. The cap is
+`DAPRMQ_OBJECT_MAX_BYTES`, not the 16 MB gRPC message limit, because each frame is a separate
+message.
 
 #### HTTP
 
-**`POST /queue/{id}/enqueue-stream`** replaces `enqueue-object` (pre-v1, no alias).
+**`POST /queue/{id}/enqueue-stream`**
 
 - The body is the payload. Metadata uses the existing headers: `content-type`, `priority`,
-  `idempotency-key`, `session-id`, `prefix`.
-- The body streams into `IObjectStore.UploadAsync`, as `enqueue-object` does today.
-- Every body becomes an object (`kind: "object"`), whatever its content type, and always uploads to
-  the Binary Store. See [Payload kinds](#payload-kinds) for why a streamed body is never returned
-  inline.
-- `size` in the envelope is the number of bytes actually uploaded, counted while streaming. Today it
-  comes from `Content-Length` and is empty for a chunked upload.
+  `idempotency-key`, `session-id`, `prefix`, `deliver-at`, `expiry-ttl-seconds`.
+- The storage rule applies. A JSON body no larger than `DAPRMQ_INLINE_MAX_BYTES` is buffered and
+  stored inline. Any other body streams into `IObjectStore.UploadAsync`. The server reads up to the
+  threshold plus one byte to decide which.
+- `Blob.Size` is the number of bytes actually uploaded, counted while streaming, so a
+  chunked upload with no `Content-Length` still gets one.
 
 **`POST /queue/{id}/dequeue-stream`** returns one item, with the payload as the response body.
 
 - Request: the same headers as `dequeue` (`require-ack`, `ttl-seconds`, `allow-competing-consumers`,
   `lease-id`). `count` is not accepted.
-- 200 response:
-  - The body is the payload: the inline JSON, or the blob streamed chunk by chunk.
-  - `Content-Type` is `application/json` for items, or the object's stored content type.
-  - `Content-Length` comes from the envelope's `size` when it's known.
-  - Headers carry the metadata: `priority`, `delivery-count`, and, for locked mode, `lock-id` and
-    `lock-expires-at`.
+- 200 response: the body is the payload, inline or streamed from the blob. `Content-Type` is the stored
+  content type, `Content-Length` is the stored size, and headers carry `priority`, `delivery-count`,
+  and, in locked mode, `lock-id` and `lock-expires-at`.
 - Other responses match `dequeue`: 204 empty, 423 locked, 410 lease expired, 503 and 504.
 
 **Failure part-way through the body.** `DownloadAsync` reads the first chunk before returning
 ([DaprBinaryStoreObjectStore.cs:61](../../server/src/DaprMQ.ApiServer/Services/DaprBinaryStoreObjectStore.cs#L61)),
 so a missing blob fails before the status line goes out. A later failure aborts the connection, and
-`Content-Length` lets the client see the body was cut short.
-
-- In locked mode the client doesn't acknowledge, so the item comes back on lock expiry. The docs
-  should recommend locked mode for `dequeue-stream`.
-- In plain mode the item was removed before the body started, so a broken stream loses it. This is
-  the same at-most-once delivery as plain `dequeue`, but the window lasts as long as the transfer.
+`Content-Length` lets the client see the body was cut short. In locked mode the item comes back on lock
+expiry. In plain mode it was removed before the body started, so a broken stream loses it: at-most-once,
+as with plain `dequeue`, but for the length of the transfer. The docs recommend locked mode.
 
 #### gRPC
 
@@ -176,15 +210,15 @@ so a missing blob fails before the status line goes out. A later failure aborts 
 // Client-streaming: the first frame is `start`, every later frame is `chunk`.
 rpc EnqueueStream(stream EnqueueStreamRequest) returns (EnqueueResponse);
 
-// Server-streaming: the first frame is `header` (or a terminal empty/locked/error), then `chunk`s.
+// Server-streaming: the first frame is `header` (or a terminal empty/locked), then `chunk`s.
 rpc DequeueStream(DequeueStreamRequest) returns (stream DequeueStreamResponse);
 
-// Server-streaming download of a claimed object, the gRPC equivalent of GET /object/{token}.
+// Server-streaming download by claim token, the gRPC equivalent of GET /object/{token}.
 rpc GetObject(GetObjectRequest) returns (stream ObjectChunk);
 
 message EnqueueStreamRequest {
   oneof payload {
-    EnqueueStreamStart start = 1;   // queue_id, priority, idempotency_key, session_id, content_type
+    EnqueueStreamStart start = 1;   // queue_id, priority, idempotency_key, session_id, content_type, deliver_at
     bytes chunk = 2;
   }
 }
@@ -199,34 +233,70 @@ message DequeueStreamResponse {
 }
 ```
 
-- **Server side.** gRPC frames are written into a `System.IO.Pipelines` `Pipe` whose reader is passed
-  to `UploadAsync`. The pipe's pause threshold (1 MiB) provides backpressure, and HTTP/2 flow control
-  carries it back to the client. Downloads write each Binary Store chunk as one `chunk` frame, at
-  most 64 KiB.
-- **Enqueue rules** match HTTP `enqueue-stream`: every payload becomes an
-  object, and the size is counted while uploading.
-- **Mid-stream failure on dequeue:** the call ends with a non-OK status after some chunks. The SDK
+- **Server side.** gRPC frames go into a `System.IO.Pipelines` `Pipe` whose reader is passed to
+  `UploadAsync`. The pipe's pause threshold (1 MiB) applies backpressure, and HTTP/2 flow control
+  carries it back to the client. Downloads send each Binary Store chunk as one `chunk` frame.
+- **The enqueue rules** match `enqueue-stream`.
+- **Failure part-way through a dequeue:** the call ends with a non-OK status after some chunks. The SDK
   discards the partial payload and reports the error.
 
-#### Consume streams
+#### Consume streams: large payloads
 
-`Consume` and `ConsumeSession` deliver several items in turn over one stream, so they don't send
-payloads in chunks. Splitting payloads into chunk frames would block every later delivery behind one
-large item.
+`Consume` and `ConsumeSession` deliver many items over one stream with prefetch, automatic lock
+renewal and batched acks. For a payload the delivery rule doesn't return inline,
+`ConsumeDelivered` and `SessionDelivered` gain `object_claim_token`, `payload_size` and `content_type`,
+and leave `item_json` empty. The SDK gives the handler a lazy stream that calls `GetObject` with the
+token on first read.
 
-- Items, inline or offloaded, are delivered inline (transparent offload).
-- Objects are delivered with a claim token: new fields `object_claim_token = 6` and `content_type = 7`
-  on `ConsumeDelivered` and `SessionDelivered`. The SDK fetches the bytes with `GetObject` on the same
-  channel, so no HTTP address is needed.
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as Handler (SDK)
+    participant G as API server
+    participant A as QueueActor
+    participant B as Binary Store
 
-#### Fixing gRPC claim tokens (prerequisite)
+    Note over G,A: Delivery
+    G->>A: DequeueLocked (refill prefetch)
+    A-->>G: item + Blob (key) + lockId
+    G->>G: sign claim token {blob key, queueId, contentType, expiry}
+    G-->>H: ConsumeDelivered {lockId, object_claim_token, payload_size, content_type}
 
-gRPC dequeue must stop sending the raw marker:
+    Note over H,B: Fetch, only when the handler reads the payload (any API server pod)
+    H->>G: GetObject(object_claim_token)
+    G->>G: verify signature and expiry
+    G->>B: DownloadAsync(blob key)
+    B-->>G: chunks
+    G-->>H: ObjectChunk stream
 
-- Add `repeated string object_claim_token` and `repeated string content_type` to `DequeueSuccess` and
-  `DequeueLockedSuccess`, parallel to `item_json`. An empty string means the item is inline.
-- Fill them the way `ResolveItemElement` does: an offloaded item is rehydrated, an object gets its
-  token, and the marker is never sent.
+    Note over H,A: Settle (same as today)
+    H->>G: Ack(lockId)
+    G->>A: AcknowledgeBatch
+    A->>A: schedule blob reap (BlobReapConfig delay)
+```
+
+- **The fetch is a separate call** so that each payload gets its own HTTP/2 flow control. A large
+  payload streams only as fast as its handler reads, and other deliveries keep flowing on the
+  `Consume` stream. Sending the payload in chunk frames on the `Consume` stream itself was rejected:
+  every prefetched payload would arrive before a handler needed it, the SDK would have to hold up to
+  prefetch window × payload size in memory, and one slow payload would stall the whole stream.
+- **It's lazy.** A handler that settles from the metadata alone never fetches, so nothing is
+  transferred for it.
+- **It never calls the actor**, so the cost of a large item is one blob download, as on any other
+  path.
+
+Making consumers of large payloads call `DequeueStream` instead of `Consume` was also rejected. A
+large item at the head of the queue would stall every `Consume` consumer, or be skipped and break
+FIFO, and the consumer can't know in advance what sizes producers send.
+
+### Reaping
+
+Unchanged. The actor schedules the reap on plain dequeue and on acknowledge, after
+`BlobReapConfig`'s delay (24 hours by default). The delay must be at least the claim token TTL
+(`DAPRMQ_OBJECT_CLAIM_TOKEN_TTL_SECONDS`, also 24 hours), so a token issued before settlement can
+still be redeemed until it expires. Dead-letter, nack, lock expiry, session restore and scheduled
+delivery carry `Blob` with the item, so the blob lives as long as the item plus the delay. See
+[Open questions](#open-questions) 5.
 
 ### Orphaned blobs
 
@@ -237,135 +307,122 @@ A blob is orphaned when it's uploaded but never committed in an item.
 | Actor returns a validation error, or `UNAVAILABLE` (not performed) | Server deletes the request's blobs. |
 | Item skipped as a duplicate by idempotency key | Server deletes that item's blob. Needs per-item results: `EnqueueResponse.DeduplicatedIndexes`. |
 | Upload part-way through a batch fails | Server deletes the blobs already uploaded. |
-| `DELIVERY_UNKNOWN`, or the API server crashes between upload and commit | **Leaked.** The item may have been committed, so deleting is unsafe. The Binary Store can't list, so no sweep can find it. |
+| `DELIVERY_UNKNOWN`, or the API server crashes between upload and commit | **Leaked.** The item may have been committed, so deleting is unsafe. See [Open questions](#open-questions) 3. |
 
 Deletes go through `BlobReaperActor.ScheduleDeletion` with no delay, so a failed delete is retried.
-The leak in the last row already exists for `enqueue-object`. It's rare, since it needs a crash or a
-lost actor response.
 
 ### Not changed
 
-- `QueueActor` segment, lock, sweep and session logic. The actor's only change is per-item
-  deduplication results.
-- Segment storage (state store, 100 items per segment). Offloading whole segments was considered and
-  is not part of this proposal.
-- `GET /object/{token}`, claim tokens, `BlobReapConfig` TTLs.
-- `ScheduleActor` (proposed on `feature/scheduled-delivery`): it forwards envelopes unchanged.
+- `QueueActor` segment, lock, sweep and session logic. The actor's changes are carrying `Blob` with
+  each item, and per-item deduplication results.
+- `ObjectClaimToken`, `GET /object/{token}` and `BlobReapConfig`, apart from the token gaining the
+  queue id.
+- Segment storage: state store, 100 items per segment.
+- `ScheduleActor`: it forwards items, `Blob` included, unchanged.
 
 ## Limits and costs
 
-- **Latency.** Each offloaded item adds one Binary Store upload on enqueue and one download on
-  delivery. Inline items, the common case under 64 KiB, cost nothing extra.
-- **Memory.** Transparent offload still buffers each payload in the API server, as inline payloads
-  are today. Only the streaming calls avoid that.
-- **Transport mismatch.** An item enqueued over HTTP can be up to ~30 MB, but gRPC delivery is capped
-  at 16 MB per message. That's true today, too. Streaming dequeue or `GetObject` has no such cap.
+- **Latency.** Each offloaded payload adds one upload on enqueue and one download on delivery. Inline
+  payloads, the common case under 64 KiB, cost nothing extra.
+- **Memory.** Buffered calls hold each payload in the API server, up to
+  `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` per item on delivery. Streaming calls and claim-token fetches
+  avoid that.
+- **Transport limits.** The delivery cap is per item. A single item always fits a gRPC message, but a
+  batch dequeue (`count` > 1) of large items can still pass 16 MB, as it can today. See
+  [Open questions](#open-questions) 4.
 - **Ordering.** Offload happens before the actor call, so it doesn't affect FIFO order or `Sequence`.
 
 ## Tests (TDD order, per CLAUDE.md)
 
+Each phase writes its own tests first, outside-in.
+
 1. **Integration** (HTTP and gRPC contract):
-   - Enqueue a JSON item over the threshold, dequeue it (plain, locked, consume): the same JSON comes
-     back.
-   - `enqueue-stream` then `dequeue-stream`: the same bytes and content type come back, for JSON and
-     binary bodies, including chunked uploads with no `Content-Length`. A JSON body sent to
-     `enqueue-stream` comes back from plain `dequeue` as a claim token, not inline.
+   - Phase 1: `enqueue-object` returns 404.
+   - Phase 1: an item `{"__daprmq_blob_ref__": "<key of a real blob>"}` enqueued through `enqueue`,
+     gRPC `Enqueue` and topic publish comes back unchanged as ordinary JSON, with no claim token. After
+     it's acknowledged, the real blob is still there.
+   - No response on any path contains a blob key outside a claim token.
+   - A JSON item over the storage threshold, dequeued plain, locked and through `Consume`, comes back as
+     the same JSON.
+   - An item over the delivery cap, dequeued plain, locked, over gRPC and through `Consume`, comes back
+     with a claim token and no payload. `GET /object/{token}` and `GetObject` return its bytes.
+   - A tampered or expired token is rejected.
+   - `enqueue-stream` then `dequeue-stream` returns the same bytes and content type, for JSON and binary
+     bodies, including chunked uploads with no `Content-Length`. A small JSON body sent to
+     `enqueue-stream` comes back inline from `dequeue`.
    - gRPC `EnqueueStream`/`DequeueStream` round trip a payload larger than 16 MB.
-   - An object dequeued over gRPC returns a claim token, never `__daprmq_blob_ref__`; `GetObject`
-     redeems it.
+   - `Consume` delivers a 20 MB item with a token, keeps delivering the items behind it, and the SDK's
+     lazy stream reads it.
 2. **Controller / gRPC service** (mocked actor and `IObjectStore`):
    - Items at the threshold stay inline; items one byte over are uploaded.
+   - Items at the delivery cap are returned inline; items one byte over get a token.
    - A failed upload in a batch deletes the earlier blobs and doesn't call the actor.
    - An actor failure or `UNAVAILABLE` deletes the blobs; `DELIVERY_UNKNOWN` does not.
    - Deduplicated items have their blobs deleted.
    - A missing blob on locked delivery fails the call without acknowledging.
-   - `dequeue-stream` sets the content type, length, and lock headers; returns 204 and 423 as
+   - A token carries the queue id, and a fetch never calls the actor.
+   - `dequeue-stream` sets the content type, length and lock headers, and returns 204 and 423 as
      `dequeue` does.
 3. **Actor** (mocked state):
+   - An item whose `ItemJson` looks like a blob reference, with no `Blob`, gets no token and schedules
+     no reap.
+   - `Blob` survives every move: lock, nack, lock expiry, session restore, dead-letter.
    - `EnqueueResponse.DeduplicatedIndexes` lists the skipped items.
-   - A `kind: "item"` envelope is reaped with the short delay on plain dequeue and acknowledge; an object
-     keeps the backstop.
 4. **`DaprBinaryStoreObjectStore`**: `UploadAsync` reports the counted size.
 
 ## Phases
 
-0. **Fix gRPC claim tokens.** Proto fields and filling them, plus SDKs reading them. This stands on
-   its own and is a bug fix.
-1. **Transparent offload.** Threshold, rehydration on all delivery paths, orphan handling,
-   `DeduplicatedIndexes`. No SDK changes.
-2. **HTTP streaming.** `enqueue-stream` (replacing `enqueue-object`) and `dequeue-stream`.
-3. **gRPC streaming.** `EnqueueStream`, `DequeueStream`, `GetObject`, claim tokens on consume streams.
-4. **SDKs.** All five get `enqueueStream`/`dequeueStream` and object payloads as a lazy stream in
-   consume handlers.
-5. **Docs.** [API_REFERENCE.md](../../docs/API_REFERENCE.md), [ARCHITECTURE.md](../../docs/ARCHITECTURE.md),
-   Helm values, and a line in `CLAUDE.md` Domain Knowledge.
+Each phase ships on its own, leaves `main` releasable, and runs `./build-and-test.sh` before merge.
+
+1. **Remove `enqueue-object` and move the blob reference out of the payload.** Remove the endpoint,
+   its config, tests and docs. Add `Blob` to the item, lock, topic and scheduled models, and remove
+   `BlobReferenceEnvelope`'s in-payload marker. The actor reads only `Blob` when deciding to sign a
+   token or schedule a reap. Claim tokens, `GET /object/{token}` and reaping stay. This closes the
+   blob leak on a failed `enqueue-object` and the forged-reference hole. Test first: a forged
+   reference gets no token and causes no reap.
+2. **Transparent offload and claim tokens on every path.** The storage threshold on
+   `enqueue`/`Enqueue`, read-back on every buffered path, the delivery cap, the queue id in the token,
+   claim tokens on gRPC `Dequeue`/`DequeueLocked` and on the `Consume`/`ConsumeSession` frames (which
+   fixes the gRPC gap in [Context](#context)), `GetObject`, orphan handling and `DeduplicatedIndexes`.
+   No SDK changes: payloads up to the delivery cap behave as they do today.
+3. **HTTP streaming.** `enqueue-stream` and `dequeue-stream`.
+4. **gRPC streaming.** `EnqueueStream` and `DequeueStream`.
+5. **SDKs.** All five get `enqueueStream`/`dequeueStream`, a claim-token fetch for buffered dequeue,
+   and a lazy payload stream in `Consume` and `ConsumeSession` handlers.
+6. **Docs.** [API_REFERENCE.md](../../docs/API_REFERENCE.md), [ARCHITECTURE.md](../../docs/ARCHITECTURE.md),
+   Helm values, [site/index.html](../../site/index.html), and the `CLAUDE.md` Domain Knowledge (the
+   storage rule, the delivery rule, and claim tokens).
 
 ## Open questions
 
-Each question notes what Azure Service Bus (ASB) does. ASB has no automatic offload. Premium keeps
-payloads up to 100 MB in the broker, and anything larger is left to client-side claim-check libraries:
+ASB (Azure Service Bus) has no automatic offload. Premium keeps payloads up to 100 MB in the broker,
+and anything larger is left to client-side claim-check libraries:
 [ServiceBus.AttachmentPlugin](https://github.com/SeanFeldman/ServiceBus.AttachmentPlugin) and
 [NServiceBus claim check](https://docs.particular.net/nservicebus/messaging/claimcheck/azure-blob-storage).
 
-1. **Per-queue threshold.** Phase 1 has one deployment-wide setting. A per-queue override would need
-   somewhere to store queue config that the API server reads before calling the actor.
-   - *ASB:* the broker's size cap is set per queue or topic
-     ([`MaxMessageSizeInKilobytes`](https://learn.microsoft.com/en-us/dotnet/api/azure.messaging.servicebus.administration.createqueueoptions.maxmessagesizeinkilobytes?view=azure-dotnet),
-     1 MB by default), but it only rejects; nothing is offloaded. The libraries set the offload
-     threshold on the sender, as a rule given when the client is created (for example "body > 200 KB").
-   - *Recommendation:* one deployment-wide threshold. If a per-queue setting is needed later, copy the
-     shape of the per-queue cap.
-2. **Topic publish.** A shared blob would be reaped on the first subscriber's acknowledge.
-   - *ASB:* the broker copies a published message to each subscription itself, so one subscriber's
-     settlement never affects another's. The libraries don't solve this: the attachment plugin
-     deletes no blobs, and NServiceBus deprecated its built-in cleanup in favour of time-based external
-     cleanup. Neither reference-counts.
-   - *Recommendation:* topic publishes stay inline until DaprMQ has **message expiry**, proposed in
-     [message-expiry.md](../done/message-expiry.md), which defines the details. Then the
-     API server uploads the payload once and every subscriber queue references the same blob. The blob
-     is reaped after the message expires, not when any subscriber settles it. No subscriber can be
-     delivered the message after that, because an expired message is never delivered.
-     - **One upload per publish,** and no reference counting.
-     - **The envelope records when the blob is reaped:** a new `reapAt` field, the message's expiry
-       plus a 24-hour grace period. `ScheduleBlobReapingIfNeeded` skips any envelope with `reapAt`, so
-       a subscriber's acknowledge or dequeue never schedules a deletion.
-     - **Deletion is scheduled before the upload.** The API server calls
-       `BlobReaperActor.ScheduleDeletion` for `reapAt` first, then uploads, then publishes. A crash
-       at any point leaves at most a scheduled deletion of a blob that doesn't exist, which succeeds
-       harmlessly. Nothing leaks, which also closes open question 4 for these blobs.
-     - **Every publish has a deletion time.** Message expiry gives every message an expiry, from the
-       producer or a one-year broker default, so every topic publish over the threshold can share a
-       blob.
-     - **Dead-lettering copies the blob.** Dead-lettered items expire 28 days after being
-       dead-lettered, so a dead-lettered item gets its own copy of the blob with its own `reapAt`. The
-       original is left to its own schedule.
-     - **The grace period covers late work.** It covers clock skew, a consumer still holding a locked
-       item after it expires, and a claim token redeemed late. Locks aren't capped at `reapAt`; an
-       item held more than 24 hours past expiry may lose its blob, which is accepted as rare.
-     - **Storage cost:** one copy is kept for the message's full lifetime plus the grace period, even
-       after every subscriber has finished: a year by default. That's still less than today's one
-       inline copy per subscriber, but producers of large topic messages should set a short time to
-       live.
-
-     A blob copy per subscriber (what the broker does internally) was considered and rejected. It
-     costs N uploads inside `TopicActor`'s publish turn. A reference count in `BlobReaperActor` was
-     rejected as more machinery than anyone in the ecosystem uses.
-3. **Shorter reap for offloaded items.** Offloaded items (`kind: "item"`) never hand out claim tokens, so the
-   24-hour backstop is longer than they need.
-   - *ASB:* inside the broker, a payload is freed when its message completes, with no grace period.
-     The libraries never delete per message, because a consumer that deletes the blob breaks
-     redelivery.
-   - *Recommendation:* a short reap (for example 5 minutes) for `kind: "item"` envelopes. The server
-     delivers them inline, so after acknowledge or plain dequeue nothing needs the blob. Locked items
-     are reaped only on acknowledge, so redelivery isn't affected. Objects keep the 24-hour backstop,
-     because their claim tokens are redeemed after delivery.
-4. **Leaked blobs.** The crash and `DELIVERY_UNKNOWN` leak can't be found without a list operation.
-   - *ASB:* both libraries clean up with Azure Storage lifecycle rules that delete by age (once a
-     day). NServiceBus ties payload lifetime to the message's `TimeToBeReceived`. That's safe because
-     every ASB message has a time to live, so retention is bounded.
-     [Microsoft's claim-check guidance](https://learn.microsoft.com/azure/architecture/patterns/claim-check)
-     accepts orphans as unavoidable, since the payload write and the publish aren't atomic.
-   - *Recommendation:* document the leak. DaprMQ items have no expiry, so an age-based rule could
-     delete a blob a queued item still needs. Once message expiry exists, a message with an expiry
-     can use the design in question 2 (deletion scheduled before upload), which can't leak. Items
-     without an expiry still can.
+1. **Per-queue thresholds.** The thresholds are deployment-wide. A per-queue override would need queue
+   config that the API server reads before calling the actor. ASB sets its size cap per queue, but it
+   only rejects; the libraries set the offload threshold on the sender.
+   - *Recommendation:* deployment-wide for now.
+2. **Topic publish.** A blob shared by N subscriber queues would be reaped on the first subscriber's
+   acknowledge.
+   - *Recommendation:* with message expiry ([message-expiry.md](../done/message-expiry.md)), upload the
+     payload once and give the blob reference a `reapAt`: the message's expiry plus a 24-hour grace period.
+     `ScheduleBlobReapingIfNeeded` skips references with `reapAt`. The API server schedules the deletion
+     before uploading, then publishes, so a crash at any point can't leak. Dead-lettering copies the
+     blob with its own `reapAt`. The cost is one copy kept for the message's whole lifetime, a year by
+     default, which is still less than today's inline copy per subscriber. A copy per subscriber
+     (N uploads in `TopicActor`'s turn) and reference counting were considered and rejected.
+3. **Leaked blobs.** A crash or `DELIVERY_UNKNOWN` between upload and commit leaks a blob, and the
+   Binary Store can't list. ASB's libraries clean up with storage lifecycle rules that delete by age.
+   - *Recommendation:* every message now has an expiry, so queue enqueues can use the same pattern as
+     question 2: schedule deletion at expiry plus grace before uploading. That closes the leak for
+     everything, at the cost of keeping each blob until its message expires, rather than reaping it
+     after settlement. Decide before phase 2 whether to apply it to queues too.
+4. **Batch size against transport limits.** A buffered dequeue with `count` > 1 can return up to
+   `count` × `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`. Should the server stop a batch early when the next
+   item would pass a total response budget, as it does for expired-item sweeps (`ExpiredMore`)?
+5. **Token lifetime and reap delay.** Both default to 24 hours, so a large blob stays in the Binary
+   Store for a day after its item is settled. Shortening both (for example to 1 hour) cuts storage, but
+   a consumer, or an HTTP sink endpoint, has less time to fetch after delivery.
+   - *Recommendation:* keep 24 hours until storage cost shows up in practice.
