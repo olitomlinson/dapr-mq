@@ -1,6 +1,6 @@
 # Scheduled delivery
 
-**Status:** phases 0 and 1 (server) implemented; phases 2–4 (SDKs, pubsub component, docs) not yet. Phase 0 (`SegmentedQueue<T>`) merged in PR #121.
+**Status:** implemented. Phase 0 (`SegmentedQueue<T>`) in PR #121, phase 1 (server) in PR #129, phase 2 (SDKs) in PR #130, phase 3 (pubsub component) on the components-contrib fork's `feature/daprmq-pubsub` branch, phase 4 (docs) in this PR. Design record: [docs/design/scheduled-delivery.md](../../docs/design/scheduled-delivery.md).
 Deviations in phase 1:
 - The synthesized idempotency key is `sched:{second}.{segment}.{random}`, without the session part. `QueueActor` caps keys at 128 characters, which a long session id would exceed, and dedup is per target actor, where a session already has its own.
 - `UpdateInSegmentAsync(segment, match, update)` takes no range; the caller checks the segment lies within it. Builds on [single-session-enqueue.md](../done/single-session-enqueue.md) (merged in PR #119).
@@ -534,7 +534,7 @@ unit tests follow each SDK's existing style.
   Normally the two are within a second. They drift apart only while a failing target is retried,
   which eats into the time to live; an item that expires before it is forwarded is still forwarded
   and handled by the expiry rules on arrival, so it is never delivered expired. A fixed expiry is
-  needed because [large-payload-offload.md](large-payload-offload.md) schedules a shared topic blob's
+  needed because [large-payload-offload.md](../open/large-payload-offload.md) schedules a shared topic blob's
   deletion at publish, for expiry + 24 hours, which has to be known then.
 - **The expiry fields are already on the enqueue item:** `ExpiryAt`, `ExpiryTtlSeconds` and, on
   dead-lettered items, `OriginalExpiryTtlSeconds`
@@ -550,7 +550,7 @@ unit tests follow each SDK's existing style.
 - **Tests (this proposal's):** a scheduled item's `ExpiryAt` is `deliverAt` + `ExpiryTtlSeconds`, an
   immediate item in the same batch is stamped from now, and the fields reach the target unchanged.
 
-**[large-payload-offload.md](large-payload-offload.md)** (proposed, on `main`):
+**[large-payload-offload.md](../open/large-payload-offload.md)** (proposed, on `main`):
 
 - **`enqueue-object` becomes `enqueue-stream`.** Whichever lands second moves the `deliver-at`
   header to `enqueue-stream`.
@@ -570,7 +570,7 @@ unit tests follow each SDK's existing style.
   (default 24 h). That is one extra state entry per scheduled message at the target.
 - **Reminders: one per target with pending items.** With the Dapr Scheduler that is one job per such
   target, so 10,000 sessions with something scheduled means 10,000 jobs.
-  [drop-lease-reminders.md](drop-lease-reminders.md) measured a registration at about 4 ms of
+  [drop-lease-reminders.md](../open/drop-lease-reminders.md) measured a registration at about 4 ms of
   Scheduler time. Here it is paid in the `ScheduleActor`'s own turn: once per scheduled enqueue that
   moves the earliest due time forward, and once per delivery turn.
 - **Horizon:** the only state that grows with how far ahead items are scheduled is `sched_hours`, at
