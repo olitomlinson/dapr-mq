@@ -32,6 +32,7 @@ const (
 	DaprMQ_ReleaseSession_FullMethodName    = "/daprmq.DaprMQ/ReleaseSession"
 	DaprMQ_ConsumeSession_FullMethodName    = "/daprmq.DaprMQ/ConsumeSession"
 	DaprMQ_Consume_FullMethodName           = "/daprmq.DaprMQ/Consume"
+	DaprMQ_CancelScheduled_FullMethodName   = "/daprmq.DaprMQ/CancelScheduled"
 )
 
 // DaprMQClient is the client API for DaprMQ service.
@@ -90,6 +91,9 @@ type DaprMQClient interface {
 	// long as the stream stays open - the client never calls ExtendLock. When the stream ends, every
 	// still-outstanding item is nacked back to its position straight away.
 	Consume(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ConsumeRequest, ConsumeResponse], error)
+	// Cancel a scheduled item before it is delivered, by the schedule_id its enqueue returned.
+	// NOT_FOUND once it has been delivered, was already cancelled, or never existed.
+	CancelScheduled(ctx context.Context, in *CancelScheduledRequest, opts ...grpc.CallOption) (*CancelScheduledResponse, error)
 }
 
 type daprMQClient struct {
@@ -236,6 +240,16 @@ func (c *daprMQClient) Consume(ctx context.Context, opts ...grpc.CallOption) (gr
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaprMQ_ConsumeClient = grpc.BidiStreamingClient[ConsumeRequest, ConsumeResponse]
 
+func (c *daprMQClient) CancelScheduled(ctx context.Context, in *CancelScheduledRequest, opts ...grpc.CallOption) (*CancelScheduledResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelScheduledResponse)
+	err := c.cc.Invoke(ctx, DaprMQ_CancelScheduled_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DaprMQServer is the server API for DaprMQ service.
 // All implementations must embed UnimplementedDaprMQServer
 // for forward compatibility.
@@ -292,6 +306,9 @@ type DaprMQServer interface {
 	// long as the stream stays open - the client never calls ExtendLock. When the stream ends, every
 	// still-outstanding item is nacked back to its position straight away.
 	Consume(grpc.BidiStreamingServer[ConsumeRequest, ConsumeResponse]) error
+	// Cancel a scheduled item before it is delivered, by the schedule_id its enqueue returned.
+	// NOT_FOUND once it has been delivered, was already cancelled, or never existed.
+	CancelScheduled(context.Context, *CancelScheduledRequest) (*CancelScheduledResponse, error)
 	mustEmbedUnimplementedDaprMQServer()
 }
 
@@ -340,6 +357,9 @@ func (UnimplementedDaprMQServer) ConsumeSession(grpc.BidiStreamingServer[Consume
 }
 func (UnimplementedDaprMQServer) Consume(grpc.BidiStreamingServer[ConsumeRequest, ConsumeResponse]) error {
 	return status.Error(codes.Unimplemented, "method Consume not implemented")
+}
+func (UnimplementedDaprMQServer) CancelScheduled(context.Context, *CancelScheduledRequest) (*CancelScheduledResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelScheduled not implemented")
 }
 func (UnimplementedDaprMQServer) mustEmbedUnimplementedDaprMQServer() {}
 func (UnimplementedDaprMQServer) testEmbeddedByValue()                {}
@@ -574,6 +594,24 @@ func _DaprMQ_Consume_Handler(srv interface{}, stream grpc.ServerStream) error {
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaprMQ_ConsumeServer = grpc.BidiStreamingServer[ConsumeRequest, ConsumeResponse]
 
+func _DaprMQ_CancelScheduled_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelScheduledRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DaprMQServer).CancelScheduled(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DaprMQ_CancelScheduled_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DaprMQServer).CancelScheduled(ctx, req.(*CancelScheduledRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DaprMQ_ServiceDesc is the grpc.ServiceDesc for DaprMQ service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -624,6 +662,10 @@ var DaprMQ_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReleaseSession",
 			Handler:    _DaprMQ_ReleaseSession_Handler,
+		},
+		{
+			MethodName: "CancelScheduled",
+			Handler:    _DaprMQ_CancelScheduled_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

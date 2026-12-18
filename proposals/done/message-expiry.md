@@ -55,7 +55,7 @@ expiry is today.
   [Dead-letter queue](#dead-letter-queue)).
 
 **gRPC field numbers.** `EnqueueItem` uses fields 1 to 4 today, and
-[scheduled-delivery.md](../open/scheduled-delivery.md) also adds a field to it (`deliver_at`). Whichever of
+[scheduled-delivery.md](scheduled-delivery.md) also adds a field to it (`deliver_at`). Whichever of
 the two lands first takes field 5 and the other takes 6; both proposals say so. The delivered-item
 messages gain new fields after their current last field:
 

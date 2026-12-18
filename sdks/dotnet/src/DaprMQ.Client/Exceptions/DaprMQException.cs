@@ -15,6 +15,11 @@ public class LockNotFoundException : DaprMQException
     public LockNotFoundException(string message) : base(message, "LOCK_NOT_FOUND") { }
 }
 
+public class ScheduleNotFoundException : DaprMQException
+{
+    public ScheduleNotFoundException(string message) : base(message, "SCHEDULE_NOT_FOUND") { }
+}
+
 public class LockExpiredException : DaprMQException
 {
     public LockExpiredException(string message) : base(message, "LOCK_EXPIRED") { }

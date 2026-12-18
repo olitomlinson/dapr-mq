@@ -84,6 +84,72 @@ class DaprMQClientTest {
     }
 
     @Test
+    void enqueueSendsDeliverAtAsUtcIso8601OnlyWhenSet() {
+        server.respondWith(200, "{\"success\":true,\"message\":\"ok\",\"itemsEnqueued\":0,\"itemsScheduled\":2,\"scheduleIds\":[\"a\",\"b\"]}");
+
+        client.enqueue("q", List.of(new EnqueueItem(1).withDeliverAt(java.time.Instant.parse("2026-11-09T10:05:00Z")), new EnqueueItem(2)));
+
+        String body = server.lastRequest().body();
+        assertTrue(body.contains("\"deliverAt\":\"2026-11-09T10:05:00Z\""), body);
+        assertEquals(1, body.split("deliverAt", -1).length - 1, body);
+    }
+
+    @Test
+    void withDeliverAtAndWithExpiryTtlSecondsKeepEachOther() {
+        java.time.Instant due = java.time.Instant.parse("2026-11-09T10:05:00Z");
+
+        EnqueueItem item = new EnqueueItem(1).withDeliverAt(due).withExpiryTtlSeconds(3600);
+
+        assertEquals(due, item.deliverAt());
+        assertEquals(3600, item.expiryTtlSeconds());
+        assertEquals(due, new EnqueueItem(1).withExpiryTtlSeconds(60).withDeliverAt(due).deliverAt());
+    }
+
+    @Test
+    void enqueueMapsScheduleIds() {
+        server.respondWith(200, "{\"success\":true,\"message\":\"ok\",\"itemsEnqueued\":0,\"itemsScheduled\":2,\"scheduleIds\":[\"a\",\"b\"]}");
+
+        EnqueueResult result = client.enqueue("q", List.of(new EnqueueItem(1).withDeliverAt(java.time.Instant.now()), new EnqueueItem(2)));
+
+        assertEquals(2, result.itemsScheduled());
+        assertEquals(List.of("a", "b"), result.scheduleIds());
+    }
+
+    @Test
+    void anImmediateEnqueueHasNoScheduleIds() {
+        server.respondWith(200, "{\"success\":true,\"message\":\"ok\",\"itemsEnqueued\":1,\"itemsDeduplicated\":0}");
+
+        EnqueueResult result = client.enqueue("q", List.of(new EnqueueItem(1)));
+
+        assertEquals(0, result.itemsScheduled());
+        assertNull(result.scheduleIds());
+    }
+
+    @Test
+    void cancelScheduledSendsDeleteToTheScheduledPath() {
+        server.respondWith(200, "{\"success\":true}");
+
+        client.cancelScheduled("my queue", "1794218700.0.k3Jq9xZ2LmA.b3JkZXItNDI");
+
+        assertEquals("DELETE", server.lastRequest().method());
+        assertEquals("/queue/my queue/scheduled/1794218700.0.k3Jq9xZ2LmA.b3JkZXItNDI", server.lastRequest().path());
+    }
+
+    @Test
+    void cancelScheduledThrowsScheduleNotFoundOn404() {
+        server.respondWith(404, "{\"message\":\"Scheduled item not found\",\"success\":false,\"errorCode\":\"SCHEDULE_NOT_FOUND\"}");
+
+        assertThrows(com.daprmq.client.errors.ScheduleNotFoundException.class, () -> client.cancelScheduled("q", "1.0.x"));
+    }
+
+    @Test
+    void cancelScheduledThrowsValidationExceptionOn400() {
+        server.respondWith(400, "{\"message\":\"Malformed scheduleId\",\"success\":false}");
+
+        assertThrows(ValidationException.class, () -> client.cancelScheduled("q", "garbage"));
+    }
+
+    @Test
     void enqueueThrowsValidationExceptionOn400() {
         server.respondWith(400, "{\"message\":\"bad item\",\"success\":false}");
 

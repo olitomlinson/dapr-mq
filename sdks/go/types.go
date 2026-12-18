@@ -70,6 +70,10 @@ type EnqueueItem struct {
 	// server's default (one year unless configured). The server rejects values below its minimum
 	// (10 minutes by default) or over 10 years. An item still queued past its expiry is never delivered.
 	ExpiryTTL time.Duration
+	// DeliverAt, when set, delivers the item no sooner than that time. If any item in a call has a
+	// future DeliverAt, the whole call is scheduled and its other items are delivered about a second
+	// later. The item's expiry then counts from DeliverAt.
+	DeliverAt time.Time
 }
 
 // MessageExpiry is a delivered message's expiry, embedded in every delivered type. Zero values mean
@@ -106,14 +110,22 @@ type EnqueueResult struct {
 	Message           string
 	ItemsEnqueued     int
 	ItemsDeduplicated int
+	// ItemsScheduled counts items scheduled for later delivery (0 when the call took the immediate path).
+	ItemsScheduled int
+	// ScheduleIDs has one id per item when the call was scheduled, nil otherwise. Pass one to
+	// [Client.CancelScheduled] to cancel that item before it is delivered.
+	ScheduleIDs []string
 }
 
 // PublishOptions is reserved for future options; pass nil.
 type PublishOptions struct{}
 
+// PublishResult describes an accepted publish. A scheduled publish (any item with a future
+// DeliverAt) has no PublishID or Sequence yet, only ScheduleIDs, one per item.
 type PublishResult struct {
-	PublishID string
-	Sequence  int64
+	PublishID   string
+	Sequence    int64
+	ScheduleIDs []string
 }
 
 // SubscribeOptions configures [Client.Subscribe]. A nil value uses the defaults.

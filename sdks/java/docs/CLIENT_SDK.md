@@ -93,6 +93,13 @@ if (result != null) {
 client.enqueue("quotes", List.of(new EnqueueItem(Map.of("price", 42)).withExpiryTtlSeconds(3600)));
 ```
 
+**Scheduled delivery.** Use `withDeliverAt(Instant)` on an `EnqueueItem` to deliver it no sooner than that time (up to about a second after). If any item in a call has a future `deliverAt`, the whole call is scheduled: `EnqueueResult.scheduleIds()` then has one id per item, and items without a future `deliverAt` arrive about a second later. A scheduled item's expiry counts from its `deliverAt`. Cancel one before it is delivered with `cancelScheduled(queueId, scheduleId)`; once it has been delivered, was already cancelled, or never existed, that throws `ScheduleNotFoundException`.
+
+```java
+EnqueueResult result = client.enqueue("reminders", List.of(new EnqueueItem(Map.of("userId", 7)).withDeliverAt(Instant.now().plus(Duration.ofHours(24)))));
+client.cancelScheduled("reminders", result.scheduleIds().get(0));
+```
+
 **Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass the `dequeueLocked(queueId, count, ttlSeconds, leaseId, true)` overload so each can hold its own locks concurrently.
 
 ## Consuming a queue over a stream (`consume`, `QueueConsumer`)
