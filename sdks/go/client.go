@@ -90,6 +90,15 @@ type enqueueWireItem struct {
 	IdempotencyKey   string `json:"idempotencyKey,omitempty"`
 	SessionID        string `json:"sessionId,omitempty"`
 	ExpiryTTLSeconds *int   `json:"expiryTtlSeconds,omitempty"`
+	DeliverAt        string `json:"deliverAt,omitempty"`
+}
+
+// deliverAt is an item's deliver-at time as sent (UTC, RFC 3339), or "" for none.
+func deliverAt(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 // expiryTTLSeconds is an item's time to live as sent, or nil to use the server's default.
@@ -117,7 +126,7 @@ func (c *Client) Enqueue(ctx context.Context, queueID string, items []EnqueueIte
 		if item.Priority != nil {
 			priority = *item.Priority
 		}
-		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: keys[i], SessionID: item.SessionID, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL)}
+		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: keys[i], SessionID: item.SessionID, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt)}
 	}
 
 	// An unknown outcome is only safe to repeat when the server can de-duplicate every item.
@@ -136,6 +145,26 @@ func (c *Client) Enqueue(ctx context.Context, queueID string, items []EnqueueIte
 	return result, decode(resp, &result)
 }
 
+// CancelScheduled cancels a scheduled item before it is delivered. Once it has been delivered, was
+// already cancelled, or never existed, it fails with CodeScheduleNotFound.
+func (c *Client) CancelScheduled(ctx context.Context, queueID, scheduleID string) error {
+	// Not repeated on an unknown outcome: a second cancel of one that went through is SCHEDULE_NOT_FOUND.
+	resp, err := c.send(ctx, request{
+		method: http.MethodDelete, operation: "CancelScheduled", queueID: queueID,
+		path: queuePath(queueID, "scheduled/"+url.PathEscape(scheduleID)),
+	})
+	if err != nil {
+		return err
+	}
+	if resp.status == http.StatusNotFound {
+		return &Error{Code: CodeScheduleNotFound, Message: errorMessage(resp.status, resp.body), StatusCode: resp.status}
+	}
+	if !resp.ok() {
+		return genericError(resp)
+	}
+	return nil
+}
+
 // Publish adds items to a topic, in order, for relay to every subscriber's queue. The server
 // accepts the publish and relays it afterwards, so a nil error means accepted, not delivered.
 // A publish whose outcome is unknown is not retried: the topic doesn't de-duplicate.
@@ -146,7 +175,7 @@ func (c *Client) Publish(ctx context.Context, topicID string, items []EnqueueIte
 		if item.Priority != nil {
 			priority = *item.Priority
 		}
-		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: item.IdempotencyKey, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL)}
+		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: item.IdempotencyKey, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt)}
 	}
 
 	resp, err := c.send(ctx, request{

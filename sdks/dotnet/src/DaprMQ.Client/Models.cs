@@ -8,9 +8,17 @@ namespace DaprMQ.Client;
 /// the server's default (one year unless configured); the server rejects values below its minimum (10
 /// minutes by default) or over 10 years.
 /// </summary>
-public record EnqueueItemDto(object Item, int Priority = 1, string? IdempotencyKey = null, string? SessionId = null, int? ExpiryTtlSeconds = null);
+/// <summary>
+/// An item to enqueue. DeliverAt: deliver no sooner than this time. If any item in a call has a future
+/// DeliverAt, the whole call is scheduled, and its other items are delivered about a second later.
+/// </summary>
+public record EnqueueItemDto(object Item, int Priority = 1, string? IdempotencyKey = null, string? SessionId = null, int? ExpiryTtlSeconds = null, DateTimeOffset? DeliverAt = null);
 
-public record EnqueueResult(bool Success, string Message, int ItemsEnqueued, int ItemsDeduplicated);
+/// <summary>
+/// ScheduleIds is parallel to the items when the call was scheduled (null otherwise); pass one to
+/// CancelScheduledAsync to cancel that item before it is delivered.
+/// </summary>
+public record EnqueueResult(bool Success, string Message, int ItemsEnqueued, int ItemsDeduplicated, int ItemsScheduled = 0, IReadOnlyList<string>? ScheduleIds = null);
 
 /// <summary>
 /// A locked item. ExpiryAt (Unix seconds) and ExpiryTtlSeconds are the message's expiry, not the lock's;

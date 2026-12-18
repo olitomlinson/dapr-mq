@@ -1,3 +1,6 @@
+import datetime
+
+from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -15,18 +18,20 @@ RENEW_DELIVERED: ConsumeLockRenewal
 RENEW_STARTED: ConsumeLockRenewal
 
 class EnqueueItem(_message.Message):
-    __slots__ = ("item_json", "priority", "idempotency_key", "session_id", "expiry_ttl_seconds")
+    __slots__ = ("item_json", "priority", "idempotency_key", "session_id", "expiry_ttl_seconds", "deliver_at")
     ITEM_JSON_FIELD_NUMBER: _ClassVar[int]
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
     IDEMPOTENCY_KEY_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     EXPIRY_TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    DELIVER_AT_FIELD_NUMBER: _ClassVar[int]
     item_json: str
     priority: int
     idempotency_key: str
     session_id: str
     expiry_ttl_seconds: int
-    def __init__(self, item_json: _Optional[str] = ..., priority: _Optional[int] = ..., idempotency_key: _Optional[str] = ..., session_id: _Optional[str] = ..., expiry_ttl_seconds: _Optional[int] = ...) -> None: ...
+    deliver_at: _timestamp_pb2.Timestamp
+    def __init__(self, item_json: _Optional[str] = ..., priority: _Optional[int] = ..., idempotency_key: _Optional[str] = ..., session_id: _Optional[str] = ..., expiry_ttl_seconds: _Optional[int] = ..., deliver_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class EnqueueRequest(_message.Message):
     __slots__ = ("queue_id", "items")
@@ -37,16 +42,34 @@ class EnqueueRequest(_message.Message):
     def __init__(self, queue_id: _Optional[str] = ..., items: _Optional[_Iterable[_Union[EnqueueItem, _Mapping]]] = ...) -> None: ...
 
 class EnqueueResponse(_message.Message):
-    __slots__ = ("success", "message", "items_enqueued", "items_deduplicated")
+    __slots__ = ("success", "message", "items_enqueued", "items_deduplicated", "items_scheduled", "schedule_ids")
     SUCCESS_FIELD_NUMBER: _ClassVar[int]
     MESSAGE_FIELD_NUMBER: _ClassVar[int]
     ITEMS_ENQUEUED_FIELD_NUMBER: _ClassVar[int]
     ITEMS_DEDUPLICATED_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_SCHEDULED_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_IDS_FIELD_NUMBER: _ClassVar[int]
     success: bool
     message: str
     items_enqueued: int
     items_deduplicated: int
-    def __init__(self, success: _Optional[bool] = ..., message: _Optional[str] = ..., items_enqueued: _Optional[int] = ..., items_deduplicated: _Optional[int] = ...) -> None: ...
+    items_scheduled: int
+    schedule_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, success: _Optional[bool] = ..., message: _Optional[str] = ..., items_enqueued: _Optional[int] = ..., items_deduplicated: _Optional[int] = ..., items_scheduled: _Optional[int] = ..., schedule_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class CancelScheduledRequest(_message.Message):
+    __slots__ = ("queue_id", "schedule_id")
+    QUEUE_ID_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
+    queue_id: str
+    schedule_id: str
+    def __init__(self, queue_id: _Optional[str] = ..., schedule_id: _Optional[str] = ...) -> None: ...
+
+class CancelScheduledResponse(_message.Message):
+    __slots__ = ("success",)
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    success: bool
+    def __init__(self, success: _Optional[bool] = ...) -> None: ...
 
 class DequeueRequest(_message.Message):
     __slots__ = ("queue_id", "count", "lease_id")

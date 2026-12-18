@@ -105,6 +105,13 @@ if result is not None:
 await client.enqueue("quotes", [EnqueueItem({"price": 42}, expiry_ttl_seconds=3600)])
 ```
 
+**Scheduled delivery.** Set `deliver_at` (a timezone-aware `datetime`) on an `EnqueueItem` to deliver it no sooner than that time (up to about a second after). If any item in a call has a future `deliver_at`, the whole call is scheduled: `EnqueueResult.schedule_ids` then has one id per item, and items without a future `deliver_at` arrive about a second later. A scheduled item's expiry counts from its `deliver_at`. Cancel one before it is delivered with `cancel_scheduled(queue_id, schedule_id)`; once it has been delivered, was already cancelled, or never existed, that raises `ScheduleNotFoundError`.
+
+```python
+result = await client.enqueue("reminders", [EnqueueItem({"user_id": 7}, deliver_at=datetime.now(timezone.utc) + timedelta(hours=24))])
+await client.cancel_scheduled("reminders", result.schedule_ids[0])
+```
+
 **Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass `allow_competing_consumers=True` so each can hold its own locks concurrently.
 
 ## Consuming a queue over a stream (`consume`, `QueueConsumer`)

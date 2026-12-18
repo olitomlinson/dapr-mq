@@ -62,6 +62,79 @@ public class DaprMQClientTests
     }
 
     [Fact]
+    public async Task EnqueueAsync_DeliverAt_IsSentAsIso8601Utc()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.OK,
+            """{"success":true,"message":"ok","itemsEnqueued":0,"itemsScheduled":1,"scheduleIds":["1794218700.0.k3Jq9xZ2LmA"]}""");
+        var client = CreateClient(handler);
+
+        await client.EnqueueAsync("q", [new EnqueueItemDto(new { }, DeliverAt: new DateTimeOffset(2026, 11, 9, 11, 5, 0, TimeSpan.FromHours(1)))]);
+
+        Assert.Contains("\"deliverAt\":\"2026-11-09T10:05:00\u002B00:00\"", handler.LastRequestBody);
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_Scheduled_MapsScheduleIds()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.OK,
+            """{"success":true,"message":"ok","itemsEnqueued":0,"itemsScheduled":2,"scheduleIds":["a","b"]}""");
+        var client = CreateClient(handler);
+
+        var result = await client.EnqueueAsync("q", [new EnqueueItemDto(new { }, DeliverAt: DateTimeOffset.UtcNow.AddHours(1)), new EnqueueItemDto(new { })]);
+
+        Assert.Equal(2, result.ItemsScheduled);
+        Assert.Equal(["a", "b"], result.ScheduleIds);
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_Immediate_HasNoScheduleIds()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.OK,
+            """{"success":true,"message":"ok","itemsEnqueued":1,"itemsDeduplicated":0}""");
+        var client = CreateClient(handler);
+
+        var result = await client.EnqueueAsync("q", [new EnqueueItemDto(new { })]);
+
+        Assert.Equal(0, result.ItemsScheduled);
+        Assert.Null(result.ScheduleIds);
+    }
+
+    // ---- CancelScheduled ----
+
+    [Fact]
+    public async Task CancelScheduledAsync_SendsDeleteToTheScheduledPath()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.OK, """{"success":true}""");
+        var client = CreateClient(handler);
+
+        await client.CancelScheduledAsync("my queue", "1794218700.0.k3Jq9xZ2LmA.b3JkZXItNDI");
+
+        Assert.Equal(HttpMethod.Delete, handler.LastRequest!.Method);
+        Assert.Equal("http://localhost:5000/queue/my%20queue/scheduled/1794218700.0.k3Jq9xZ2LmA.b3JkZXItNDI", handler.LastRequest.RequestUri!.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task CancelScheduledAsync_404_ThrowsScheduleNotFoundException()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.NotFound,
+            """{"message":"Scheduled item not found","success":false,"errorCode":"SCHEDULE_NOT_FOUND"}""");
+        var client = CreateClient(handler);
+
+        var ex = await Assert.ThrowsAsync<ScheduleNotFoundException>(() => client.CancelScheduledAsync("q", "1.0.x"));
+
+        Assert.Equal("SCHEDULE_NOT_FOUND", ex.ErrorCode);
+    }
+
+    [Fact]
+    public async Task CancelScheduledAsync_400_ThrowsValidationException()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.BadRequest, """{"message":"Malformed scheduleId","success":false}""");
+        var client = CreateClient(handler);
+
+        await Assert.ThrowsAsync<ValidationException>(() => client.CancelScheduledAsync("q", "garbage"));
+    }
+
+    [Fact]
     public async Task EnqueueAsync_400_ThrowsValidationException()
     {
         var handler = new FakeHttpMessageHandler(HttpStatusCode.BadRequest, """{"message":"bad item","success":false}""");

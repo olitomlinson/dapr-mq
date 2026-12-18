@@ -102,6 +102,8 @@ for _, item := range result.Items {
 
 **Message expiry.** Every message expires. Set `ExpiryTTL` on an `EnqueueItem` (also used by `Publish`) to give it a time to live; zero uses the server's default (one year unless configured). The server rejects values below its minimum (10 minutes by default) or over 10 years with `CodeValidation`. An item still waiting in the queue past its expiry is never delivered. One already locked can still be acknowledged, nacked or dead-lettered. Every delivered type (`DequeueLockedItem`, `QueueDelivery`, `SessionDelivery`, `QueueMessage`, `SessionMessage`) embeds `MessageExpiry{ExpiryAt, ExpiryTTL, OriginalExpiryTTL}`, zero when absent. Items from a dead-letter queue get the dead-letter period (28 days by default) as their expiry, with the producer's time to live in `OriginalExpiryTTL`.
 
+**Scheduled delivery.** Set `DeliverAt` on an `EnqueueItem` to deliver it no sooner than that time. If any item in a call has a future `DeliverAt`, the whole call is scheduled: `EnqueueResult.ItemsScheduled` counts the items and `ScheduleIDs` has one id per item (on `Publish`, `PublishResult.ScheduleIDs`, with no `PublishID` yet). `CancelScheduled(ctx, queueID, scheduleID)` cancels one before it is delivered; once it has been delivered or cancelled it fails with `CodeScheduleNotFound`. A scheduled item's expiry counts from its `DeliverAt`.
+
 **Competing consumers.** By default a queue serves one lock at a time: while any item is locked, further locked dequeues come back `Locked`. When several consumers share a queue (for example replicas scaled out by KEDA), set `AllowCompetingConsumers: true` so each can hold its own locks.
 
 **Settling.** Each lock call takes `*daprmq.LockOptions` (`LeaseID` on a session queue, else nil):

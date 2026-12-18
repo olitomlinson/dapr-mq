@@ -8,6 +8,7 @@ import {
   InvalidLeaseIdError,
   LockExpiredError,
   LockNotFoundError,
+  ScheduleNotFoundError,
   NoSessionsAvailableError,
   SessionActorUnavailableError,
   SessionLeaseExpiredError,
@@ -153,6 +154,7 @@ export class DaprMQClient {
         idempotencyKey: keys[n],
         sessionId: i.sessionId,
         expiryTtlSeconds: i.expiryTtlSeconds,
+        deliverAt: i.deliverAt?.toISOString(),
       })),
     };
 
@@ -175,7 +177,29 @@ export class DaprMQClient {
       message: result.message,
       itemsEnqueued: result.itemsEnqueued,
       itemsDeduplicated: result.itemsDeduplicated ?? 0,
+      itemsScheduled: result.itemsScheduled ?? 0,
+      scheduleIds: result.scheduleIds ?? undefined,
     };
+  }
+
+  /**
+   * Cancels a scheduled item before it is delivered. Throws ScheduleNotFoundError once it has been
+   * delivered, was already cancelled, or never existed.
+   */
+  async cancelScheduled(queueId: string, scheduleId: string, signal?: AbortSignal): Promise<void> {
+    // Not repeated on an unknown outcome: a second cancel of one that went through is SCHEDULE_NOT_FOUND.
+    const response = await this.send("cancelScheduled", queueId, this.path(queueId, `scheduled/${encodeURIComponent(scheduleId)}`), {
+      method: "DELETE",
+      signal,
+    });
+    if (response.ok) {
+      return;
+    }
+    const text = await this.readBodyText(response);
+    if (response.status === 404) {
+      throw new ScheduleNotFoundError(this.errorMessageFrom(text, response.status));
+    }
+    throw this.mapGenericError(response.status, text);
   }
 
   async dequeueLocked(
@@ -729,6 +753,7 @@ export class DaprMQClient {
     queueId: string,
     path: string,
     options: {
+      method?: string;
       body?: unknown;
       headers?: Record<string, string>;
       signal?: AbortSignal;
@@ -757,7 +782,7 @@ export class DaprMQClient {
       let reason: string;
       try {
         const response = await this.fetchImpl(path, {
-          method: "POST",
+          method: options.method ?? "POST",
           headers,
           body: body === undefined ? undefined : JSON.stringify(body),
           signal,

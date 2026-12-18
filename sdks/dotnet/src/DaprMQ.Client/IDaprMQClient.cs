@@ -4,6 +4,12 @@ public interface IDaprMQClient
 {
     Task<EnqueueResult> EnqueueAsync(string queueId, IEnumerable<EnqueueItemDto> items, CancellationToken ct = default);
 
+    /// <summary>
+    /// Cancels a scheduled item before it is delivered. Throws ScheduleNotFoundException once it has been
+    /// delivered, was already cancelled, or never existed.
+    /// </summary>
+    Task CancelScheduledAsync(string queueId, string scheduleId, CancellationToken ct = default);
+
     Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int ttlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default);
 
     Task AcknowledgeAsync(string queueId, string lockId, string? leaseId = null, CancellationToken ct = default);

@@ -6,6 +6,8 @@ export interface EnqueueResponseWire {
   message: string;
   itemsEnqueued: number;
   itemsDeduplicated?: number;
+  itemsScheduled?: number;
+  scheduleIds?: string[];
 }
 
 export interface DequeueLockedItemWire {

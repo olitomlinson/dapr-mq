@@ -39,6 +39,8 @@ func (o RetryOptions) withDefaults() RetryOptions {
 }
 
 type request struct {
+	// method defaults to POST.
+	method    string
 	operation string
 	queueID   string
 	path      string
@@ -75,7 +77,11 @@ func (c *Client) send(ctx context.Context, r request) (*response, error) {
 	backoff := c.retry.InitialBackoff
 
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+r.path, bytes.NewReader(payload))
+		method := r.method
+		if method == "" {
+			method = http.MethodPost
+		}
+		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+r.path, bytes.NewReader(payload))
 		if err != nil {
 			return nil, err
 		}
