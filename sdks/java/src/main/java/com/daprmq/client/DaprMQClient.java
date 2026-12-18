@@ -7,6 +7,7 @@ import com.daprmq.client.errors.DeliveryUnknownException;
 import com.daprmq.client.errors.InvalidLeaseIdException;
 import com.daprmq.client.errors.LockExpiredException;
 import com.daprmq.client.errors.LockNotFoundException;
+import com.daprmq.client.errors.ScheduleNotFoundException;
 import com.daprmq.client.errors.SessionActorUnavailableException;
 import com.daprmq.client.errors.SessionLeaseExpiredException;
 import com.daprmq.client.errors.SessionLockedException;
@@ -134,6 +135,9 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
             if (i.expiryTtlSeconds() != null) {
                 m.put("expiryTtlSeconds", i.expiryTtlSeconds());
             }
+            if (i.deliverAt() != null) {
+                m.put("deliverAt", i.deliverAt().toString());
+            }
             wireItems.add(m);
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -151,7 +155,37 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
                 result.path("success").asBoolean(),
                 result.path("message").asText(),
                 result.path("itemsEnqueued").asInt(),
-                result.path("itemsDeduplicated").asInt(0));
+                result.path("itemsDeduplicated").asInt(0),
+                result.path("itemsScheduled").asInt(0),
+                scheduleIds(result.path("scheduleIds")));
+    }
+
+    private static List<String> scheduleIds(JsonNode ids) {
+        if (!ids.isArray()) {
+            return null;
+        }
+        List<String> out = new ArrayList<>();
+        ids.forEach(id -> out.add(id.asText()));
+        return List.copyOf(out);
+    }
+
+    /**
+     * Cancels a scheduled item before it is delivered. Throws {@link ScheduleNotFoundException} once it has
+     * been delivered, was already cancelled, or never existed.
+     */
+    public void cancelScheduled(String queueId, String scheduleId) {
+        // Not repeated on an unknown outcome: a second cancel of one that went through is SCHEDULE_NOT_FOUND.
+        HttpRequest.Builder request = HttpRequest.newBuilder()
+                .uri(URI.create(path(queueId, "scheduled/" + encode(scheduleId))))
+                .DELETE();
+        HttpResponse<String> response = send("cancelScheduled", queueId, request, false, null);
+        if (isSuccess(response.statusCode())) {
+            return;
+        }
+        if (response.statusCode() == 404) {
+            throw new ScheduleNotFoundException(Json.errorMessageFrom(response.body(), 404));
+        }
+        throw mapGenericError(response.statusCode(), response.body());
     }
 
     public DequeueLockedResult dequeueLocked(String queueId) {
