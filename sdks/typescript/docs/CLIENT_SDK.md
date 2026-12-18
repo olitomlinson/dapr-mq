@@ -90,6 +90,13 @@ if (result) {
 await client.enqueue("quotes", [{ item: { price: 42 }, expiryTtlSeconds: 3600 }]);
 ```
 
+**Scheduled delivery.** Set `deliverAt` (a `Date`) on an enqueue item to deliver it no sooner than that time (up to about a second after). If any item in a call has a future `deliverAt`, the whole call is scheduled: `scheduleIds` on the result then has one id per item, and items without a future `deliverAt` arrive about a second later. A scheduled item's expiry counts from its `deliverAt`. Cancel one before it is delivered with `cancelScheduled(queueId, scheduleId)`; once it has been delivered, was already cancelled, or never existed, that throws `ScheduleNotFoundError`.
+
+```typescript
+const result = await client.enqueue("reminders", [{ item: { userId: 7 }, deliverAt: new Date(Date.now() + 24 * 3600_000) }]);
+await client.cancelScheduled("reminders", result.scheduleIds![0]);
+```
+
 **Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass `{ allowCompetingConsumers: true }` so each can hold its own locks concurrently.
 
 ## Consuming a queue over a stream (`consume`, `QueueConsumer`)

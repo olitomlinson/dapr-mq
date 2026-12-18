@@ -15,6 +15,14 @@ export class LockNotFoundError extends DaprMQError {
   }
 }
 
+/** The scheduled item was delivered, already cancelled, or never existed. */
+export class ScheduleNotFoundError extends DaprMQError {
+  constructor(message: string) {
+    super(message, "SCHEDULE_NOT_FOUND");
+    this.name = "ScheduleNotFoundError";
+  }
+}
+
 export class LockExpiredError extends DaprMQError {
   constructor(message: string) {
     super(message, "LOCK_EXPIRED");

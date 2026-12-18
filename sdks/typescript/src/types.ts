@@ -12,6 +12,12 @@ export interface EnqueueItem {
    * years. An item still queued past its expiry is never delivered.
    */
   expiryTtlSeconds?: number;
+  /**
+   * Deliver no sooner than this time. If any item in a call has a future deliverAt, the whole call is
+   * scheduled and its other items are delivered about a second later. The item's expiry then counts
+   * from deliverAt.
+   */
+  deliverAt?: Date;
 }
 
 /**
@@ -32,6 +38,9 @@ export interface EnqueueResult {
   message: string;
   itemsEnqueued: number;
   itemsDeduplicated: number;
+  itemsScheduled: number;
+  /** One per item when the call was scheduled (undefined otherwise); pass one to cancelScheduled. */
+  scheduleIds?: string[];
 }
 
 export interface DequeueLockedItem extends MessageExpiry {

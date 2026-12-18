@@ -33,6 +33,7 @@ export {
   DaprMQUnavailableError,
   DeliveryUnknownError,
   LockNotFoundError,
+  ScheduleNotFoundError,
   LockExpiredError,
   ActorNotFoundError,
   ValidationError,
