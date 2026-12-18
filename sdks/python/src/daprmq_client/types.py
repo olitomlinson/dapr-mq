@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 
@@ -17,6 +18,10 @@ class EnqueueItem:
     """The message's time to live. None uses the server's default (one year unless configured); the
     server rejects values below its minimum (10 minutes by default) or over 10 years. An item still
     queued past its expiry is never delivered."""
+    deliver_at: datetime | None = None
+    """Deliver no sooner than this time (timezone-aware). If any item in a call has a future deliver_at,
+    the whole call is scheduled and its other items are delivered about a second later. The item's
+    expiry then counts from deliver_at."""
 
 
 @dataclass
@@ -25,6 +30,9 @@ class EnqueueResult:
     message: str
     items_enqueued: int
     items_deduplicated: int
+    items_scheduled: int = 0
+    schedule_ids: list[str] | None = None
+    """One per item when the call was scheduled (None otherwise); pass one to cancel_scheduled."""
 
 
 @dataclass

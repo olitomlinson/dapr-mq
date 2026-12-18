@@ -10,6 +10,13 @@ class LockNotFoundError(DaprMQError):
         super().__init__(message, "LOCK_NOT_FOUND")
 
 
+class ScheduleNotFoundError(DaprMQError):
+    """The scheduled item was delivered, already cancelled, or never existed."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, "SCHEDULE_NOT_FOUND")
+
+
 class LockExpiredError(DaprMQError):
     def __init__(self, message: str) -> None:
         super().__init__(message, "LOCK_EXPIRED")

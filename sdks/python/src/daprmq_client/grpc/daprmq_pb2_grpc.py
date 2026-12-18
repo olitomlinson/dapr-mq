@@ -101,6 +101,11 @@ class DaprMQStub:
                 request_serializer=daprmq__pb2.ConsumeRequest.SerializeToString,
                 response_deserializer=daprmq__pb2.ConsumeResponse.FromString,
                 _registered_method=True)
+        self.CancelScheduled = channel.unary_unary(
+                '/daprmq.DaprMQ/CancelScheduled',
+                request_serializer=daprmq__pb2.CancelScheduledRequest.SerializeToString,
+                response_deserializer=daprmq__pb2.CancelScheduledResponse.FromString,
+                _registered_method=True)
 
 
 class DaprMQServicer:
@@ -222,6 +227,14 @@ class DaprMQServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def CancelScheduled(self, request, context):
+        """Cancel a scheduled item before it is delivered, by the schedule_id its enqueue returned.
+        NOT_FOUND once it has been delivered, was already cancelled, or never existed.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_DaprMQServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -289,6 +302,11 @@ def add_DaprMQServicer_to_server(servicer, server):
                     servicer.Consume,
                     request_deserializer=daprmq__pb2.ConsumeRequest.FromString,
                     response_serializer=daprmq__pb2.ConsumeResponse.SerializeToString,
+            ),
+            'CancelScheduled': grpc.unary_unary_rpc_method_handler(
+                    servicer.CancelScheduled,
+                    request_deserializer=daprmq__pb2.CancelScheduledRequest.FromString,
+                    response_serializer=daprmq__pb2.CancelScheduledResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -644,6 +662,33 @@ class DaprMQ:
             '/daprmq.DaprMQ/Consume',
             daprmq__pb2.ConsumeRequest.SerializeToString,
             daprmq__pb2.ConsumeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CancelScheduled(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/daprmq.DaprMQ/CancelScheduled',
+            daprmq__pb2.CancelScheduledRequest.SerializeToString,
+            daprmq__pb2.CancelScheduledResponse.FromString,
             options,
             channel_credentials,
             insecure,

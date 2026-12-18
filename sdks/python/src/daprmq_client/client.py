@@ -8,6 +8,7 @@ import time
 import uuid
 from collections.abc import Callable
 from collections.abc import AsyncIterator, Iterable
+from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any
 from urllib.parse import quote
@@ -18,6 +19,7 @@ import httpx
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 from .errors import (
+    ScheduleNotFoundError,
     DaprMQUnavailableError,
     DeliveryUnknownError,
     ActorNotFoundError,
@@ -60,6 +62,12 @@ def _expiry(delivered) -> dict:
             delivered.original_expiry_ttl_seconds if delivered.HasField("original_expiry_ttl_seconds") else None
         ),
     }
+
+def _utc_iso(value: datetime) -> str:
+    if value.tzinfo is None:
+        raise ValueError("deliver_at must be timezone-aware")
+    return value.astimezone(timezone.utc).isoformat()
+
 
 class DaprMQClient:
     """REST-backed for every operation except :meth:`consume_session`, which is the one method
@@ -118,6 +126,7 @@ class DaprMQClient:
                     "idempotencyKey": key,
                     "sessionId": i.session_id,
                     **({"expiryTtlSeconds": i.expiry_ttl_seconds} if i.expiry_ttl_seconds is not None else {}),
+                    **({"deliverAt": _utc_iso(i.deliver_at)} if i.deliver_at is not None else {}),
                 }
                 for i, key in zip(items, keys)
             ]
@@ -137,7 +146,23 @@ class DaprMQClient:
             message=result["message"],
             items_enqueued=result["itemsEnqueued"],
             items_deduplicated=result.get("itemsDeduplicated", 0),
+            items_scheduled=result.get("itemsScheduled", 0),
+            schedule_ids=result.get("scheduleIds"),
         )
+
+    async def cancel_scheduled(self, queue_id: str, schedule_id: str) -> None:
+        """Cancels a scheduled item before it is delivered. Raises :class:`ScheduleNotFoundError` once
+        it has been delivered, was already cancelled, or never existed."""
+        # Not repeated on an unknown outcome: a second cancel of one that went through is SCHEDULE_NOT_FOUND.
+        response = await self._send(
+            "cancel_scheduled", queue_id, "DELETE", self._path(queue_id, f"scheduled/{quote(schedule_id, safe='')}"),
+            unknown_is_retryable=False,
+        )
+        if response.is_success:
+            return
+        if response.status_code == 404:
+            raise ScheduleNotFoundError(self._error_message_from(response))
+        raise await self._map_generic_error(response)
 
     async def dequeue_locked(
         self,
