@@ -1,6 +1,6 @@
 # Scheduled delivery
 
-**Status:** implemented. Phase 0 (`SegmentedQueue<T>`) in PR #121, phase 1 (server) in PR #129, phase 2 (SDKs) in PR #130, phase 3 (pubsub component) on the components-contrib fork's `feature/daprmq-pubsub` branch, phase 4 (docs) in this PR. Design record: [docs/design/scheduled-delivery.md](../../docs/design/scheduled-delivery.md).
+**Status:** implemented. Phase 0 (`SegmentedQueue<T>`) in PR #121, phase 1 (server) in PR #129, phase 2 (SDKs) in PR #130 and phase 4 (docs) in PR #131, both reaching `main` in PR #133 and released in `v0.0.0-alpha.8`. Phase 3 (pubsub component) is on the components-contrib fork's `feature/daprmq-pubsub` branch, documented in dapr/docs#5382. Design record: [docs/design/scheduled-delivery.md](../../docs/design/scheduled-delivery.md).
 Deviations in phase 1:
 - The synthesized idempotency key is `sched:{second}.{segment}.{random}`, without the session part. `QueueActor` caps keys at 128 characters, which a long session id would exceed, and dedup is per target actor, where a session already has its own.
 - `UpdateInSegmentAsync(segment, match, update)` takes no range; the caller checks the segment lies within it. Builds on [single-session-enqueue.md](../done/single-session-enqueue.md) (merged in PR #119).
