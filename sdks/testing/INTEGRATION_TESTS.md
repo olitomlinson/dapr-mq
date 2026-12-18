@@ -81,8 +81,8 @@ Legend: ✅ implemented and passing · ⬜ not yet · 🚫 permanently out of sc
 | E-02 | Dequeued and consumed items carry `expiryAt` and `expiryTtlSeconds` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | E-03 | A dead-lettered item carries the dead-letter `expiryTtlSeconds` and the producer's `originalExpiryTtlSeconds` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Scheduled delivery** ([scheduled-delivery.md](../../proposals/done/scheduled-delivery.md)) | | | | | | |
-| SD-01 | An item enqueued with a `deliverAt` a few seconds ahead is not delivered before it (dequeue returns null/none) and is delivered after it; the enqueue result carries one schedule id | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
-| SD-02 | Cancelling a scheduled item succeeds, cancelling it again raises `ScheduleNotFound`, and the item is never delivered | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
+| SD-01 | An item enqueued with a `deliverAt` a few seconds ahead is not delivered before it (dequeue returns null/none) and is delivered after it; the enqueue result carries one schedule id | ✅ | ✅ | ✅ | ✅ | ✅ |
+| SD-02 | Cancelling a scheduled item succeeds, cancelling it again raises `ScheduleNotFound`, and the item is never delivered | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Batch acknowledge** | | | | | | |
 | B-01 | `AcknowledgeBatch` settles every lock from one bulk dequeue in one call; all `ACKNOWLEDGED`, nothing redelivered | ✅ | ⬜ | ⬜ | ⬜ | ✅ |
 | B-02 | `AcknowledgeBatch` with an already-settled and an unknown lock reports `LOCK_NOT_FOUND` for those and still settles the rest | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
