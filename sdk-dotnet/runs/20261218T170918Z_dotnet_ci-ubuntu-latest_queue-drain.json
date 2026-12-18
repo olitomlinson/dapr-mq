@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261218T170918Z_dotnet_ci-ubuntu-latest_queue-drain",
+  "timestampUtc": "2026-12-18T17:09:18.1916339\u002B00:00",
+  "sdk": {
+    "name": "dotnet",
+    "version": "0.0.0-alpha.0",
+    "runtime": ".NET 10.0.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "592b557e61aacbef71a6f41397d3f1f4d4cd96ce",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Ubuntu 26.04.1 LTS",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 1,
+    "schedulerReplicas": 3,
+    "loadBalancer": false,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "pr",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain",
+    "key": "queue:4000@10ms/active100",
+    "params": {
+      "messages": 4000,
+      "settleMs": 10,
+      "maxActiveMessages": 100,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 0,
+      "tailMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 0.0734854,
+    "wallClockSeconds": 1.0684407,
+    "messagesPerSecond": 3743.773519672173,
+    "idealSeconds": 0.4,
+    "efficiency": 0.3743773519672173,
+    "timeToFirstMessageSeconds": 0.0104863,
+    "peakConcurrentHandlers": 100,
+    "deliveryLatencyMs": {
+      "count": 4000,
+      "mean": 579.51325,
+      "p50": 572,
+      "p95": 1036,
+      "p99": 1063,
+      "max": 1082
+    },
+    "messagesHandled": 4000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 61
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        3761,
+        239
+      ],
+      "busyHandlers": [
+        38.332,
+        2.484
+      ]
+    }
+  }
+}
