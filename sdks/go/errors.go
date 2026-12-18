@@ -27,6 +27,8 @@ const (
 	CodeSessionActorUnavailable Code = "SESSION_ACTOR_UNAVAILABLE"
 	CodeNoSessionsAvailable     Code = "NO_SESSIONS_AVAILABLE"
 	CodeSubscriberExists        Code = "SUBSCRIBER_EXISTS"
+	// CodeScheduleNotFound: the scheduled item was delivered, already cancelled, or never existed.
+	CodeScheduleNotFound Code = "SCHEDULE_NOT_FOUND"
 	// CodeSessionLost: a session was claimed but its lease could not be maintained afterwards
 	// (the server sent a terminal SessionLost frame), as distinct from a claim that never succeeded.
 	CodeSessionLost Code = "SESSION_LOST"
