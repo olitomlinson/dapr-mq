@@ -27,6 +27,8 @@ var queue2 = ActorProxy.Create<IQueueActor>(new ActorId("queue-2"), "QueueActor"
 
 **Derived/suffixed actor IDs**: several features address a plain `QueueActor` instance under an id derived from another actor's id rather than a user-chosen one — `{id}-deadletter` (dead-letter queue), `{id}-sink` (HTTP sink), `{topicId}-sub-{subscriberId}` (topic subscriber), `{queueId}-session-{sessionId}` (session, see [design/sessions.md](design/sessions.md)). All are still ordinary `QueueActor` instances addressed like any other — the suffix is just a naming convention for predictable discovery, not a different actor type.
 
+**`ScheduleActor`** holds scheduled items for one target actor, under the id `queue:{targetActorId}` or `topic:{topicId}`, and enqueues them on that target when due. See [Scheduled delivery](#scheduled-delivery).
+
 ## State Management
 
 ### State Store
@@ -313,6 +315,26 @@ A null `ExpiryAt` (items planted by tests) never expires.
   a later pass.
 - **Lazy, no sweep.** Expired items count towards depth (and so KEDA) until a dequeue reaches them; a queue nobody
   dequeues from keeps them.
+
+## Scheduled delivery
+
+An item with a future `deliverAt` is held outside its queue, in a `ScheduleActor` (one per target: the plain queue,
+each session, or a topic), and enqueued on the target by the ordinary `Enqueue`/`Publish` path once due, at the tail
+of its priority. `QueueActor` is unchanged and never sees an item before it is due, so depth, KEDA and the console
+count it only then. The API server routes a request with any future `deliverAt` to the `ScheduleActor` as a whole,
+and stamps its expiry from `deliverAt`.
+
+- **Storage.** Per-second segmented lists (`sched_{second}_seg_{n}`) indexed by hour (`sched_hours`,
+  `sched_hour_{hour}`), so delivery is a FIFO read in due-time order to the second.
+- **Trigger.** One periodic reminder, `schedule-due`, re-registered with the next delay. A failing target is retried
+  with back-off up to 5 minutes, and items are never dropped. A lost reminder is re-armed on the actor's next turn or
+  activation.
+- **Cancel** leaves a tombstone in place, so segments are never renumbered and a `scheduleId`
+  (`{second}.{segment}.{random}[.{base64url(sessionId)}]`) stays valid until delivery.
+- **At least once.** Each item is forwarded with its idempotency key or a generated `sched:` one, so the target's
+  dedup drops a re-forward after a crash.
+
+See [design/scheduled-delivery.md](design/scheduled-delivery.md).
 
 ### Single-consumer vs. competing consumers
 
@@ -686,6 +708,7 @@ metadata:
 ## Further Reading
 
 - [design/sessions.md](design/sessions.md) - Session-based ordered sub-queues (SessionCoordinatorActor, leasing, enforcement)
+- [design/scheduled-delivery.md](design/scheduled-delivery.md) - Delayed delivery and cancel (ScheduleActor)
 - [Dapr Actors Documentation](https://docs.dapr.io/developing-applications/building-blocks/actors/)
 - [Virtual Actor Pattern (Orleans)](https://www.microsoft.com/en-us/research/project/orleans-virtual-actors/)
 - [Actor Model (Wikipedia)](https://en.wikipedia.org/wiki/Actor_model)

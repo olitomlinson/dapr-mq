@@ -2,7 +2,7 @@
 
 **Status:** implemented (server, REST, gRPC, SDK doc comments, docs, the Python example producer).
 Still to do: the `pubsub.daprmq` component check, which lives in its own repository. A
-prerequisite for [scheduled-delivery.md](../open/scheduled-delivery.md).
+prerequisite for [scheduled-delivery.md](scheduled-delivery.md).
 
 ## Context
 
@@ -93,7 +93,7 @@ calling enqueue.
   different (or no) `sessionId`; each distinct target is enqueued to in one batched call" with the
   rule and the `400`.
 - [design/sessions.md](../../docs/design/sessions.md): note that one enqueue targets one session.
-- [scheduled-delivery.md](../open/scheduled-delivery.md): drop the per-session split from its "Mixed batches"
+- [scheduled-delivery.md](scheduled-delivery.md): drop the per-session split from its "Mixed batches"
   section.
 
 ### Not changed

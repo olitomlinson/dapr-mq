@@ -70,6 +70,8 @@ An expired lock's item returns to the position it was taken from, not the tail: 
 
 **Message expiry:** every message expires ([message-expiry.md](proposals/done/message-expiry.md)). The API server stamps `ExpiryAt`/`ExpiryTtlSeconds` once (default 1 year, min `DAPRMQ_MIN_EXPIRY_TTL_SECONDS`, max 10 years); actors never compute them. Expired items are removed lazily when a dequeue reaches them (at most `ExpirySweepBatchSize` per turn, then `ExpiredMore`, which callers retry), or dropped instead of restored on nack/lapse; a locked item can still be settled. Dead-lettering resets the expiry to the dead-letter period and keeps `OriginalExpiryTtlSeconds`. A `-deadletter` queue never dead-letters. Every expiry field name contains "expiry", never `TtlSeconds`/`ExpiresAt` (those are lock fields).
 
+**Scheduled delivery:** `deliverAt` on enqueue/publish items ([design](docs/design/scheduled-delivery.md)). A request with any future `deliverAt` goes whole to a `ScheduleActor` (`queue:{targetActorId}` or `topic:{topicId}`, one per target), which enqueues it on the target via the normal path once due; `QueueActor` never sees it before. State: `sched_hours`, `sched_hour_{h}`, `sched_{second}_seg_{n}`; one periodic reminder `schedule-due`. Cancel (`DELETE .../scheduled/{scheduleId}`, `SCHEDULE_NOT_FOUND`→404) leaves a tombstone. Expiry counts from `deliverAt`.
+
 **Sessions:** AcceptSession/RenewSessionLease/ReleaseSession, actor id `{queueId}-session-{sessionId}`. Lease via `LeaseId` header on Dequeue/Ack/Nack/ExtendLock/DeadLetter.
 
 See [ARCHITECTURE.md](docs/ARCHITECTURE.md) and [API_REFERENCE.md](docs/API_REFERENCE.md) for details.

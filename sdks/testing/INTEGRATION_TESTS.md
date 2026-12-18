@@ -80,7 +80,7 @@ Legend: ✅ implemented and passing · ⬜ not yet · 🚫 permanently out of sc
 | E-01 | An item enqueued with `expiryTtlSeconds` 1 is not delivered once it has expired (dequeue returns null/none) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | E-02 | Dequeued and consumed items carry `expiryAt` and `expiryTtlSeconds` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | E-03 | A dead-lettered item carries the dead-letter `expiryTtlSeconds` and the producer's `originalExpiryTtlSeconds` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Scheduled delivery** ([scheduled-delivery.md](../../proposals/open/scheduled-delivery.md)) | | | | | | |
+| **Scheduled delivery** ([scheduled-delivery.md](../../proposals/done/scheduled-delivery.md)) | | | | | | |
 | SD-01 | An item enqueued with a `deliverAt` a few seconds ahead is not delivered before it (dequeue returns null/none) and is delivered after it; the enqueue result carries one schedule id | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | SD-02 | Cancelling a scheduled item succeeds, cancelling it again raises `ScheduleNotFound`, and the item is never delivered | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Batch acknowledge** | | | | | | |

@@ -15,6 +15,7 @@ Most endpoints are scoped to a queue via `{queueId}` in the path — each distin
 - [Nack](#nack)
 - [Dead Letter](#dead-letter)
 - [Message Expiry](#message-expiry)
+- [Scheduled Delivery](#scheduled-delivery)
 - [Consume (gRPC stream)](#consume-grpc-stream)
 - [HTTP Sink](#http-sink)
 - [Topics](#topics)
@@ -46,6 +47,7 @@ Content-Type: application/json
 - `priority` — `0` is the fast lane, `1+` is normal (lower value = higher priority). Default `1`.
 - `idempotencyKey` — optional. If set and this queue has dedup enabled (the default), an item is silently skipped instead of being enqueued again if the same key was already used within the configured TTL window (`IDEMPOTENCY_KEY_TTL_SECONDS`, default 24h). Max 128 characters, no control characters (including NUL).
 - `expiryTtlSeconds` — optional, per-item. The message's time to live in seconds; omitted, the server's default applies (one year). An item still waiting in the queue past its expiry is never delivered. See [Message Expiry](#message-expiry).
+- `deliverAt` — optional, per-item. ISO 8601 time; the item is delivered no sooner than it. A request with any future `deliverAt` is scheduled as a whole. See [Scheduled Delivery](#scheduled-delivery).
 - `sessionId` — optional, per-item. Routes this item to the session-scoped queue `{queueId}-session-{sessionId}` instead of `{queueId}` — see [Sessions](#sessions). All items in one request must have the same `sessionId` (or all have none), so one enqueue targets one queue and commits as a whole; a request that mixes them gets `400`. To enqueue to several sessions, make one call per session.
 - Up to 1000 items per request.
 
@@ -56,6 +58,8 @@ Content-Type: application/json
 ```
 
 - `itemsDeduplicated` — how many items in this request were skipped because their `idempotencyKey` was already used. Not an error: `success` stays `true`, and `itemsEnqueued + itemsDeduplicated` equals the number of items sent.
+
+A scheduled request returns `itemsEnqueued: 0`, `itemsScheduled` (the number of items) and `scheduleIds`, one per request item in order; an immediate one has no `scheduleIds`. See [Scheduled Delivery](#scheduled-delivery).
 
 **Example**
 
@@ -87,6 +91,7 @@ Unlike `enqueue`, the request **body is the raw object content** (not JSON) — 
 | `idempotency-key` | no | _(none)_ | Same semantics as `enqueue`'s `idempotencyKey` — there's no JSON body here to carry it, so it's a header instead. |
 | `session-id` | no | _(none)_ | Same semantics as `enqueue`'s `sessionId` — routes to `{queueId}-session-{sessionId}` instead of `{queueId}`. See [Sessions](#sessions). |
 | `expiry-ttl-seconds` | no | server default | Same semantics as `enqueue`'s `expiryTtlSeconds`. See [Message Expiry](#message-expiry). |
+| `deliver-at` | no | _(none)_ | Same semantics as `enqueue`'s `deliverAt`; the object uploads now and its reference is delivered at the time given. See [Scheduled Delivery](#scheduled-delivery). |
 
 **Response — `200 OK`** — same shape as `enqueue`.
 
@@ -464,6 +469,50 @@ Every message expires. The producer gives a time to live (`expiryTtlSeconds` on 
 
 ---
 
+## Scheduled Delivery
+
+An item can be held back until a given time: `deliverAt` (ISO 8601) on [Enqueue](#enqueue) and [Publish](#publish) items, the `deliver-at` header on [Enqueue Large Object](#enqueue-large-object), `deliver_at` (`google.protobuf.Timestamp`) on gRPC `EnqueueItem`. At that time the item is enqueued (or published) as normal, at the tail of its priority, so from the queue's point of view it is an ordinary enqueue that happened later. Until then it isn't in the queue: it doesn't count towards depth, KEDA or the console, and can't be dequeued.
+
+- **No sooner than.** An item is never delivered before its `deliverAt`, and normally within about a second after it. Delivery is in due-time order to the second per queue, session or topic; items due in the same second keep the order they were scheduled in.
+- **A request with any future `deliverAt` is scheduled as a whole,** so it still commits as one. Its items with no `deliverAt`, or one in the past, are delivered about a second later rather than at once; send them in their own request to avoid that.
+- **Response.** A scheduled enqueue returns `200` with `itemsEnqueued: 0`, `itemsScheduled` and `scheduleIds`, one per request item in order. A scheduled publish returns `202` with `{ "accepted": true, "scheduleIds": [...] }` and no `publishId` or `sequence`, since the topic hasn't received the items yet.
+- **Success means durable.** A scheduled item is stored and a reminder armed before the response. It is removed only by delivery or cancel: if the queue keeps failing, delivery retries with back-off (5 s doubling, up to 5 minutes), never dropping it.
+- **Duplicates.** Delivery is at least once. Each item is delivered with its own `idempotencyKey`, or a generated one when it has none, so a queue with dedup on (the default) never sees a duplicate; a topic subscriber that turned dedup off can. A caller's key is checked at delivery, not when scheduling.
+- **Expiry** counts from `deliverAt`: a scheduled item expires `expiryTtlSeconds` after it is due, so it can't expire before it is delivered. See [Message Expiry](#message-expiry).
+- There is no limit on how far ahead `deliverAt` can be.
+
+### Cancel
+
+```
+DELETE /queue/{queueId}/scheduled/{scheduleId}
+DELETE /topic/{topicId}/scheduled/{scheduleId}
+```
+
+Cancels a scheduled item before it is delivered. A `scheduleId` is opaque: send back the one you were given, URL-encoded. It names the session itself, so a session item is cancelled with only the queue id. Cancel and delivery can't overlap: once a cancel succeeds, the item is never delivered.
+
+| HTTP Status | Meaning |
+|---|---|
+| `200 OK` | Cancelled: `{ "success": true }` |
+| `400 Bad Request` | Malformed `scheduleId` |
+| `404 Not Found` | `SCHEDULE_NOT_FOUND`: already delivered, already cancelled, or never existed |
+
+gRPC has `rpc CancelScheduled(CancelScheduledRequest { queue_id, schedule_id })`, mapping not found to `NotFound` and a malformed id to `InvalidArgument`. Topics are HTTP-only, as for publish.
+
+**Example**
+
+```bash
+curl -X POST http://localhost:8002/queue/my-queue/enqueue \
+  -H "Content-Type: application/json" \
+  -d '{"items": [{"item": {"task": "remind"}, "deliverAt": "2026-11-10T09:00:00Z"}]}'
+# {"success":true,"message":"Scheduled 1 items to queue my-queue","itemsEnqueued":0,"itemsDeduplicated":0,"itemsScheduled":1,"scheduleIds":["1794301200.0.k3Jq9xZ2LmA"]}
+
+curl -X DELETE http://localhost:8002/queue/my-queue/scheduled/1794301200.0.k3Jq9xZ2LmA
+```
+
+See [design/scheduled-delivery.md](design/scheduled-delivery.md) for how it works.
+
+---
+
 ## Consume (gRPC stream)
 
 A managed consume loop for a plain queue, gRPC only: `rpc Consume(stream ConsumeRequest) returns (stream ConsumeResponse)`. Instead of polling `DequeueLocked`, the client opens one stream and the server pushes locked items to it.
@@ -607,6 +656,8 @@ Content-Type: application/json
 ```
 
 `expiryTtlSeconds` is optional, as on [Enqueue](#enqueue). The expiry is stamped once at publish, so every subscriber's copy expires at the same moment however late it's relayed.
+
+`deliverAt` is optional, as on [Enqueue](#enqueue): a publish with any future `deliverAt` reaches the topic at that time and returns `202` with `scheduleIds` instead of `publishId` and `sequence`. Cancel with `DELETE /topic/{topicId}/scheduled/{scheduleId}`. See [Scheduled Delivery](#scheduled-delivery).
 
 Async accept — relay to subscribers happens out of band. Not a delivery receipt.
 
@@ -807,7 +858,7 @@ For a managed multi-item consume loop, `ConsumeSession` is a bidirectional strea
 |---|---|
 | `204 No Content` | Queue is empty, or (Sessions) no session currently available |
 | `400 Bad Request` | Validation error (bad priority, count, lock id, session/lease id, time to live, etc.), or `DEADLETTER_NOT_ALLOWED` on a dead-letter queue |
-| `404 Not Found` | Lock not found / actor not found / (Sessions) unknown session id |
+| `404 Not Found` | Lock not found / actor not found / (Sessions) unknown session id / (Scheduled Delivery) `SCHEDULE_NOT_FOUND` |
 | `410 Gone` | Lock has expired, or (Sessions) session lease has expired |
 | `423 Locked` | Queue is locked by another in-flight operation, or (Sessions) session already leased |
 | `502 Bad Gateway` | (Sessions) claim succeeded but syncing the lease onto the session's queue actor failed |
