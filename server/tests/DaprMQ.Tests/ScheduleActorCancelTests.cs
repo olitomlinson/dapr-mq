@@ -124,21 +124,6 @@ public partial class ScheduleActorTests
         Assert.True((await actor.CancelScheduled(Cancel(ids[149]))).Success);
     }
 
-    [Fact]
-    public async Task Cancel_AnEnvelopeItem_SchedulesItsBlobsDeletion_AndAPlainItemDoesNot()
-    {
-        var actor = await CreateActorAsync();
-        var envelope = BlobReferenceEnvelope.Build("orders/abc", 10, "application/octet-stream");
-        var ids = (await actor.Schedule(Request(Item("plain", T0 + 300), Item("obj", T0 + 300, itemJson: envelope)))).ScheduleIds;
-
-        await actor.CancelScheduled(Cancel(ids[0]));
-        _reaper.VerifyNoOtherCalls();
-
-        await actor.CancelScheduled(Cancel(ids[1]));
-        _reaper.Verify(i => i.InvokeMethodAsync(It.IsAny<ActorId>(), "ScheduleDeletion",
-            It.Is<ScheduleDeletionRequest>(r => r.BlobReference == "orders/abc" && r.DelaySeconds == 3600), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
     // --- Recovering a lost reminder ---
 
     [Fact]

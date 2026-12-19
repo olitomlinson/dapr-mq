@@ -38,8 +38,6 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
 
     private readonly IQueueActorInvoker _queueInvoker;
     private readonly ITopicActorInvoker _topicInvoker;
-    private readonly IBlobReaperActorInvoker _blobReaperInvoker;
-    private readonly BlobReapConfig _blobReapConfig;
     private readonly TimeProvider _time;
 
     // Hour maps read or changed this turn; written back by StageIndexAsync.
@@ -51,14 +49,10 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
         ActorHost host,
         IQueueActorInvoker queueInvoker,
         ITopicActorInvoker topicInvoker,
-        IBlobReaperActorInvoker blobReaperInvoker,
-        BlobReapConfig blobReapConfig,
         TimeProvider time) : base(host)
     {
         _queueInvoker = queueInvoker ?? throw new ArgumentNullException(nameof(queueInvoker));
         _topicInvoker = topicInvoker ?? throw new ArgumentNullException(nameof(topicInvoker));
-        _blobReaperInvoker = blobReaperInvoker ?? throw new ArgumentNullException(nameof(blobReaperInvoker));
-        _blobReapConfig = blobReapConfig ?? throw new ArgumentNullException(nameof(blobReapConfig));
         _time = time ?? throw new ArgumentNullException(nameof(time));
     }
 

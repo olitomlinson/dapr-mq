@@ -42,7 +42,6 @@ public class QueueControllerScheduleTests
             Mock.Of<IHttpSinkActorInvoker>(),
             Mock.Of<Dapr.Actors.Client.IActorProxyFactory>(),
             Mock.Of<IObjectStore>(),
-            new ObjectStoreConfig { StoreName = "daprmq-blobstore", MaxObjectBytes = 1024 },
             new ObjectClaimTokenIssuer(new ObjectClaimTokenConfig
             {
                 SigningKey = "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray(),

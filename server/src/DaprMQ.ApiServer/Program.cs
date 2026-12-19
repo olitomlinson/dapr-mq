@@ -201,8 +201,7 @@ builder.Services.AddSingleton<DaprMQ.IAdminReadService>(sp =>
             Topic = actorConfig.TopicActorTypeName,
             HttpSink = actorConfig.HttpSinkActorTypeName
         },
-        sp.GetRequiredService<LockConfig>(),
-        sp.GetRequiredService<IObjectStore>()));
+        sp.GetRequiredService<LockConfig>()));
 
 // Register TopicActor tunables (global defaults - see TopicActorConfig)
 builder.Services.AddSingleton(new TopicActorConfig());
@@ -211,8 +210,7 @@ builder.Services.TryAddSingleton(TimeProvider.System);
 // Register object store used to offload large item payloads (backed by a Dapr Binary Store component)
 var objectStoreConfig = new ObjectStoreConfig
 {
-    StoreName = builder.Configuration.GetValue("DAPRMQ_BLOB_STORE_NAME", "daprmq-blobstore") ?? "daprmq-blobstore",
-    MaxObjectBytes = builder.Configuration.GetValue("DAPRMQ_OBJECT_MAX_BYTES", 100L * 1024 * 1024)
+    StoreName = builder.Configuration.GetValue("DAPRMQ_BLOB_STORE_NAME", "daprmq-blobstore") ?? "daprmq-blobstore"
 };
 builder.Services.AddSingleton(objectStoreConfig);
 builder.Services.AddDaprBinaryStoreClient();

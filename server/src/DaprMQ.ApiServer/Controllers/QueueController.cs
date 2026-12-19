@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using DaprMQ.Interfaces;
 using DaprMQ.ApiServer.Constants;
-using DaprMQ.ApiServer.Filters;
 using DaprMQ.ApiServer.Models;
 using DaprMQ.ApiServer.Services;
 
@@ -19,7 +18,6 @@ public class QueueController : ControllerBase
     private readonly IHttpSinkActorInvoker _httpSinkActorInvoker;
     private readonly Dapr.Actors.Client.IActorProxyFactory _actorProxyFactory;
     private readonly IObjectStore _objectStore;
-    private readonly ObjectStoreConfig _objectStoreConfig;
     private readonly IObjectClaimTokenIssuer _objectClaimTokenIssuer;
     private readonly IBlobReaperActorInvoker _blobReaperActorInvoker;
     private readonly BlobReapConfig _blobReapConfig;
@@ -36,7 +34,6 @@ public class QueueController : ControllerBase
         IHttpSinkActorInvoker httpSinkActorInvoker,
         Dapr.Actors.Client.IActorProxyFactory actorProxyFactory,
         IObjectStore objectStore,
-        ObjectStoreConfig objectStoreConfig,
         IObjectClaimTokenIssuer objectClaimTokenIssuer,
         IBlobReaperActorInvoker blobReaperActorInvoker,
         BlobReapConfig blobReapConfig,
@@ -49,7 +46,6 @@ public class QueueController : ControllerBase
         _httpSinkActorInvoker = httpSinkActorInvoker;
         _actorProxyFactory = actorProxyFactory;
         _objectStore = objectStore;
-        _objectStoreConfig = objectStoreConfig;
         _objectClaimTokenIssuer = objectClaimTokenIssuer;
         _blobReaperActorInvoker = blobReaperActorInvoker;
         _blobReapConfig = blobReapConfig;
@@ -165,8 +161,7 @@ public class QueueController : ControllerBase
     }
 
     /// <summary>
-    /// Shared enqueue path used by both the JSON Enqueue endpoint and enqueue-object. Invokes the actor's
-    /// Enqueue method and maps the result to the same HTTP response shape either caller expects.
+    /// Invokes the actor's Enqueue method and maps the result to the HTTP response.
     /// </summary>
     private async Task<IActionResult> EnqueueItemsAsync(string queueId, string targetActorId, List<EnqueueItem> items)
     {
@@ -217,116 +212,6 @@ public class QueueController : ControllerBase
             ? $"Enqueued {itemsEnqueued} items to queue {queueId} ({itemsDeduplicated} deduplicated)"
             : $"Enqueued {itemsEnqueued} items to queue {queueId}";
         return new OkObjectResult(new ApiEnqueueResponse(true, message, itemsEnqueued, itemsDeduplicated));
-    }
-
-    /// <summary>
-    /// Enqueue a single large object, streaming it directly into the configured object store and
-    /// enqueuing only a small reference envelope to the actor.
-    /// </summary>
-    [HttpPost("{queueId}/enqueue-object")]
-    [DisableFormValueBinding]
-    public async Task<IActionResult> EnqueueObject(
-        string queueId,
-        [FromHeader(Name = "priority")] int priority = 1,
-        [FromHeader(Name = "content-type")] string? contentType = null,
-        [FromHeader(Name = "prefix")] string? prefix = null,
-        [FromHeader(Name = "idempotency-key")] string? idempotencyKey = null,
-        [FromHeader(Name = "session-id")] string? sessionId = null,
-        [FromHeader(Name = "expiry-ttl-seconds")] int? expiryTtlSeconds = null,
-        [FromHeader(Name = "deliver-at")] string? deliverAtHeader = null,
-        CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            DateTimeOffset? deliverAt = null;
-            if (deliverAtHeader != null)
-            {
-                if (!DateTimeOffset.TryParse(deliverAtHeader, System.Globalization.CultureInfo.InvariantCulture,
-                        System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var parsed))
-                {
-                    return BadRequest(new ApiErrorResponse("deliver-at must be an ISO 8601 time"));
-                }
-                deliverAt = parsed;
-            }
-
-            if (priority < 0)
-            {
-                return BadRequest(new ApiErrorResponse("Priority must be non-negative"));
-            }
-
-            if (_expiryStamper.Validate(expiryTtlSeconds) is string expiryError)
-            {
-                return BadRequest(new ApiErrorResponse(expiryError));
-            }
-
-            if (!IsValidSessionId(sessionId, out var sessionError))
-            {
-                return BadRequest(new ApiErrorResponse(sessionError!));
-            }
-
-            // The body streams straight into the store, so the cap applies here rather than at Kestrel's default.
-            var bodySizeFeature = HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
-            if (bodySizeFeature is { IsReadOnly: false })
-            {
-                bodySizeFeature.MaxRequestBodySize = _objectStoreConfig.MaxObjectBytes;
-            }
-
-            var effectivePrefix = string.IsNullOrWhiteSpace(prefix) ? queueId : prefix;
-            var objectId = Guid.NewGuid().ToString("N");
-
-            _logger.LogDebug($"EnqueueObject request for queue {queueId}, prefix {effectivePrefix}, objectId {objectId}");
-
-            string blobReference;
-            try
-            {
-                blobReference = await _objectStore.UploadAsync(effectivePrefix, objectId, Request.Body, contentType, cancellationToken);
-            }
-            catch (ArgumentException ex)
-            {
-                return BadRequest(new ApiErrorResponse(ex.Message));
-            }
-            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
-            {
-                return StatusCode(413, new ApiErrorResponse($"Object exceeds the maximum size of {_objectStoreConfig.MaxObjectBytes} bytes"));
-            }
-            catch (ObjectTooLargeException ex)
-            {
-                return StatusCode(413, new ApiErrorResponse(ex.Message));
-            }
-            catch (ObjectStoreFullException ex)
-            {
-                return StatusCode(507, new ApiErrorResponse(ex.Message));
-            }
-
-            var itemJson = BlobReferenceEnvelope.Build(blobReference, Request.ContentLength, contentType);
-
-            var actorItems = new List<EnqueueItem>
-            {
-                _expiryStamper.Stamp(new EnqueueItem
-                {
-                    ItemJson = itemJson,
-                    Priority = priority,
-                    IdempotencyKey = idempotencyKey
-                }, expiryTtlSeconds, deliverAt)
-            };
-
-            if (_expiryStamper.IsFuture(deliverAt))
-            {
-                return await ScheduleItemsAsync(queueId, sessionId, actorItems, [deliverAt]);
-            }
-
-            return await EnqueueItemsAsync(queueId, TargetActorIds.Resolve(queueId, sessionId), actorItems);
-        }
-        catch (ActorCallException ex)
-        {
-            _logger.LogWarning(ex, $"Error enqueuing object to queue {queueId}");
-            return new DeliveryFailureResult(ex);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, $"Error enqueuing object to queue {queueId}");
-            return StatusCode(500, new ApiErrorResponse($"Internal error: {ex.Message}"));
-        }
     }
 
     /// <summary>

@@ -136,20 +136,7 @@ public class SessionQueueActorTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EnqueueResponse { Success = true });
 
-        var mockBlobReaperActorInvoker = new Mock<IBlobReaperActorInvoker>();
-        mockBlobReaperActorInvoker.Setup(i => i.InvokeMethodAsync<ScheduleDeletionRequest>(
-                It.IsAny<ActorId>(),
-                It.IsAny<string>(),
-                It.IsAny<ScheduleDeletionRequest>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
 
-        var tokenIssuer = new ObjectClaimTokenIssuer(new ObjectClaimTokenConfig
-        {
-            SigningKey = "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray(),
-            TokenTtl = TimeSpan.FromMinutes(5)
-        });
-        var blobReapConfig = new BlobReapConfig { BackstopSeconds = 86400, PostDownloadSeconds = 86400 };
         var idempotencyConfig = new IdempotencyConfig { TtlSeconds = 86400 };
         var lockConfig = new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 };
 
@@ -157,9 +144,6 @@ public class SessionQueueActorTests
         var actor = new QueueActor(
             actorHost,
             mockInvoker.Object,
-            mockBlobReaperActorInvoker.Object,
-            tokenIssuer,
-            blobReapConfig,
             idempotencyConfig,
             lockConfig,
             catalogRegistrar ?? Mock.Of<ICatalogRegistrar>(),
