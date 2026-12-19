@@ -17,6 +17,7 @@ public class QueueActorBlobTests
     private readonly Mock<IBlobReaperActorInvoker> _reaper = new();
     private readonly Mock<IQueueActorInvoker> _invoker = new();
     private readonly List<EnqueueRequest> _forwarded = new();
+    private readonly PayloadStoreConfig _payloadConfig = new() { InlineMaxBytes = 100, InlineDeliveryMaxBytes = 1000, BatchBudgetBytes = 3000 };
 
     private readonly IdempotencyConfig _idempotencyConfig = new() { TtlSeconds = 86400 };
     private readonly LockConfig _lockConfig = new() { MaxDeliveryCount = 10, SweepBatchSize = 200 };
@@ -79,7 +80,7 @@ public class QueueActorBlobTests
             .ReturnsAsync(new EnqueueResponse { Success = true });
 
         var actorHost = ActorHost.CreateForTest<QueueActor>(testOptions);
-        var actor = new QueueActor(actorHost, _invoker.Object, _reaper.Object, _reapConfig, _idempotencyConfig, _lockConfig, Mock.Of<ICatalogRegistrar>(), Mock.Of<ISessionActivityReporter>(), new SessionDirectoryConfig(), new ExpiryConfig());
+        var actor = new QueueActor(actorHost, _invoker.Object, _reaper.Object, _reapConfig, _idempotencyConfig, _lockConfig, Mock.Of<ICatalogRegistrar>(), Mock.Of<ISessionActivityReporter>(), new SessionDirectoryConfig(), new ExpiryConfig(), _payloadConfig);
 
         typeof(Actor).GetProperty("StateManager")?.SetValue(actor, mockStateManager.Object);
 
@@ -104,8 +105,7 @@ public class QueueActorBlobTests
         var result = await actor.Dequeue(new DequeueRequest());
 
         Assert.Equal(Forged("victim/blob-1"), result.Items[0].ItemJson);
-        Assert.Null(result.Items[0].ObjectClaimToken);
-        Assert.Null(result.Items[0].BlobContentType);
+        Assert.Null(result.Items[0].Blob);
     }
 
     [Fact]
@@ -117,8 +117,7 @@ public class QueueActorBlobTests
         var result = await actor.DequeueLocked(new DequeueLockedRequest());
 
         Assert.Equal(Forged("victim/blob-2"), result.Items[0].ItemJson);
-        Assert.Null(result.Items[0].ObjectClaimToken);
-        Assert.Null(result.Items[0].BlobContentType);
+        Assert.Null(result.Items[0].Blob);
     }
 
     private static EnqueueItem BlobItem(double? expiryAt = null, string? idempotencyKey = null) =>
@@ -246,5 +245,58 @@ public class QueueActorBlobTests
 
         Assert.Equal(2, result.ItemsDeduplicated);
         Assert.Equal([2, 3], result.DeduplicatedIndexes.Order());
+    }
+
+    private static EnqueueItem Inline(int bytes) => new() { ItemJson = $"\"{new string('a', bytes - 2)}\"", Priority = 1 };
+
+    private static EnqueueItem Offloaded(long size, string contentType = "application/json") =>
+        new() { ItemJson = string.Empty, Blob = new BlobRef($"q/{Guid.NewGuid():N}", size, contentType), Priority = 1 };
+
+    [Fact]
+    public async Task Dequeue_StopsBeforeTheBatchPassesTheBudget()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await EnqueueAsync(actor, Inline(900), Inline(900), Inline(900), Inline(900));
+
+        var first = await actor.Dequeue(new DequeueRequest { Count = 4 });
+        var rest = await actor.Dequeue(new DequeueRequest { Count = 4 });
+
+        Assert.Equal(3, first.Items.Count);
+        Assert.False(first.IsEmpty);
+        Assert.Single(rest.Items);
+    }
+
+    [Fact]
+    public async Task DequeueLocked_StopsBeforeTheBatchPassesTheBudget()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await EnqueueAsync(actor, Offloaded(900), Offloaded(900), Offloaded(900), Offloaded(900));
+
+        var first = await actor.DequeueLocked(new DequeueLockedRequest { Count = 4, AllowCompetingConsumers = true });
+
+        Assert.Equal(3, first.Items.Count);
+    }
+
+    [Fact]
+    public async Task Dequeue_AlwaysReturnsAtLeastOneItem()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await EnqueueAsync(actor, Inline(5000), Inline(10));
+
+        var result = await actor.Dequeue(new DequeueRequest { Count = 2 });
+
+        Assert.Single(result.Items);
+    }
+
+    [Fact]
+    public async Task Dequeue_ItemsReturnedAsClaimTokens_CountOnlyAnAllowance()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        // Over the delivery cap, or not JSON: each comes back as a token, not its bytes.
+        await EnqueueAsync(actor, Offloaded(1_000_000), Offloaded(1_000_000), Offloaded(500, "application/pdf"));
+
+        var result = await actor.Dequeue(new DequeueRequest { Count = 3 });
+
+        Assert.Equal(3, result.Items.Count);
     }
 }

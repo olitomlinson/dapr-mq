@@ -73,18 +73,58 @@ curl -X POST http://localhost:8002/queue/my-queue/enqueue \
 
 ## Large Payloads
 
-Large items need nothing from the caller: enqueue them like any other. An item whose JSON is over
-`DAPRMQ_INLINE_MAX_BYTES` (default 65536 bytes; `0` turns this off) is stored in the Dapr Binary Store
-instead of in the queue's state, and every dequeue, `Consume` stream and HTTP sink returns it inline,
-exactly as it was enqueued. The stored copy is deleted once the item is acknowledged, dequeued, expired
-or cancelled.
+Large items need nothing from the producer: enqueue them like any other.
+
+- **Storage.** An item whose JSON is over `DAPRMQ_INLINE_MAX_BYTES` (default 65536 bytes; `0` turns
+  this off) is stored in the Dapr Binary Store instead of in the queue's state.
+- **Delivery.** Every dequeue, `Consume` stream and HTTP sink returns a payload of up to
+  `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` (default 4 MiB) inline, exactly as it was enqueued. A larger one
+  comes back without `item`, carrying a claim token instead:
+
+  ```json
+  {
+    "priority": 1,
+    "lockId": "aB3xQ9k2LmZ",
+    "lockExpiresAt": 1780000123.45,
+    "objectClaimToken": "eyJhbGciOiJIUzI1NiIs...",
+    "payloadSize": 5242880,
+    "contentType": "application/json"
+  }
+  ```
+
+  Over gRPC, `item_json` is empty and `object_claim_token`, `payload_size` and `content_type` are set
+  (parallel arrays on `Dequeue`/`DequeueLocked`, fields on `Consume`/`ConsumeSession` deliveries).
+- **Batches.** A dequeue with `count` > 1 stops before its payloads pass 12 MiB, so it can return fewer
+  items than asked for. It always returns at least one.
+- **Clean-up.** The stored copy is deleted 24 hours (`DAPRMQ_BLOB_REAP_BACKSTOP_SECONDS`) after the
+  item is dequeued, acknowledged, dropped on expiry or cancelled, and in any case a day after the item
+  would have expired.
 
 Enqueue can return two extra statuses for a large item: `413` when the Binary Store refuses an object
 that big, and `507` when the store is full (gRPC: `RESOURCE_EXHAUSTED` for both). An item's JSON is never
 interpreted as a reference to stored data, whatever fields it has
 ([large-payload-offload.md](../proposals/open/large-payload-offload.md)).
 
-`GET /object/{token}` still exists, but no call issues tokens until the rework lands.
+### Fetch a payload by claim token
+
+```
+GET /object/{token}
+```
+
+gRPC: `GetObject(GetObjectRequest { object_claim_token })`, a stream of `ObjectChunk`s of at most 64 KiB;
+the first carries `content_type` and `size`.
+
+Any API server pod can serve the fetch; it doesn't touch the queue, so the lock isn't checked. A token
+lasts 24 hours (`DAPRMQ_OBJECT_CLAIM_TOKEN_TTL_SECONDS`), and a successful fetch keeps the payload for
+another 24 hours (`DAPRMQ_BLOB_REAP_POST_DOWNLOAD_SECONDS`).
+
+**Response — `200 OK`**: the payload's bytes, with its `Content-Type`.
+
+| HTTP Status | gRPC status | Meaning |
+|---|---|---|
+| `400 Bad Request` | `INVALID_ARGUMENT` | The token is malformed, tampered with, or otherwise invalid |
+| `410 Gone` | `FAILED_PRECONDITION` | The token has expired |
+| `404 Not Found` | `NOT_FOUND` | The token is valid but the payload has already been deleted |
 
 ---
 
@@ -484,7 +524,7 @@ Every poll, the sink dequeues a batch of items with `DequeueLocked` and `POST`s 
 
 | Your endpoint responds with | Sink behavior |
 |---|---|
-| `200 OK` | **Delivery confirmed.** The sink immediately calls `Acknowledge` on every item's lock in the batch, permanently removing them from the queue — including items whose payload was offloaded to an object store (see [Delivering large objects](#delivering-large-objects)). The underlying blob isn't at risk: the backstop reap TTL gives you a window to fetch it via `GET /object/{token}` before the reaper deletes it. |
+| `200 OK` | **Delivery confirmed.** The sink immediately calls `Acknowledge` on every item's lock in the batch, permanently removing them from the queue — including items delivered as a claim token (see [Delivering large objects](#delivering-large-objects)). The underlying blob isn't at risk: the backstop reap TTL gives you a window to fetch it via `GET /object/{token}` before the reaper deletes it. |
 | `202 Accepted` | **Deferred acknowledgement.** The sink does *not* acknowledge anything — it assumes your endpoint will call `POST /queue/{queueId}/acknowledge` itself (e.g. after async processing completes) using the `lockId` from each delivered item. If you never acknowledge, the locks expire on their own TTL and the items are automatically re-queued for redelivery. |
 | Any other status (`4xx`, `5xx`, timeout, connection refused, etc.) | **Treated as a failed delivery.** The sink does nothing further for that batch — no acknowledgement, no retry from the sink itself. The locks simply run out their `lockTtlSeconds` TTL and the items reappear at the front of the queue for the next poll (by this sink or a competing consumer) to pick up. |
 
@@ -497,42 +537,17 @@ Practical implications:
 
 ### Delivering large objects
 
-There is no difference in behaviour when enqueuing large objects via the HTTP sink, the consumer must manually download using the `objectClaimToken` -- same as when simply using the `/Dequeue` endpoint
-
-```json
-{
-  "item": { "objectClaimToken": "eyJhbGciOiJIUzI1NiIs...", "contentType": "application/pdf" },
-  "priority": 0,
-  "lockId": "aB3xQ9k2LmZ",
-  "lockExpiresAt": 1780000123.45
-}
-```
-
-Your endpoint fetches the actual bytes itself, while the lock is still active, via:
-
-```
-GET /object/{token}
-```
-
-**Example**
+The sink follows the same delivery rule as `dequeue`: a payload over `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`
+arrives without `item`, carrying `objectClaimToken`, `payloadSize` and `contentType`
+(see [Large Payloads](#large-payloads)). Your endpoint fetches it itself:
 
 ```bash
-curl -o report.pdf http://localhost:8002/object/eyJhbGciOiJIUzI1NiIs...
+curl -o payload.json http://localhost:8002/object/eyJhbGciOiJIUzI1NiIs...
 ```
-
-**Response — `200 OK`** — raw object bytes, with `Content-Type` set from the value recorded at enqueue time (falls back to `application/octet-stream` if none was given).
-
-**Error responses**:
-
-| HTTP Status | Meaning |
-|---|---|
-| `400 Bad Request` | Token is malformed, tampered, or otherwise invalid |
-| `410 Gone` | Token has expired |
-| `404 Not Found` | Token is valid but the underlying object has already been deleted |
 
 ### Fetch the object before it's reaped
 
-A `200 OK` response acknowledges blob-reference items the same as inline ones — the sink doesn't wait for you to download the object first. That means the underlying blob's cleanup clock (the backstop reap TTL, scheduled at `Acknowledge`) starts ticking as soon as the sink acknowledges, not when you fetch it. Download promptly via `GET /object/{token}`; a successful download extends the deletion window further (see [cleanup lifecycle](#cleanup-lifecycle)) but a very slow or never-attempted fetch risks the object having already been reaped.
+A `200 OK` response acknowledges blob-reference items the same as inline ones — the sink doesn't wait for you to download the object first. That means the underlying blob's cleanup clock (the backstop reap TTL, scheduled at `Acknowledge`) starts ticking as soon as the sink acknowledges, not when you fetch it. Download promptly via `GET /object/{token}`; a successful download extends the deletion window further (see [Fetch a payload by claim token](#fetch-a-payload-by-claim-token)) but a very slow or never-attempted fetch risks the object having already been reaped.
 
 If you need more processing time before committing to acknowledgement, use `202 Accepted` instead of `200 OK` — that defers the ack entirely (see the table above), giving you the full `lockTtlSeconds` window to fetch the object and call `acknowledge` yourself. `extend-lock`/`deadletter` also work against the same `lockId` in that case.
 

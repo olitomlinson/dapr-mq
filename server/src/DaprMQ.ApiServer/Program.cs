@@ -201,7 +201,8 @@ builder.Services.AddSingleton<DaprMQ.IAdminReadService>(sp =>
             Topic = actorConfig.TopicActorTypeName,
             HttpSink = actorConfig.HttpSinkActorTypeName
         },
-        sp.GetRequiredService<LockConfig>()));
+        sp.GetRequiredService<LockConfig>(),
+        sp.GetRequiredService<IObjectStore>()));
 
 // Register TopicActor tunables (global defaults - see TopicActorConfig)
 builder.Services.AddSingleton(new TopicActorConfig());
@@ -218,10 +219,18 @@ builder.Services.AddSingleton<IObjectStore, DaprBinaryStoreObjectStore>();
 
 // Storage rule of large-payload-offload.md: JSON over DAPRMQ_INLINE_MAX_BYTES goes to the Binary Store
 // (0 turns offload off). Shared by the REST and gRPC APIs and HttpSinkActor.
-builder.Services.AddSingleton(new PayloadStoreConfig
+// A buffered call returns a payload over DAPRMQ_INLINE_DELIVERY_MAX_BYTES as a claim token instead.
+var payloadStoreConfig = new PayloadStoreConfig
 {
-    InlineMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_MAX_BYTES", 65536)
-});
+    InlineMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_MAX_BYTES", 65536),
+    InlineDeliveryMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_DELIVERY_MAX_BYTES", 4 * 1024 * 1024)
+};
+if (payloadStoreConfig.InlineDeliveryMaxBytes < payloadStoreConfig.InlineMaxBytes)
+{
+    throw new InvalidOperationException(
+        "DAPRMQ_INLINE_DELIVERY_MAX_BYTES must be at least DAPRMQ_INLINE_MAX_BYTES: a payload stored inline is always returned inline.");
+}
+builder.Services.AddSingleton(payloadStoreConfig);
 builder.Services.AddSingleton<IPayloadStore, PayloadStore>();
 
 // Register ObjectClaimToken issuer, used in place of exposing raw BlobReferences to end users.

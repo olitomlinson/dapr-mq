@@ -14,11 +14,20 @@ public record ObjectClaimToken
 {
     private const string BlobReferenceClaimType = "blobReference";
     private const string ContentTypeClaimType = "contentType";
+    private const string QueueIdClaimType = "queueId";
+    private const string SizeClaimType = "size";
 
     public required string BlobReference { get; init; }
     public string? ContentType { get; init; }
 
-    public static string Create(string blobReference, string? contentType, TimeSpan ttl, byte[] signingKey)
+    /// <summary>The queue the payload was delivered from, for per-queue authorization when there is any.</summary>
+    public string? QueueId { get; init; }
+
+    /// <summary>The payload's size in bytes.</summary>
+    public long? Size { get; init; }
+
+    public static string Create(string blobReference, string? contentType, TimeSpan ttl, byte[] signingKey,
+        string? queueId = null, long? size = null)
     {
         var claims = new List<Claim>
         {
@@ -27,6 +36,14 @@ public record ObjectClaimToken
         if (contentType != null)
         {
             claims.Add(new Claim(ContentTypeClaimType, contentType));
+        }
+        if (queueId != null)
+        {
+            claims.Add(new Claim(QueueIdClaimType, queueId));
+        }
+        if (size != null)
+        {
+            claims.Add(new Claim(SizeClaimType, size.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
         }
 
         var credentials = new SigningCredentials(new SymmetricSecurityKey(signingKey), SecurityAlgorithms.HmacSha256);
@@ -79,7 +96,10 @@ public record ObjectClaimToken
             claim = new ObjectClaimToken
             {
                 BlobReference = blobReference,
-                ContentType = principal.Claims.FirstOrDefault(c => c.Type == ContentTypeClaimType)?.Value
+                ContentType = principal.Claims.FirstOrDefault(c => c.Type == ContentTypeClaimType)?.Value,
+                QueueId = principal.Claims.FirstOrDefault(c => c.Type == QueueIdClaimType)?.Value,
+                Size = long.TryParse(principal.Claims.FirstOrDefault(c => c.Type == SizeClaimType)?.Value,
+                    System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var size) ? size : null
             };
             return true;
         }

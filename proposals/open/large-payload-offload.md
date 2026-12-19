@@ -67,9 +67,8 @@ first is fixed in phase 2, when every buffered path returns a claim token.
     ([Delivery: signed claim tokens](#delivery-signed-claim-tokens)).
 
 `QueueActor` stores and moves each item's blob reference alongside its payload. All upload, download,
-and read-back happens in the API server (and in `HttpSinkActor` for HTTP sinks). Claim tokens are
-signed where they are today, in `QueueActor` ([QueueActor.cs:1520](../../server/src/DaprMQ/QueueActor.cs#L1520)),
-which already knows the queue id that phase 2 adds to the token.
+read-back and claim-token signing happens in the API server (and in `HttpSinkActor` for HTTP sinks),
+which gets each item's `Blob` back from the actor and knows the queue id the token carries.
 
 ### What changes first
 
@@ -408,6 +407,12 @@ Each phase ships on its own, leaves `main` releasable, and runs `./build-and-tes
      gained one.
    - **2b:** the delivery cap, claim tokens on every path, gRPC `GetObject`, the batch budget (open
      question 4), and the admin console.
+     As built: `PayloadStore.DeliverAsync` applies the delivery rule for every buffered path and signs
+     the token (queue id and size included); `QueueActor` no longer signs anything. HTTP items over the
+     cap omit `item` and carry `objectClaimToken`, `payloadSize` and `contentType` beside the metadata.
+     `GetObject` maps an expired token to `FAILED_PRECONDITION` (HTTP 410). The batch budget counts an
+     item returned as a token as 512 bytes. `DAPRMQ_OBJECT_MAX_BYTES` is not enforced yet: an upload
+     over the Binary Store's own limit gets 413.
 
    In full: `Blob` on the item, lock, topic and
    scheduled models, carried through every move; signing, reaping and the admin console read only

@@ -52,82 +52,6 @@ public class QueueControllerLargeObjectTests
     }
 
     [Fact]
-    public async Task Dequeue_SingleBlobRefItem_ReturnsJsonWithObjectClaimTokenNoInlineBytes()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        mockInvoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(
-                It.IsAny<ActorId>(), "Dequeue", It.IsAny<DequeueRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DequeueResponse
-            {
-                Items = new List<DequeueItem> { new() { ItemJson = "{}", Priority = 0, ObjectClaimToken = "claim-token-1" } },
-                Locked = false,
-                IsEmpty = false
-            });
-
-        var mockObjectStore = new Mock<IObjectStore>();
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.Dequeue("test-queue", require_ack: false);
-
-        var okResult = Assert.IsType<OkObjectResult>(result);
-        var response = Assert.IsType<ApiDequeueResponse>(okResult.Value);
-        var itemElement = (JsonElement)response.Items[0].Item;
-        Assert.Equal("claim-token-1", itemElement.GetProperty("objectClaimToken").GetString());
-        mockObjectStore.Verify(o => o.DownloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task Dequeue_BlobRefItem_ReturnsItsContentType()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        mockInvoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(
-                It.IsAny<ActorId>(), "Dequeue", It.IsAny<DequeueRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DequeueResponse
-            {
-                Items = new List<DequeueItem> { new() { ItemJson = "{}", Priority = 0, ObjectClaimToken = "claim-token-1", BlobContentType = "application/pdf" } },
-                Locked = false,
-                IsEmpty = false
-            });
-        var controller = CreateController(mockInvoker, new Mock<IObjectStore>());
-
-        var result = await controller.Dequeue("test-queue", require_ack: false);
-
-        var response = Assert.IsType<ApiDequeueResponse>(Assert.IsType<OkObjectResult>(result).Value);
-        var itemElement = (JsonElement)response.Items[0].Item;
-        Assert.Equal("application/pdf", itemElement.GetProperty("contentType").GetString());
-    }
-
-    [Fact]
-    public async Task Dequeue_MultipleItemsWithOneBlobRef_ReturnsObjectClaimTokenForBlobItem()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        mockInvoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(
-                It.IsAny<ActorId>(), "Dequeue", It.IsAny<DequeueRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DequeueResponse
-            {
-                Items = new List<DequeueItem>
-                {
-                    new() { ItemJson = "{\"a\":1}", Priority = 0, ObjectClaimToken = null },
-                    new() { ItemJson = "{}", Priority = 0, ObjectClaimToken = "claim-token-2" }
-                },
-                Locked = false,
-                IsEmpty = false
-            });
-
-        var mockObjectStore = new Mock<IObjectStore>();
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.Dequeue("test-queue", require_ack: false, count: 2);
-
-        var okResult = Assert.IsType<OkObjectResult>(result);
-        var response = Assert.IsType<ApiDequeueResponse>(okResult.Value);
-        Assert.Equal(2, response.Items.Count);
-        var blobItemElement = (JsonElement)response.Items[1].Item;
-        Assert.Equal("claim-token-2", blobItemElement.GetProperty("objectClaimToken").GetString());
-        mockObjectStore.Verify(o => o.DownloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
     public async Task GetObject_ValidToken_StreamsContentAndPostponesReap()
     {
         var mockInvoker = new Mock<IQueueActorInvoker>();
@@ -144,7 +68,7 @@ public class QueueControllerLargeObjectTests
             .Returns(Task.CompletedTask);
 
         var controller = CreateController(mockInvoker, mockObjectStore, mockBlobReaperActorInvoker: mockBlobReaperActorInvoker);
-        var token = _tokenIssuer.Issue("blob-ref-3", "application/pdf");
+        var token = _tokenIssuer.Issue("q", new BlobRef("blob-ref-3", 3, "application/pdf"));
 
         var result = await controller.GetObject(token, CancellationToken.None);
 
@@ -179,7 +103,7 @@ public class QueueControllerLargeObjectTests
             SigningKey = SigningKey,
             TokenTtl = TimeSpan.FromSeconds(-1)
         });
-        var expiredToken = expiredTokenIssuer.Issue("blob-ref-4", "application/pdf");
+        var expiredToken = expiredTokenIssuer.Issue("q", new BlobRef("blob-ref-4", 3, "application/pdf"));
 
         var result = await controller.GetObject(expiredToken, CancellationToken.None);
 
@@ -210,7 +134,7 @@ public class QueueControllerLargeObjectTests
             .ThrowsAsync(new ObjectNotFoundException("blob-ref-gone"));
         var mockBlobReaperActorInvoker = new Mock<IBlobReaperActorInvoker>();
         var controller = CreateController(new Mock<IQueueActorInvoker>(), mockObjectStore, mockBlobReaperActorInvoker: mockBlobReaperActorInvoker);
-        var token = _tokenIssuer.Issue("blob-ref-gone", "application/pdf");
+        var token = _tokenIssuer.Issue("q", new BlobRef("blob-ref-gone", 3, "application/pdf"));
 
         var result = await controller.GetObject(token, CancellationToken.None);
 

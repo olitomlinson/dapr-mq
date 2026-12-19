@@ -7,8 +7,9 @@ using DaprMQ.IntegrationTests.Fixtures;
 namespace DaprMQ.IntegrationTests.Tests;
 
 /// <summary>
-/// Payloads larger than Dapr's default limits must cross every hop: API server to actor and back,
-/// through both sidecars. 5 MiB sits above a 4 MiB limit and below a 16 MiB one.
+/// Payloads larger than Dapr's default limits must cross every hop. Items over 64 KiB are now offloaded,
+/// so the largest response is a batch, or one item at the 4 MiB delivery cap (large-payload-offload.md,
+/// open question 6).
 /// </summary>
 [Collection("Dapr Collection")]
 public class TransportLimitTests(DaprTestFixture fixture)
@@ -39,14 +40,15 @@ public class TransportLimitTests(DaprTestFixture fixture)
     }
 
     [Fact]
-    public async Task SingleItemOf5MiB_RoundTrips()
+    public async Task SingleItemAtTheDeliveryCap_RoundTripsInline()
     {
         var queueId = $"{fixture.QueueId}-limit-single-{Guid.NewGuid():N}";
-        await EnqueueAsync(queueId, ItemOfSize(5 * OneMiB));
+        // {"data":"..."} adds 11 bytes, so the payload is exactly 4 MiB.
+        await EnqueueAsync(queueId, ItemOfSize(4 * OneMiB - 11));
 
         var items = await DequeueAsync(queueId, count: 1);
 
-        Assert.Equal(5 * OneMiB, Assert.Single(items).GetProperty("data").GetString()!.Length);
+        Assert.Equal(4 * OneMiB - 11, Assert.Single(items).GetProperty("data").GetString()!.Length);
     }
 
     [Fact]

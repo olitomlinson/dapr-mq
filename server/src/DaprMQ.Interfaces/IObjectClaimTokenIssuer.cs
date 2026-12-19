@@ -6,7 +6,8 @@ namespace DaprMQ.Interfaces;
 /// </summary>
 public interface IObjectClaimTokenIssuer
 {
-    string Issue(string blobReference, string? contentType);
+    /// <summary>A token for an offloaded payload delivered from queueId.</summary>
+    string Issue(string queueId, BlobRef blob);
 
     bool TryResolve(string token, out ObjectClaimToken? claim, out bool isExpired);
 }
