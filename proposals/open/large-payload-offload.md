@@ -59,7 +59,7 @@ first is fixed in phase 2, when every buffered path returns a claim token.
   otherwise. The rule is the same whichever enqueue call the producer used.
 - **Delivery rule.** How the payload comes back depends on the call the consumer makes, never on how it
   was enqueued:
-  - **Streaming calls** (`dequeue-stream`, `DequeueStream`) always return the raw bytes.
+  - **Streaming calls** (`dequeue-stream`) always return the raw bytes.
   - **Buffered calls** (`dequeue`, `Dequeue`, `DequeueLocked`, `Consume`, `ConsumeSession`, HTTP
     sinks) return the payload inline when it is JSON and no larger than
     `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`. Otherwise they return the item's metadata with a signed claim
@@ -187,9 +187,8 @@ missing blob for a live item means a reaping bug, not a normal state.
 ### Streaming enqueue and dequeue
 
 Required now. These calls move a payload in chunks between the client and the Binary Store, so server
-memory per call depends on the chunk size and pipe buffer, not the payload size. The cap is
-`DAPRMQ_OBJECT_MAX_BYTES`, not the 16 MB gRPC message limit, because each frame is a separate
-message.
+memory per call depends on the chunk size, not the payload size. The cap is
+`DAPRMQ_OBJECT_MAX_BYTES` (1 GiB). They are HTTP only: see [No gRPC streaming](#no-grpc-streaming).
 
 #### HTTP
 
@@ -219,41 +218,13 @@ so a missing blob fails before the status line goes out. A later failure aborts 
 expiry. In plain mode it was removed before the body started, so a broken stream loses it: at-most-once,
 as with plain `dequeue`, but for the length of the transfer. The docs recommend locked mode.
 
-#### gRPC
+#### No gRPC streaming
 
-```protobuf
-// Client-streaming: the first frame is `start`, every later frame is `chunk`.
-rpc EnqueueStream(stream EnqueueStreamRequest) returns (EnqueueResponse);
-
-// Server-streaming: the first frame is `header` (or a terminal empty/locked), then `chunk`s.
-rpc DequeueStream(DequeueStreamRequest) returns (stream DequeueStreamResponse);
-
-// Server-streaming download by claim token, the gRPC equivalent of GET /object/{token}.
-rpc GetObject(GetObjectRequest) returns (stream ObjectChunk);
-
-message EnqueueStreamRequest {
-  oneof payload {
-    EnqueueStreamStart start = 1;   // queue_id, priority, idempotency_key, session_id, content_type, deliver_at
-    bytes chunk = 2;
-  }
-}
-
-message DequeueStreamResponse {
-  oneof payload {
-    DequeueStreamHeader header = 1; // content_type, size, priority, delivery_count, lock_id, lock_expires_at
-    bytes chunk = 2;
-    DequeueEmpty empty = 3;
-    DequeueBlocked locked = 4;
-  }
-}
-```
-
-- **Server side.** gRPC frames go into a `System.IO.Pipelines` `Pipe` whose reader is passed to
-  `UploadAsync`. The pipe's pause threshold (1 MiB) applies backpressure, and HTTP/2 flow control
-  carries it back to the client. Downloads send each Binary Store chunk as one `chunk` frame.
-- **The enqueue rules** match `enqueue-stream`.
-- **Failure part-way through a dequeue:** the call ends with a non-OK status after some chunks. The SDK
-  discards the partial payload and reports the error.
+`EnqueueStream`/`DequeueStream` were dropped (2026-12-19). The SDKs make every unary call over REST and
+use gRPC only for `Consume`/`ConsumeSession`, so their `enqueueStream`/`dequeueStream` use the HTTP
+endpoints. Calling the gRPC API directly isn't supported, so gRPC streaming endpoints would have no
+caller. HTTP streaming is also simpler to implement in all five languages than a client-streaming
+chunk protocol. gRPC `GetObject` (built in 2b) stays.
 
 #### Consume streams: large payloads
 
@@ -261,7 +232,7 @@ message DequeueStreamResponse {
 renewal and batched acks. For a payload the delivery rule doesn't return inline,
 `ConsumeDelivered` and `SessionDelivered` gain `object_claim_token`, `payload_size` and `content_type`,
 and leave `item_json` empty. The SDK gives the handler a lazy stream that calls `GetObject` with the
-token on first read.
+token on first read: `GET /object/{token}`, like the SDKs' other unary calls (`GetObject` also works).
 
 ```mermaid
 sequenceDiagram
@@ -278,11 +249,11 @@ sequenceDiagram
     G-->>H: ConsumeDelivered {lockId, object_claim_token, payload_size, content_type}
 
     Note over H,B: Fetch, only when the handler reads the payload (any API server pod)
-    H->>G: GetObject(object_claim_token)
+    H->>G: GET /object/{token}
     G->>G: verify signature and expiry
     G->>B: DownloadAsync(blob key)
     B-->>G: chunks
-    G-->>H: ObjectChunk stream
+    G-->>H: payload bytes (streamed)
 
     Note over H,A: Settle (same as today)
     H->>G: Ack(lockId)
@@ -300,7 +271,7 @@ sequenceDiagram
 - **It never calls the actor**, so the cost of a large item is one blob download, as on any other
   path.
 
-Making consumers of large payloads call `DequeueStream` instead of `Consume` was also rejected. A
+Making consumers of large payloads call `dequeue-stream` instead of `Consume` was also rejected. A
 large item at the head of the queue would stall every `Consume` consumer, or be skipped and break
 FIFO, and the consumer can't know in advance what sizes producers send.
 
@@ -365,7 +336,8 @@ Each phase writes its own tests first, outside-in.
    - `enqueue-stream` then `dequeue-stream` returns the same bytes and content type, for JSON and binary
      bodies, including chunked uploads with no `Content-Length`. A small JSON body sent to
      `enqueue-stream` comes back inline from `dequeue`.
-   - gRPC `EnqueueStream`/`DequeueStream` round trip a payload larger than 16 MB.
+   - A 1 GiB `enqueue-stream`/`dequeue-stream` round trip, during which neither the API server nor its
+     sidecar holds the payload in memory.
    - `Consume` delivers a 20 MB item with a token, keeps delivering the items behind it, and the SDK's
      lazy stream reads it.
 2. **Controller / gRPC service** (mocked actor and `IObjectStore`):
@@ -431,9 +403,10 @@ Each phase ships on its own, leaves `main` releasable, and runs `./build-and-tes
    a larger one is stored unchecked. The `prefix` header is not accepted. `dequeue-stream` also sends
    `expiry-at`; `delivery-count` is only sent in locked mode, as plain dequeue items don't carry it.
    A 1 GiB round trip is covered by an integration test.
-4. **gRPC streaming.** `EnqueueStream` and `DequeueStream`.
-5. **SDKs.** All five get `enqueueStream`/`dequeueStream`, a claim-token fetch for buffered dequeue,
-   and a lazy payload stream in `Consume` and `ConsumeSession` handlers.
+4. **gRPC streaming.** Dropped: see [No gRPC streaming](#no-grpc-streaming).
+5. **SDKs.** All five get `enqueueStream`/`dequeueStream` over the HTTP endpoints, a claim-token fetch
+   (`GET /object/{token}`) for buffered dequeue, and a lazy payload stream in `Consume` and
+   `ConsumeSession` handlers.
 6. **Docs.** [API_REFERENCE.md](../../docs/API_REFERENCE.md), [ARCHITECTURE.md](../../docs/ARCHITECTURE.md),
    Helm values, [site/index.html](../../site/index.html), and the `CLAUDE.md` Domain Knowledge (the
    storage rule, the delivery rule, and claim tokens).
