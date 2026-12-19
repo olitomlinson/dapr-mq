@@ -46,7 +46,6 @@ public class AdminReadService : IAdminReadService
 {
     public const int PreviewChars = 1024;
     public const int MaxTextChars = 1024 * 1024;
-    public const int MaxPayloadBytes = 1024 * 1024;
 
     // The bucketed lock index over-approximates (settled ids stay until the sweep), so a page may
     // read past dead ids; this bounds the reads one page can cost.
@@ -57,14 +56,12 @@ public class AdminReadService : IAdminReadService
     private readonly IQueueActorStateReader _reader;
     private readonly AdminActorTypes _types;
     private readonly LockConfig _lockConfig;
-    private readonly IObjectStore _objectStore;
 
-    public AdminReadService(IQueueActorStateReader reader, AdminActorTypes types, LockConfig lockConfig, IObjectStore objectStore)
+    public AdminReadService(IQueueActorStateReader reader, AdminActorTypes types, LockConfig lockConfig)
     {
         _reader = reader ?? throw new ArgumentNullException(nameof(reader));
         _types = types ?? throw new ArgumentNullException(nameof(types));
         _lockConfig = lockConfig ?? throw new ArgumentNullException(nameof(lockConfig));
-        _objectStore = objectStore ?? throw new ArgumentNullException(nameof(objectStore));
     }
 
     /// <inheritdoc />
@@ -187,7 +184,7 @@ public class AdminReadService : IAdminReadService
     {
         var found = await FindMessageAsync(queueId, location, sequence, cancellationToken);
         return found.Status == AdminReadStatus.Ok
-            ? await ReadPayloadAsync(found.Value.Item.ItemJson, cancellationToken)
+            ? NoOffloadedPayload()
             : new AdminReadResult<AdminPayload> { Status = found.Status };
     }
 
@@ -237,7 +234,7 @@ public class AdminReadService : IAdminReadService
         var lockState = await ReadLockAsync(queueId, lockId, cancellationToken);
         return lockState == null
             ? AdminReadResult<AdminPayload>.NotFound()
-            : await ReadPayloadAsync(lockState.ItemJson, cancellationToken);
+            : NoOffloadedPayload();
     }
 
     /// <inheritdoc />
@@ -366,47 +363,15 @@ public class AdminReadService : IAdminReadService
         return buckets.SelectMany(ids => ids ?? []).Distinct().ToList();
     }
 
-    private async Task<AdminReadResult<AdminPayload>> ReadPayloadAsync(string itemJson, CancellationToken cancellationToken)
-    {
-        if (!BlobReferenceEnvelope.TryParseEnvelope(itemJson, out var envelope) || envelope == null)
-        {
-            return AdminReadResult<AdminPayload>.NotFound();
-        }
-
-        Stream stream;
-        try
-        {
-            stream = await _objectStore.DownloadAsync(envelope.BlobReference, cancellationToken);
-        }
-        catch (ObjectNotFoundException)
-        {
-            return AdminReadResult<AdminPayload>.NotFound();
-        }
-
-        await using var _ = stream;
-        var buffer = new byte[MaxPayloadBytes + 1];
-        var read = 0;
-        int n;
-        while (read < buffer.Length && (n = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken)) > 0)
-        {
-            read += n;
-        }
-
-        var truncated = read > MaxPayloadBytes;
-        var length = Math.Min(read, MaxPayloadBytes);
-        return AdminReadResult<AdminPayload>.Ok(new AdminPayload
-        {
-            ContentType = envelope.ContentType,
-            SizeBytes = envelope.Size ?? read,
-            ContentBase64 = Convert.ToBase64String(buffer, 0, length),
-            Truncated = truncated
-        });
-    }
+    /// <summary>
+    /// No item has an offloaded payload until transparent offload sets a server-owned blob reference
+    /// (large-payload-offload.md, phase 2). ItemJson is producer-controlled, so it is never parsed for one.
+    /// </summary>
+    private static AdminReadResult<AdminPayload> NoOffloadedPayload() => AdminReadResult<AdminPayload>.NotFound();
 
     private static AdminMessage ToMessage(MessageLocation location, int priority, QueueSegmentItem item, int maxChars)
     {
         var (text, truncated) = Cap(item.ItemJson, maxChars);
-        BlobReferenceEnvelope.TryParseEnvelope(item.ItemJson, out var envelope);
         return new AdminMessage
         {
             Location = location.ToString(),
@@ -419,16 +384,13 @@ public class AdminReadService : IAdminReadService
             SizeBytes = Encoding.UTF8.GetByteCount(item.ItemJson),
             Text = text,
             TextTruncated = truncated,
-            IsBlobReference = envelope != null,
-            BlobSize = envelope?.Size,
-            BlobContentType = envelope?.ContentType
+            IsBlobReference = false
         };
     }
 
     private static AdminLock ToLock(LockState lockState, int maxChars)
     {
         var (text, truncated) = Cap(lockState.ItemJson, maxChars);
-        BlobReferenceEnvelope.TryParseEnvelope(lockState.ItemJson, out var envelope);
         return new AdminLock
         {
             LockId = lockState.LockId,
@@ -444,9 +406,7 @@ public class AdminReadService : IAdminReadService
             SizeBytes = Encoding.UTF8.GetByteCount(lockState.ItemJson),
             Text = text,
             TextTruncated = truncated,
-            IsBlobReference = envelope != null,
-            BlobSize = envelope?.Size,
-            BlobContentType = envelope?.ContentType
+            IsBlobReference = false
         };
     }
 

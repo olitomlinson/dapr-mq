@@ -287,7 +287,7 @@ public record DequeueItem
     public string? ObjectClaimToken { get; init; }
 
     /// <summary>
-    /// Content type recorded at enqueue-object time, if this item is a blob reference. Null for
+    /// Content type of the offloaded payload, if this item has one. Null for
     /// normal inline items or if no content type was supplied.
     /// </summary>
     public string? BlobContentType { get; init; }
@@ -385,7 +385,7 @@ public record DequeueLockedItem
     public string? ObjectClaimToken { get; init; }
 
     /// <summary>
-    /// Content type recorded at enqueue-object time, if this item is a blob reference. Null for
+    /// Content type of the offloaded payload, if this item has one. Null for
     /// normal inline items or if no content type was supplied. Also embedded inside the claim
     /// token itself, but surfaced here too so callers don't need to decode the token to know it.
     /// </summary>

@@ -40,7 +40,6 @@ public class QueueControllerExpiryTests
             Mock.Of<IHttpSinkActorInvoker>(),
             Mock.Of<Dapr.Actors.Client.IActorProxyFactory>(),
             _objectStore.Object,
-            new ObjectStoreConfig { StoreName = "daprmq-blobstore", MaxObjectBytes = 1024 },
             new ObjectClaimTokenIssuer(new ObjectClaimTokenConfig
             {
                 SigningKey = "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray(),
@@ -103,44 +102,6 @@ public class QueueControllerExpiryTests
         var item = Assert.Single(_captured!.Items);
         Assert.Equal(7200, item.ExpiryTtlSeconds);
         Assert.Equal(Now.ToUnixTimeSeconds() + 7200, item.ExpiryAt);
-    }
-
-    private QueueController ObjectController(ExpiryConfig? expiryConfig = null)
-    {
-        _objectStore.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync("q/obj");
-        var controller = CreateController(expiryConfig);
-        var httpContext = new DefaultHttpContext();
-        httpContext.Request.Body = new MemoryStream("body"u8.ToArray());
-        controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
-        return controller;
-    }
-
-    [Fact]
-    public async Task EnqueueObject_StampsTheExpiryTtlSecondsHeader()
-    {
-        await ObjectController().EnqueueObject("q", expiryTtlSeconds: 3600);
-
-        var item = Assert.Single(_captured!.Items);
-        Assert.Equal(3600, item.ExpiryTtlSeconds);
-        Assert.Equal(Now.ToUnixTimeSeconds() + 3600, item.ExpiryAt);
-    }
-
-    [Fact]
-    public async Task EnqueueObject_WithoutATimeToLive_UsesTheConfiguredDefault()
-    {
-        await ObjectController(new ExpiryConfig { DefaultExpiryTtlSeconds = 7200 }).EnqueueObject("q");
-
-        Assert.Equal(7200, Assert.Single(_captured!.Items).ExpiryTtlSeconds);
-    }
-
-    [Fact]
-    public async Task EnqueueObject_ExpiryTtlSecondsOutOfRange_Returns400BeforeUploading()
-    {
-        var result = await ObjectController().EnqueueObject("q", expiryTtlSeconds: 1);
-
-        Assert.IsType<BadRequestObjectResult>(result);
-        _objectStore.Verify(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

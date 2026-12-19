@@ -46,7 +46,8 @@ There are also two gaps in the existing object path:
   access boundary to cross yet, but the hole opens as soon as there is one.
 
 The second gap belongs to `enqueue-object`, which this proposal removes. The third is fixed in phase
-1, by moving the blob reference out of the payload ([The blob reference](#the-blob-reference)). The
+1, by never reading an item's JSON as a blob reference. Phase 2 then keeps the reference out of the
+payload ([The blob reference](#the-blob-reference)). The
 first is fixed in phase 2, when every buffered path returns a claim token.
 
 ## Proposal
@@ -66,21 +67,30 @@ first is fixed in phase 2, when every buffered path returns a claim token.
     ([Delivery: signed claim tokens](#delivery-signed-claim-tokens)).
 
 `QueueActor` stores and moves each item's blob reference alongside its payload. All upload, download,
-read-back and token signing happens in the API server (and in `HttpSinkActor` for HTTP sinks).
+and read-back happens in the API server (and in `HttpSinkActor` for HTTP sinks). Claim tokens are
+signed where they are today, in `QueueActor` ([QueueActor.cs:1520](../../server/src/DaprMQ/QueueActor.cs#L1520)),
+which already knows the queue id that phase 2 adds to the token.
 
 ### What changes first
 
-Pre-v1, so no alias and no migration. Object items already stored in a deployment become unreadable.
+Pre-v1, so no alias and no migration. An object item already stored in a deployment keeps the old
+marker in its `ItemJson`. After phase 1 it's delivered as ordinary JSON, so its blob key is visible to
+the consumer, and its blob is never reaped. Operators who care can drain or purge those queues before
+upgrading.
 
 - `POST /queue/{id}/enqueue-object` and its config are removed. `enqueue-stream` replaces it in
   phase 3.
-- The blob reference moves out of `ItemJson` into its own field, and `BlobReferenceEnvelope`'s
-  in-payload marker is removed.
+- Nothing reads `ItemJson` for the `__daprmq_blob_ref__` marker any more: `QueueActor` signs no token
+  and schedules no reap from it, `ScheduleActor` reaps nothing on cancel, and the admin console never
+  treats an item as offloaded. So `QueueActor` and `ScheduleActor` lose their reaper and token
+  dependencies, and `AdminReadService` its object store.
 - Until phase 2, nothing creates blob references, so every item is inline and no claim token is
-  issued.
+  issued. `Blob` is added in phase 2, with the offload that sets it, rather than as a field nothing
+  sets.
 
 Kept: `IObjectStore`, `BlobReaperActor`, the Binary Store component, `ObjectClaimToken` and
-`IObjectClaimTokenIssuer`, `GET /object/{token}`, and `BlobReapConfig`.
+`IObjectClaimTokenIssuer`, `GET /object/{token}`, `BlobReapConfig`, and the admin and dequeue response
+fields for offloaded payloads.
 
 ### The blob reference
 
@@ -101,6 +111,12 @@ public BlobRef? Blob { get; init; }     // set only by the API server
   tokens and schedules reaps only for items with `Blob` set.
 - **Every move carries `Blob` with the item:** segments, locks, nack, lock expiry, session restore,
   dead-lettering, `ScheduleActor` and topic fan-out.
+- **The admin console reads `Blob` too.** `AdminReadService` decides whether an item is offloaded,
+  shows its size and content type, and downloads its payload for the console
+  ([AdminReadService.cs:369](../../server/src/DaprMQ/AdminReadService.cs#L369)), all from `Blob`.
+  Today it parses `ItemJson`, so the console can be pointed at any blob as well.
+- **`ScheduleActor` reaps from `Blob`** when a scheduled item is cancelled
+  ([ScheduleActor.Delivery.cs:186](../../server/src/DaprMQ/ScheduleActor.Delivery.cs#L186)).
 - **There is no `kind`.** Delivery depends only on the consumer's call, `ContentType` and `Size`, so
   the reference doesn't need to record how the payload arrived.
 - **The reference never leaves the server.** A consumer sees the payload, or a claim token for it.
@@ -374,13 +390,15 @@ Each phase writes its own tests first, outside-in.
 
 Each phase ships on its own, leaves `main` releasable, and runs `./build-and-test.sh` before merge.
 
-1. **Remove `enqueue-object` and move the blob reference out of the payload.** Remove the endpoint,
-   its config, tests and docs. Add `Blob` to the item, lock, topic and scheduled models, and remove
-   `BlobReferenceEnvelope`'s in-payload marker. The actor reads only `Blob` when deciding to sign a
-   token or schedule a reap. Claim tokens, `GET /object/{token}` and reaping stay. This closes the
-   blob leak on a failed `enqueue-object` and the forged-reference hole. Test first: a forged
-   reference gets no token and causes no reap.
-2. **Transparent offload and claim tokens on every path.** The storage threshold on
+1. **Remove `enqueue-object` and stop reading blob references from `ItemJson`.** Remove the endpoint,
+   `DAPRMQ_OBJECT_MAX_BYTES`, their tests and docs. Remove every place that parses `ItemJson` for the
+   marker ([What changes first](#what-changes-first)). Claim tokens, `GET /object/{token}` and
+   `BlobReaperActor` stay. This closes the blob leak on a failed `enqueue-object` and the
+   forged-reference hole. Test first: a forged reference is delivered as ordinary JSON with no token,
+   and acknowledging it leaves the real blob in place.
+2. **Transparent offload and claim tokens on every path.** `Blob` on the item, lock, topic and
+   scheduled models, carried through every move; signing, reaping and the admin console read only
+   `Blob`. The storage threshold on
    `enqueue`/`Enqueue`, read-back on every buffered path, the delivery cap, the queue id in the token,
    claim tokens on gRPC `Dequeue`/`DequeueLocked` and on the `Consume`/`ConsumeSession` frames (which
    fixes the gRPC gap in [Context](#context)), `GetObject`, orphan handling and `DeduplicatedIndexes`.

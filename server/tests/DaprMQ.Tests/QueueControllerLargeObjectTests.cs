@@ -40,7 +40,6 @@ public class QueueControllerLargeObjectTests
             _mockHttpSinkActorInvoker.Object,
             _mockActorProxyFactory.Object,
             mockObjectStore.Object,
-            new ObjectStoreConfig { StoreName = "daprmq-blobstore", MaxObjectBytes = 1024 },
             _tokenIssuer,
             (mockBlobReaperActorInvoker ?? new Mock<IBlobReaperActorInvoker>()).Object,
             new BlobReapConfig { BackstopSeconds = 86400, PostDownloadSeconds = 86400 },
@@ -50,110 +49,6 @@ public class QueueControllerLargeObjectTests
         httpContext.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
         return controller;
-    }
-
-    [Fact]
-    public async Task EnqueueObject_UploadsBodyAndEnqueuesBlobRefEnvelope()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        EnqueueRequest? capturedRequest = null;
-        mockInvoker.Setup(i => i.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
-                It.IsAny<ActorId>(), "Enqueue", It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
-            .Callback<ActorId, string, EnqueueRequest, CancellationToken>((_, _, req, _) => capturedRequest = req)
-            .ReturnsAsync(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
-
-        var mockObjectStore = new Mock<IObjectStore>();
-        mockObjectStore.Setup(o => o.UploadAsync("test-queue", It.IsAny<string>(), It.IsAny<Stream>(), null, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("test-queue/generated-id");
-
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.EnqueueObject("test-queue");
-
-        Assert.IsType<OkObjectResult>(result);
-        Assert.NotNull(capturedRequest);
-        Assert.Single(capturedRequest!.Items);
-        Assert.True(BlobReferenceEnvelope.TryParse(capturedRequest.Items[0].ItemJson, out var blobReference));
-        Assert.Equal("test-queue/generated-id", blobReference);
-    }
-
-    [Fact]
-    public async Task EnqueueObject_UsesExplicitPrefixWhenProvided()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        mockInvoker.Setup(i => i.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
-                It.IsAny<ActorId>(), "Enqueue", It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
-
-        var mockObjectStore = new Mock<IObjectStore>();
-        mockObjectStore.Setup(o => o.UploadAsync("store-b", It.IsAny<string>(), It.IsAny<Stream>(), null, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("store-b/generated-id");
-
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.EnqueueObject("test-queue", prefix: "store-b");
-
-        Assert.IsType<OkObjectResult>(result);
-        mockObjectStore.Verify(o => o.UploadAsync("store-b", It.IsAny<string>(), It.IsAny<Stream>(), null, It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task EnqueueObject_WithIdempotencyKeyHeader_MapsToActorEnqueueItem()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        EnqueueRequest? capturedRequest = null;
-        mockInvoker.Setup(i => i.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
-                It.IsAny<ActorId>(), "Enqueue", It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
-            .Callback<ActorId, string, EnqueueRequest, CancellationToken>((_, _, req, _) => capturedRequest = req)
-            .ReturnsAsync(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
-
-        var mockObjectStore = new Mock<IObjectStore>();
-        mockObjectStore.Setup(o => o.UploadAsync("test-queue", It.IsAny<string>(), It.IsAny<Stream>(), null, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("test-queue/generated-id");
-
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.EnqueueObject("test-queue", idempotencyKey: "object-key-456");
-
-        Assert.IsType<OkObjectResult>(result);
-        Assert.NotNull(capturedRequest);
-        Assert.Equal("object-key-456", capturedRequest!.Items[0].IdempotencyKey);
-    }
-
-    [Fact]
-    public async Task EnqueueObject_WithoutIdempotencyKeyHeader_LeavesKeyNull()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        EnqueueRequest? capturedRequest = null;
-        mockInvoker.Setup(i => i.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
-                It.IsAny<ActorId>(), "Enqueue", It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
-            .Callback<ActorId, string, EnqueueRequest, CancellationToken>((_, _, req, _) => capturedRequest = req)
-            .ReturnsAsync(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
-
-        var mockObjectStore = new Mock<IObjectStore>();
-        mockObjectStore.Setup(o => o.UploadAsync("test-queue", It.IsAny<string>(), It.IsAny<Stream>(), null, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("test-queue/generated-id");
-
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.EnqueueObject("test-queue");
-
-        Assert.IsType<OkObjectResult>(result);
-        Assert.NotNull(capturedRequest);
-        Assert.Null(capturedRequest!.Items[0].IdempotencyKey);
-    }
-
-    [Fact]
-    public async Task EnqueueObject_NegativePriority_ReturnsBadRequest()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        var mockObjectStore = new Mock<IObjectStore>();
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.EnqueueObject("test-queue", priority: -1);
-
-        Assert.IsType<BadRequestObjectResult>(result);
-        mockObjectStore.Verify(o => o.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -305,66 +200,6 @@ public class QueueControllerLargeObjectTests
                 It.IsAny<ActorId>(), "Enqueue", It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
         return mockInvoker;
-    }
-
-    [Fact]
-    public async Task EnqueueObject_CapsRequestBodyAtConfiguredMaxObjectBytes()
-    {
-        var mockObjectStore = new Mock<IObjectStore>();
-        mockObjectStore.Setup(o => o.UploadAsync("test-queue", It.IsAny<string>(), It.IsAny<Stream>(), null, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("test-queue/obj");
-        var controller = CreateController(EnqueueSucceeds(), mockObjectStore);
-        var sizeFeature = new MaxRequestBodySizeFeature();
-        controller.HttpContext.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>(sizeFeature);
-
-        await controller.EnqueueObject("test-queue");
-
-        Assert.Equal(1024, sizeFeature.MaxRequestBodySize);
-    }
-
-    [Fact]
-    public async Task EnqueueObject_BodyOverSizeCap_Returns413()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        var mockObjectStore = new Mock<IObjectStore>();
-        mockObjectStore.Setup(o => o.UploadAsync("test-queue", It.IsAny<string>(), It.IsAny<Stream>(), null, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new BadHttpRequestException("Request body too large.", StatusCodes.Status413PayloadTooLarge));
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.EnqueueObject("test-queue");
-
-        Assert.Equal(413, Assert.IsType<ObjectResult>(result).StatusCode);
-        mockInvoker.VerifyNoOtherCalls();
-    }
-
-    [Fact]
-    public async Task EnqueueObject_StoreRejectsObjectAsTooLarge_Returns413()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        var mockObjectStore = new Mock<IObjectStore>();
-        mockObjectStore.Setup(o => o.UploadAsync("test-queue", It.IsAny<string>(), It.IsAny<Stream>(), null, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new ObjectTooLargeException("test-queue/obj"));
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.EnqueueObject("test-queue");
-
-        Assert.Equal(413, Assert.IsType<ObjectResult>(result).StatusCode);
-        mockInvoker.VerifyNoOtherCalls();
-    }
-
-    [Fact]
-    public async Task EnqueueObject_StoreFull_Returns507()
-    {
-        var mockInvoker = new Mock<IQueueActorInvoker>();
-        var mockObjectStore = new Mock<IObjectStore>();
-        mockObjectStore.Setup(o => o.UploadAsync("test-queue", It.IsAny<string>(), It.IsAny<Stream>(), null, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new ObjectStoreFullException("test-queue/obj"));
-        var controller = CreateController(mockInvoker, mockObjectStore);
-
-        var result = await controller.EnqueueObject("test-queue");
-
-        Assert.Equal(507, Assert.IsType<ObjectResult>(result).StatusCode);
-        mockInvoker.VerifyNoOtherCalls();
     }
 
     [Fact]

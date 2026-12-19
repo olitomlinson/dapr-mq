@@ -173,7 +173,7 @@ public partial class QueueActorTests
         return mock;
     }
 
-    private async Task<QueueActor> CreateActorAsync(Mock<IActorStateManager> mockStateManager, Mock<IBlobReaperActorInvoker>? mockBlobReaperActorInvoker = null, IdempotencyConfig? idempotencyConfig = null, LockConfig? lockConfig = null, string? actorId = null, ICatalogRegistrar? catalogRegistrar = null)
+    private async Task<QueueActor> CreateActorAsync(Mock<IActorStateManager> mockStateManager, IdempotencyConfig? idempotencyConfig = null, LockConfig? lockConfig = null, string? actorId = null, ICatalogRegistrar? catalogRegistrar = null)
     {
         // Create mock timer manager that no-ops timer registration
         var mockTimerManager = new Mock<ActorTimerManager>();
@@ -198,27 +198,14 @@ public partial class QueueActorTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Interfaces.EnqueueResponse { Success = true });
 
-        mockBlobReaperActorInvoker ??= new Mock<IBlobReaperActorInvoker>();
-        mockBlobReaperActorInvoker.Setup(i => i.InvokeMethodAsync<Interfaces.ScheduleDeletionRequest>(
-                It.IsAny<ActorId>(),
-                It.IsAny<string>(),
-                It.IsAny<Interfaces.ScheduleDeletionRequest>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
 
         // Actor id in these tests never contains "-session-", so self-registration never fires -
         // no setup needed beyond a bare mock.
-        var tokenIssuer = new ObjectClaimTokenIssuer(new ObjectClaimTokenConfig
-        {
-            SigningKey = "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray(),
-            TokenTtl = TimeSpan.FromMinutes(5)
-        });
-        var blobReapConfig = new BlobReapConfig { BackstopSeconds = 86400, PostDownloadSeconds = 86400 };
         idempotencyConfig ??= new IdempotencyConfig { TtlSeconds = 86400 };
         lockConfig ??= new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 };
 
         var actorHost = ActorHost.CreateForTest<QueueActor>(testOptions);
-        var actor = new QueueActor(actorHost, mockInvoker.Object, mockBlobReaperActorInvoker.Object, tokenIssuer, blobReapConfig, idempotencyConfig, lockConfig, catalogRegistrar ?? Mock.Of<ICatalogRegistrar>(), Mock.Of<ISessionActivityReporter>(), new SessionDirectoryConfig(), new ExpiryConfig());
+        var actor = new QueueActor(actorHost, mockInvoker.Object, idempotencyConfig, lockConfig, catalogRegistrar ?? Mock.Of<ICatalogRegistrar>(), Mock.Of<ISessionActivityReporter>(), new SessionDirectoryConfig(), new ExpiryConfig());
 
         // Use reflection to set the StateManager property
         var stateManagerProperty = typeof(Actor).GetProperty("StateManager");

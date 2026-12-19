@@ -169,9 +169,6 @@ public record IdempotencyMarker
 public class QueueActor : Actor, IQueueActor, IRemindable
 {
     private readonly IQueueActorInvoker _actorInvoker;
-    private readonly IBlobReaperActorInvoker _blobReaperActorInvoker;
-    private readonly IObjectClaimTokenIssuer _objectClaimTokenIssuer;
-    private readonly BlobReapConfig _blobReapConfig;
     private readonly IdempotencyConfig _idempotencyConfig;
     private readonly LockConfig _lockConfig;
     private readonly ICatalogRegistrar _catalogRegistrar;
@@ -399,9 +396,6 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     public QueueActor(
         ActorHost host,
         IQueueActorInvoker queueActorInvoker,
-        IBlobReaperActorInvoker blobReaperActorInvoker,
-        IObjectClaimTokenIssuer objectClaimTokenIssuer,
-        BlobReapConfig blobReapConfig,
         IdempotencyConfig idempotencyConfig,
         LockConfig lockConfig,
         ICatalogRegistrar catalogRegistrar,
@@ -410,9 +404,6 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         ExpiryConfig expiryConfig) : base(host)
     {
         _actorInvoker = queueActorInvoker ?? throw new ArgumentNullException(nameof(queueActorInvoker));
-        _blobReaperActorInvoker = blobReaperActorInvoker ?? throw new ArgumentNullException(nameof(blobReaperActorInvoker));
-        _objectClaimTokenIssuer = objectClaimTokenIssuer ?? throw new ArgumentNullException(nameof(objectClaimTokenIssuer));
-        _blobReapConfig = blobReapConfig ?? throw new ArgumentNullException(nameof(blobReapConfig));
         _idempotencyConfig = idempotencyConfig ?? throw new ArgumentNullException(nameof(idempotencyConfig));
         _lockConfig = lockConfig ?? throw new ArgumentNullException(nameof(lockConfig));
         _catalogRegistrar = catalogRegistrar ?? throw new ArgumentNullException(nameof(catalogRegistrar));
@@ -420,16 +411,6 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         _sessionDirectoryConfig = sessionDirectoryConfig ?? throw new ArgumentNullException(nameof(sessionDirectoryConfig));
         _expiryConfig = expiryConfig ?? throw new ArgumentNullException(nameof(expiryConfig));
     }
-
-    /// <summary>
-    /// If itemJson is a blob-reference envelope, schedules deletion of the underlying blob on
-    /// BlobReaperActor using the configurable backstop TTL. Called at whichever point the item
-    /// becomes irrecoverably removed from queue state: immediately after dequeue for plain Dequeue,
-    /// or on Acknowledge for DequeueLocked. This is a backstop only - if the issued ObjectClaimToken
-    /// is redeemed via the download endpoint, deletion gets postponed further from that point.
-    /// </summary>
-    private Task ScheduleBlobReapingIfNeeded(string? itemJson) =>
-        BlobReaping.ScheduleIfNeededAsync(_blobReaperActorInvoker, _blobReapConfig, itemJson, Logger);
 
     /// <summary>
     /// Validates a client-supplied IdempotencyKey before it's used as (a suffix of) an actor
@@ -1439,25 +1420,15 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
         var items = new List<DequeueItem>();
         var expired = new ExpiredRemovals(_expiryConfig.ExpirySweepBatchSize);
-        var deliveredBlobItems = new List<string>();
         var unavailable = new DequeueResponse { ErrorCode = "UNAVAILABLE", Message = ExpiredDeadLetterFailedMessage };
 
-        // Expired items first: if dead-lettering them fails, the turn is discarded, so nothing after
-        // it - the commit, or a delivered blob's reap - may have happened.
+        // Expired items first: if dead-lettering them fails, the turn is discarded, so the commit
+        // must not have happened.
         async Task<bool> CommitAsync()
         {
             if (!await RemoveExpiredAsync(expired))
             {
                 return false;
-            }
-
-            // Plain Dequeue has no lock/ack step - this is the sole finalization point for the item,
-            // so schedule the backstop blob reap rather than leaking the offloaded object. The claim
-            // token issued with it lets the caller redeem it later, which postpones deletion further
-            // out from the download endpoint.
-            foreach (var itemJson in deliveredBlobItems)
-            {
-                await ScheduleBlobReapingIfNeeded(itemJson);
             }
 
             await StateManager.SaveStateAsync();
@@ -1512,22 +1483,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             }
 
             // Add the dequeued item
-            var isBlobRef = BlobReferenceEnvelope.TryParseEnvelope(itemJson!, out var envelope);
             items.Add(new DequeueItem
             {
                 ItemJson = itemJson!,
                 Priority = priority,
-                ObjectClaimToken = isBlobRef ? _objectClaimTokenIssuer.Issue(envelope!.BlobReference, envelope.ContentType) : null,
-                BlobContentType = isBlobRef ? envelope!.ContentType : null,
                 ExpiryAt = segmentItem!.ExpiryAt,
                 ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
                 OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds
             });
-
-            if (isBlobRef)
-            {
-                deliveredBlobItems.Add(itemJson!);
-            }
         }
 
         // Commit all changes atomically
@@ -1663,22 +1626,18 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     private static bool IsExpired(double? expiryAt, double now) => expiryAt is double at && now >= at;
 
     /// <summary>
-    /// Disposes of expired items already staged out of the queue or their lock: reaps an offloaded
-    /// item's blob, which would otherwise leak, and logs the count. Stages nothing; the caller commits.
+    /// Disposes of expired items already staged out of the queue or their lock: logs the count.
+    /// Stages nothing; the caller commits.
     /// </summary>
-    private async Task DropExpiredAsync(IReadOnlyCollection<string> itemJsons)
+    private Task DropExpiredAsync(IReadOnlyCollection<string> itemJsons)
     {
         if (itemJsons.Count == 0)
         {
-            return;
-        }
-
-        foreach (var itemJson in itemJsons)
-        {
-            await ScheduleBlobReapingIfNeeded(itemJson);
+            return Task.CompletedTask;
         }
 
         Logger.LogInformation("Dropped {Count} expired item(s) from {ActorId}", itemJsons.Count, Id.GetId());
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -1891,17 +1850,12 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 newLockIds.Add(lockId);
 
                 // Add to response items
-                // Note: unlike plain Dequeue, blob reaping is NOT scheduled here - the item is
-                // recoverable via lock expiry/redelivery until Acknowledge finalizes it.
-                var isItemBlobRef = BlobReferenceEnvelope.TryParseEnvelope(itemJson, out var blobEnvelope);
                 lockedItems.Add(new DequeueLockedItem
                 {
                     ItemJson = itemJson,
                     Priority = priority,
                     LockId = lockId,
                     LockExpiresAt = lockExpiresAt,
-                    ObjectClaimToken = isItemBlobRef ? _objectClaimTokenIssuer.Issue(blobEnvelope!.BlobReference, blobEnvelope.ContentType) : null,
-                    BlobContentType = isItemBlobRef ? blobEnvelope!.ContentType : null,
                     DeliveryCount = segmentItem.DeliveryCount,
                     ExpiryAt = segmentItem.ExpiryAt,
                     ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
@@ -2098,7 +2052,6 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     {
         var results = new List<AcknowledgeResult>(lockIds.Count);
         var settledIds = new List<string>();
-        var settledItemJson = new List<string>();
         double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         foreach (var lockId in lockIds)
@@ -2127,7 +2080,6 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 else
                 {
                     settledIds.Add(lockId);
-                    settledItemJson.Add(lockState.Value.ItemJson);
                     outcome = AckOutcomeAcknowledged;
                 }
             }
@@ -2150,10 +2102,6 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         await SetMetadataAsync(metadata with { LockCount = metadata.LockCount - settledIds.Count });
 
         await StateManager.SaveStateAsync();
-
-        // Acknowledge is the finalization point for DequeueLocked items - if an item's payload was
-        // offloaded to an object store, schedule deletion of the underlying blob. Best-effort.
-        await Task.WhenAll(settledItemJson.Select(ScheduleBlobReapingIfNeeded));
 
         Logger.LogDebug("Acknowledged {Count} lock(s)", settledIds.Count);
 

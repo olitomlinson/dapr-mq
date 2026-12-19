@@ -208,69 +208,6 @@ public class ScheduledDeliveryTests(DaprTestFixture fixture)
         Assert.Equal(HttpStatusCode.OK, cancel.StatusCode);
     }
 
-    private async Task<ApiEnqueueResponse> EnqueueObjectAsync(string queueId, byte[] content, DateTimeOffset deliverAt)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/enqueue-object") { Content = new ByteArrayContent(content) };
-        request.Headers.Add("deliver-at", deliverAt.ToString("O"));
-        var response = await fixture.ApiClient.SendAsync(request);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<ApiEnqueueResponse>())!;
-    }
-
-    private async Task<bool> BlobExistsAsync(string queueId)
-    {
-        await foreach (var _ in fixture.BlobContainer.GetBlobsAsync(BlobTraits.None, BlobStates.None, $"{queueId}/", CancellationToken.None))
-        {
-            return true;
-        }
-        return false;
-    }
-
-    [Fact]
-    public async Task ScheduledObject_IsDeliveredWithAClaimTokenThatDownloads()
-    {
-        var queueId = $"{fixture.QueueId}-sched-object-{Guid.NewGuid():N}";
-        var content = new byte[4096];
-        new Random(7).NextBytes(content);
-
-        var result = await EnqueueObjectAsync(queueId, content, DateTimeOffset.UtcNow.AddSeconds(3));
-        Assert.Single(result.ScheduleIds!);
-        Assert.Equal(HttpStatusCode.NoContent, (await DequeueAsync(queueId)).StatusCode);
-
-        var deadline = DateTime.UtcNow + DeliveryWait;
-        HttpResponseMessage dequeue;
-        do
-        {
-            await Task.Delay(500);
-            dequeue = await DequeueAsync(queueId);
-        } while (dequeue.StatusCode != HttpStatusCode.OK && DateTime.UtcNow < deadline);
-
-        Assert.Equal(HttpStatusCode.OK, dequeue.StatusCode);
-        using var body = JsonDocument.Parse(await dequeue.Content.ReadAsStringAsync());
-        var token = body.RootElement.GetProperty("items")[0].GetProperty("item").GetProperty("objectClaimToken").GetString();
-        var download = await fixture.ApiClient.GetAsync($"/object/{token}");
-        Assert.Equal(content, await download.Content.ReadAsByteArrayAsync());
-    }
-
-    [Fact]
-    public async Task CancellingAScheduledObject_ReapsItsBlob()
-    {
-        var queueId = $"{fixture.QueueId}-sched-objectcancel-{Guid.NewGuid():N}";
-        var result = await EnqueueObjectAsync(queueId, new byte[1024], DateTimeOffset.UtcNow.AddMinutes(5));
-        Assert.True(await BlobExistsAsync(queueId));
-
-        Assert.Equal(HttpStatusCode.OK, (await CancelAsync(queueId, Assert.Single(result.ScheduleIds!))).StatusCode);
-
-        var deadline = DateTime.UtcNow.AddSeconds(75);
-        bool present = true;
-        while (present && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(TimeSpan.FromSeconds(2));
-            present = await BlobExistsAsync(queueId);
-        }
-        Assert.False(present, "Expected the cancelled object's blob to be reaped.");
-    }
-
     private GrpcService.DaprMQClient CreateGrpcClient()
     {
         // The dedicated gRPC port speaks HTTP/2 without TLS (h2c).

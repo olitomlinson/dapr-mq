@@ -7,7 +7,7 @@ Most endpoints are scoped to a queue via `{queueId}` in the path — each distin
 ## Table of Contents
 
 - [Enqueue](#enqueue)
-- [Enqueue Large Object](#enqueue-large-object)
+- [Large Payloads](#large-payloads)
 - [Dequeue](#dequeue)
 - [Acknowledge](#acknowledge)
 - [Acknowledge Batch](#acknowledge-batch)
@@ -71,118 +71,14 @@ curl -X POST http://localhost:8002/queue/my-queue/enqueue \
 
 ---
 
-## Enqueue Large Object
+## Large Payloads
 
-Streams a large binary/object payload directly into an external object store (Azure Blob, S3, GCS — whichever Dapr Binary Store `binarystore.*` component is configured, named by `DAPRMQ_BLOB_STORE_NAME`, default `daprmq-blobstore`) instead of embedding it inline in queue state. The body streams through in chunks, so it is bounded only by `DAPRMQ_OBJECT_MAX_BYTES` (default 100 MiB; `blobStore.maxObjectBytes` in Helm), not by the sidecar's max body size. The queue state only ever stores a small reference to the object, never the bytes themselves.
+`POST /queue/{queueId}/enqueue-object` has been removed, ahead of a reworked large-payload design
+([large-payload-offload.md](../proposals/open/large-payload-offload.md)). Until that lands, every item
+is stored inline. An item's JSON is never interpreted as a reference to stored data, whatever fields
+it has.
 
-```
-POST /queue/{queueId}/enqueue-object
-```
-
-Unlike `enqueue`, the request **body is the raw object content** (not JSON) — send whatever bytes you want stored (a file, an image, a large payload, etc).
-
-**Headers**
-
-| Header | Required | Default | Description |
-|---|---|---|---|
-| `priority` | no | `1` | Same semantics as `enqueue` — `0` is the fast lane. |
-| `content-type` | no | _(none)_ | Recorded alongside the object reference; returned as-is on dequeue. |
-| `prefix` | no | `{queueId}` | User-controlled path segment the object is stored under, e.g. `store-a`, `store-b`. The key is `{prefix}/{objectId}`; an operator-wide prefix, if any, is the component's own `prefix` metadata (never client-controlled). Restricted to `[A-Za-z0-9_-]` segments — no `..` or leading `/`. |
-| `idempotency-key` | no | _(none)_ | Same semantics as `enqueue`'s `idempotencyKey` — there's no JSON body here to carry it, so it's a header instead. |
-| `session-id` | no | _(none)_ | Same semantics as `enqueue`'s `sessionId` — routes to `{queueId}-session-{sessionId}` instead of `{queueId}`. See [Sessions](#sessions). |
-| `expiry-ttl-seconds` | no | server default | Same semantics as `enqueue`'s `expiryTtlSeconds`. See [Message Expiry](#message-expiry). |
-| `deliver-at` | no | _(none)_ | Same semantics as `enqueue`'s `deliverAt`; the object uploads now and its reference is delivered at the time given. See [Scheduled Delivery](#scheduled-delivery). |
-
-**Response — `200 OK`** — same shape as `enqueue`.
-
-```json
-{ "success": true, "message": "Enqueued 1 items to queue my-queue", "itemsEnqueued": 1 }
-```
-
-**Error responses** — as `enqueue`, plus:
-
-| HTTP Status | Meaning |
-|---|---|
-| `400 Bad Request` | Invalid `prefix` |
-| `413 Payload Too Large` | Body exceeds `DAPRMQ_OBJECT_MAX_BYTES`, or the store's own maximum object size |
-| `507 Insufficient Storage` | The object store is full |
-
-**Example — enqueue a file**
-
-```bash
-curl -X POST http://localhost:8002/queue/my-queue/enqueue-object \
-  -H "content-type: application/pdf" \
-  -H "priority: 0" \
-  --data-binary @report.pdf
-```
-
-**Example — enqueue with a custom storage prefix**
-
-```bash
-curl -X POST http://localhost:8002/queue/my-queue/enqueue-object \
-  -H "prefix: store-b" \
-  --data-binary @large-image.png
-```
-
-### Dequeuing large objects
-
-Dequeuing is always JSON — the queue never streams raw object bytes inline, regardless of how many items are dequeued or how large the object is. For an offloaded item, the response's `item` field is replaced with a small opaque **claim token**:
-
-```json
-{ "item": { "objectClaimToken": "eyJhbGciOiJIUzI1NiIs...", "contentType": "application/pdf" }, "priority": 0 }
-```
-
-Fetch the actual bytes with the claim token via:
-
-```
-GET /object/{token}
-```
-
-**Example — dequeue, then download the object**
-
-```bash
-RESPONSE=$(curl -s -X POST http://localhost:8002/queue/my-queue/dequeue -H "require-ack: false")
-TOKEN=$(echo "$RESPONSE" | jq -r '.items[0].item.objectClaimToken')
-
-curl -o downloaded-report.pdf "http://localhost:8002/object/$TOKEN"
-```
-
-**Response — `200 OK`** — raw object bytes, with `Content-Type` set from the value recorded at enqueue time (falls back to `application/octet-stream` if none was given).
-
-**Error responses**:
-
-| HTTP Status | Meaning |
-|---|---|
-| `400 Bad Request` | Token is malformed, tampered, or otherwise invalid |
-| `410 Gone` | Token has expired |
-| `404 Not Found` | Token is valid but the underlying object has already been deleted |
-
-The claim token is self-contained (it encodes the blob reference, content type, and its own expiry) and is validated standalone — no queue, lock, or actor lookup is involved in resolving it.
-
-**Example — dequeue with acknowledgement, capturing the lock id**
-
-`require-ack: true` still returns the lock id in the normal JSON item shape, just like inline items:
-
-```bash
-curl -X POST http://localhost:8002/queue/my-queue/dequeue \
-  -H "require-ack: true" \
-  -H "ttl-seconds: 60"
-
-# {"items":[{"item":{"objectClaimToken":"...","contentType":"application/pdf"},"priority":0,"lockId":"aB3xQ9k2LmZ","lockExpiresAt":1780000123.45}]}
-
-curl -X POST http://localhost:8002/queue/my-queue/acknowledge \
-  -H "Content-Type: application/json" \
-  -d '{"lockId": "aB3xQ9k2LmZ"}'
-```
-
-### Cleanup lifecycle
-
-Cleanup uses two configurable TTLs (`blobStore.reap.backstopSeconds` / `blobStore.reap.postDownloadSeconds` in Helm — see [ARCHITECTURE.md](ARCHITECTURE.md)):
-
-- **Backstop** — scheduled once the item is irrecoverably removed from the queue (shortly after plain `dequeue`, or after `acknowledge` for a `dequeue`-with-ack item). Covers the case where the claim token is never redeemed, so the object still gets cleaned up eventually. If the lock instead expires and the item is redelivered, no backstop is scheduled (the object is still referenced by the requeued item). `deadletter` also does not schedule cleanup - the dead-lettered item still references the same object.
-- **Post-download extension** — every successful `GET /object/{token}` delays the deletion period futher, but only if that's later than whatever is currently scheduled. A repeated download never shortens the window.
-
-Deletion is handled by a background process and retried a few times on transient failure — it is not synchronous with any triggering HTTP call.
+`GET /object/{token}` still exists, but no call issues tokens until the rework lands.
 
 ---
 
@@ -449,7 +345,7 @@ The dead letter queue is itself a normal queue — dequeue from `{queueId}-deadl
 
 ## Message Expiry
 
-Every message expires. The producer gives a time to live (`expiryTtlSeconds` on [Enqueue](#enqueue) and [Publish](#publish), the `expiry-ttl-seconds` header on [Enqueue Large Object](#enqueue-large-object), `expiry_ttl_seconds` on gRPC `EnqueueItem`); omitted, the server's default applies. The API server turns it into an absolute `expiryAt` once, when it receives the request, and the item carries both through every move: lock, nack, dead-letter and topic fan-out. Every subscriber's copy of a topic publish expires at the same moment.
+Every message expires. The producer gives a time to live (`expiryTtlSeconds` on [Enqueue](#enqueue) and [Publish](#publish), `expiry_ttl_seconds` on gRPC `EnqueueItem`); omitted, the server's default applies. The API server turns it into an absolute `expiryAt` once, when it receives the request, and the item carries both through every move: lock, nack, dead-letter and topic fan-out. Every subscriber's copy of a topic publish expires at the same moment.
 
 - **Validation.** A time to live below the minimum or over 10 years (315,360,000 seconds) is rejected with `400` (gRPC `InvalidArgument`), not adjusted.
 - **Waiting items only.** An item still in the queue past its expiry is never delivered: dequeues, consume streams and HTTP sinks skip it and remove it. An item already locked belongs to its consumer, which can acknowledge, nack, extend or dead-letter it as usual, even after it expires. Expiry is checked again whenever the item would go back into the queue (a nack, a lapsed lock or session lease): an expired item is removed instead, and that doesn't count as a delivery.
@@ -471,7 +367,7 @@ Every message expires. The producer gives a time to live (`expiryTtlSeconds` on 
 
 ## Scheduled Delivery
 
-An item can be held back until a given time: `deliverAt` (ISO 8601) on [Enqueue](#enqueue) and [Publish](#publish) items, the `deliver-at` header on [Enqueue Large Object](#enqueue-large-object), `deliver_at` (`google.protobuf.Timestamp`) on gRPC `EnqueueItem`. At that time the item is enqueued (or published) as normal, at the tail of its priority, so from the queue's point of view it is an ordinary enqueue that happened later. Until then it isn't in the queue: it doesn't count towards depth, KEDA or the console, and can't be dequeued.
+An item can be held back until a given time: `deliverAt` (ISO 8601) on [Enqueue](#enqueue) and [Publish](#publish) items, `deliver_at` (`google.protobuf.Timestamp`) on gRPC `EnqueueItem`. At that time the item is enqueued (or published) as normal, at the tail of its priority, so from the queue's point of view it is an ordinary enqueue that happened later. Until then it isn't in the queue: it doesn't count towards depth, KEDA or the console, and can't be dequeued.
 
 - **No sooner than.** An item is never delivered before its `deliverAt`, and normally within about a second after it. Delivery is in due-time order to the second per queue, session or topic; items due in the same second keep the order they were scheduled in.
 - **A request with any future `deliverAt` is scheduled as a whole,** so it still commits as one. Its items with no `deliverAt`, or one in the past, are delivered about a second later rather than at once; send them in their own request to avoid that.

@@ -154,7 +154,6 @@ public partial class ScheduleActor
     {
         BeginTurn();
         var metadata = await RecoverLostReminderAsync(await GetMetadataAsync());
-        string? cancelledJson = null;
         bool found = false;
 
         if (ScheduleId.TryParse(request.ScheduleId, out var id)
@@ -165,11 +164,7 @@ public partial class ScheduleActor
             found = await List(id.Second).UpdateInSegmentAsync(
                 id.Segment,
                 e => e.ScheduleId == request.ScheduleId && !e.Cancelled,
-                e =>
-                {
-                    cancelledJson = e.Item?.ItemJson;
-                    return e with { Item = null, Cancelled = true };
-                });
+                e => e with { Item = null, Cancelled = true });
         }
 
         if (!found)
@@ -181,9 +176,6 @@ public partial class ScheduleActor
             await StateManager.SaveStateAsync();
             return new CancelScheduledResponse { Success = false, ErrorCode = "SCHEDULE_NOT_FOUND", ErrorMessage = "Scheduled item not found" };
         }
-
-        // Otherwise a cancelled object's blob would stay in the store forever.
-        await BlobReaping.ScheduleIfNeededAsync(_blobReaperInvoker, _blobReapConfig, cancelledJson, Logger);
 
         metadata = metadata with { Count = metadata.Count - 1 };
         if (metadata.Count == 0)
