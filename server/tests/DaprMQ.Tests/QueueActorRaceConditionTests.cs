@@ -102,25 +102,12 @@ public class QueueActorRaceConditionTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Interfaces.EnqueueResponse { Success = true });
 
-        var mockBlobReaperActorInvoker = new Mock<IBlobReaperActorInvoker>();
-        mockBlobReaperActorInvoker.Setup(i => i.InvokeMethodAsync<Interfaces.ScheduleDeletionRequest>(
-                It.IsAny<ActorId>(),
-                It.IsAny<string>(),
-                It.IsAny<Interfaces.ScheduleDeletionRequest>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
 
-        var tokenIssuer = new ObjectClaimTokenIssuer(new ObjectClaimTokenConfig
-        {
-            SigningKey = "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray(),
-            TokenTtl = TimeSpan.FromMinutes(5)
-        });
-        var blobReapConfig = new BlobReapConfig { BackstopSeconds = 86400, PostDownloadSeconds = 86400 };
         var idempotencyConfig = new IdempotencyConfig { TtlSeconds = 86400 };
         var lockConfig = new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 };
 
         var actorHost = ActorHost.CreateForTest<QueueActor>(testOptions);
-        var actor = new QueueActor(actorHost, mockInvoker.Object, mockBlobReaperActorInvoker.Object, tokenIssuer, blobReapConfig, idempotencyConfig, lockConfig, Mock.Of<ICatalogRegistrar>(), Mock.Of<ISessionActivityReporter>(), new SessionDirectoryConfig(), new ExpiryConfig());
+        var actor = new QueueActor(actorHost, mockInvoker.Object, idempotencyConfig, lockConfig, Mock.Of<ICatalogRegistrar>(), Mock.Of<ISessionActivityReporter>(), new SessionDirectoryConfig(), new ExpiryConfig());
 
         var stateManagerProperty = typeof(Actor).GetProperty("StateManager");
         stateManagerProperty?.SetValue(actor, mockStateManager.Object);

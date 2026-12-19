@@ -16,7 +16,6 @@ public partial class ScheduleActorTests
     private readonly Mock<ActorTimerManager> _timers = new();
     private readonly Mock<IQueueActorInvoker> _queue = new();
     private readonly Mock<ITopicActorInvoker> _topic = new();
-    private readonly Mock<IBlobReaperActorInvoker> _reaper = new();
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.FromUnixTimeSeconds(T0));
     private readonly List<ActorReminder> _registered = new();
     private readonly List<EnqueueRequest> _enqueued = new();
@@ -62,8 +61,7 @@ public partial class ScheduleActorTests
     private async Task<ScheduleActor> CreateActorAsync(string actorId = "queue:orders", bool activate = true)
     {
         var host = ActorHost.CreateForTest<ScheduleActor>(new ActorTestOptions { ActorId = new ActorId(actorId), TimerManager = _timers.Object });
-        var actor = new ScheduleActor(host, _queue.Object, _topic.Object, _reaper.Object,
-            new BlobReapConfig { BackstopSeconds = 3600, PostDownloadSeconds = 3600 }, _clock);
+        var actor = new ScheduleActor(host, _queue.Object, _topic.Object, _clock);
         typeof(Actor).GetProperty("StateManager")!.SetValue(actor, _stateManager.Object);
         if (activate)
         {

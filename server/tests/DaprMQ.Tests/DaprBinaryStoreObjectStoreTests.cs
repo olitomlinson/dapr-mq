@@ -14,7 +14,7 @@ public class DaprBinaryStoreObjectStoreTests
     private readonly Mock<DaprBinaryStoreClient> _client = new();
 
     private DaprBinaryStoreObjectStore CreateStore() =>
-        new(_client.Object, new ObjectStoreConfig { StoreName = StoreName, MaxObjectBytes = 1024 });
+        new(_client.Object, new ObjectStoreConfig { StoreName = StoreName });
 
     private static DaprException RpcFailure(StatusCode code, string detail = "failure") =>
         new("Binary store operation failed", new RpcException(new Status(code, detail)));
