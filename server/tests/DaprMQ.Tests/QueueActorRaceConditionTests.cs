@@ -107,7 +107,7 @@ public class QueueActorRaceConditionTests
         var lockConfig = new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 };
 
         var actorHost = ActorHost.CreateForTest<QueueActor>(testOptions);
-        var actor = new QueueActor(actorHost, mockInvoker.Object, idempotencyConfig, lockConfig, Mock.Of<ICatalogRegistrar>(), Mock.Of<ISessionActivityReporter>(), new SessionDirectoryConfig(), new ExpiryConfig());
+        var actor = new QueueActor(actorHost, mockInvoker.Object, Mock.Of<IBlobReaperActorInvoker>(), new BlobReapConfig { BackstopSeconds = 30, PostDownloadSeconds = 30 }, idempotencyConfig, lockConfig, Mock.Of<ICatalogRegistrar>(), Mock.Of<ISessionActivityReporter>(), new SessionDirectoryConfig(), new ExpiryConfig());
 
         var stateManagerProperty = typeof(Actor).GetProperty("StateManager");
         stateManagerProperty?.SetValue(actor, mockStateManager.Object);

@@ -38,7 +38,7 @@ public class DeliveryFailureMappingTests
         new Mock<IBlobReaperActorInvoker>().Object,
         new BlobReapConfig { BackstopSeconds = 86400, PostDownloadSeconds = 86400 },
         new Mock<ISessionCoordinatorActorInvoker>().Object,
-        new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>());
+        new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>(), PassThroughPayloadStore.Instance);
 
     private static Mock<IQueueActorInvoker> EnqueueThrows(Exception ex)
     {

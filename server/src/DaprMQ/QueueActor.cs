@@ -109,6 +109,12 @@ public record QueueSegmentItem
 
     /// <summary>The producer's time to live, kept once the item is dead-lettered. Null otherwise.</summary>
     public int? OriginalExpiryTtlSeconds { get; init; }
+
+    /// <summary>
+    /// Where the payload is stored when it was offloaded; ItemJson is then empty. Set only by the API
+    /// server. Carried through every move so the blob is deleted once the item is finished with.
+    /// </summary>
+    public BlobRef? Blob { get; init; }
 }
 
 /// <summary>
@@ -150,6 +156,9 @@ public record LockState
 
     /// <summary>See QueueSegmentItem.OriginalExpiryTtlSeconds.</summary>
     public int? OriginalExpiryTtlSeconds { get; init; }
+
+    /// <summary>See QueueSegmentItem.Blob.</summary>
+    public BlobRef? Blob { get; init; }
 }
 
 /// <summary>
@@ -184,6 +193,12 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
     // The lapsed lease this activation has already told the reporter about (see AfterActorMethodAsync).
     private string? _expiredLeaseReported;
+
+    private readonly IBlobReaperActorInvoker _blobReaperActorInvoker;
+    private readonly BlobReapConfig _blobReapConfig;
+
+    // Blobs of items this turn finished with; their deletion is scheduled once the turn commits.
+    private readonly List<BlobRef> _blobsToReap = new();
 
     private const int MaxSegmentSize = 100;
     private const int MinLockTtlSeconds = 1;
@@ -396,6 +411,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     public QueueActor(
         ActorHost host,
         IQueueActorInvoker queueActorInvoker,
+        IBlobReaperActorInvoker blobReaperActorInvoker,
+        BlobReapConfig blobReapConfig,
         IdempotencyConfig idempotencyConfig,
         LockConfig lockConfig,
         ICatalogRegistrar catalogRegistrar,
@@ -404,6 +421,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         ExpiryConfig expiryConfig) : base(host)
     {
         _actorInvoker = queueActorInvoker ?? throw new ArgumentNullException(nameof(queueActorInvoker));
+        _blobReaperActorInvoker = blobReaperActorInvoker ?? throw new ArgumentNullException(nameof(blobReaperActorInvoker));
+        _blobReapConfig = blobReapConfig ?? throw new ArgumentNullException(nameof(blobReapConfig));
         _idempotencyConfig = idempotencyConfig ?? throw new ArgumentNullException(nameof(idempotencyConfig));
         _lockConfig = lockConfig ?? throw new ArgumentNullException(nameof(lockConfig));
         _catalogRegistrar = catalogRegistrar ?? throw new ArgumentNullException(nameof(catalogRegistrar));
@@ -449,7 +468,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 LockCount = 0
             };
             await StateManager.SetStateAsync("metadata", metadata);
-            await StateManager.SaveStateAsync();
+            await SaveStateAndReapAsync();
             Logger.LogDebug("Actor activated and metadata initialized");
         }
         else
@@ -625,7 +644,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             ActiveSessionLeaseExpiresAt = request.ExpiresAt
         };
         await SetMetadataAsync(metadata);
-        await StateManager.SaveStateAsync();
+        await SaveStateAndReapAsync();
         return new SetSessionLeaseResponse { Success = true };
     }
 
@@ -643,7 +662,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             ActiveSessionLeaseExpiresAt = null
         };
         await SetMetadataAsync(metadata);
-        await StateManager.SaveStateAsync();
+        await SaveStateAndReapAsync();
         return new ClearSessionLeaseResponse { Success = true, Remaining = RemainingItems(metadata) };
     }
 
@@ -692,7 +711,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         // back one at a time: RestoreInOrderInternal rewrites the head segment, so doing it per item
         // would rewrite it once per lock for no gain.
         var restored = new List<(QueueSegmentItem Item, int Priority)>();
-        var dropped = new List<string>();
+        var dropped = new List<BlobRef?>();
         var expiredToDeadLetter = new List<(string LockId, LockState Lock)>();
         var deadLettered = new List<string>();
         var emptiedBuckets = new List<long>();
@@ -767,7 +786,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     }
 
                     expired++;
-                    dropped.Add(lockState.Value.ItemJson);
+                    dropped.Add(lockState.Value.Blob);
                     await StateManager.RemoveStateAsync($"{lockId}-lock");
                     continue;
                 }
@@ -835,7 +854,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 LockCount = Math.Max(0, metadata.LockCount - expired),
                 LockExpiryBuckets = buckets
             });
-            await StateManager.SaveStateAsync();
+            await SaveStateAndReapAsync();
         }
 
         // Cross-actor, so kept out of the batch above and committed per item - see
@@ -888,7 +907,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         // Ordering comes from each item's Sequence rather than the index order, so a session that
         // lapses more than once still hands its items back exactly as the consumer found them.
         var restored = new List<(QueueSegmentItem Item, int Priority)>();
-        var dropped = new List<string>();
+        var dropped = new List<BlobRef?>();
         var expiredToDeadLetter = new List<(string LockId, LockState Lock)>();
         var deadLettered = new List<string>();
 
@@ -909,7 +928,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     continue;
                 }
 
-                dropped.Add(lockState.Value.ItemJson);
+                dropped.Add(lockState.Value.Blob);
                 await StateManager.RemoveStateAsync($"{lockId}-lock");
                 continue;
             }
@@ -965,7 +984,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             LockCount = Math.Max(0, metadata.LockCount - restored.Count - dropped.Count - expiredDeadLettered)
         });
         await DropExpiredAsync(dropped);
-        await StateManager.SaveStateAsync();
+        await SaveStateAndReapAsync();
 
         Logger.LogInformation(
             "Session lease lapsed on {ActorId}; restored {Restored} locked item(s) to their original positions",
@@ -1042,7 +1061,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             Sequence = lockData.Sequence,
             ExpiryAt = lockData.ExpiryAt,
             ExpiryTtlSeconds = lockData.ExpiryTtlSeconds,
-            OriginalExpiryTtlSeconds = lockData.OriginalExpiryTtlSeconds
+            OriginalExpiryTtlSeconds = lockData.OriginalExpiryTtlSeconds,
+            Blob = lockData.Blob
         };
 
     /// <summary>
@@ -1058,10 +1078,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     {
         try
         {
-            var result = await _actorInvoker.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
-                new ActorId($"{Id.GetId()}{DeadLetterActorIdSuffix}"),
-                "Enqueue",
-                new EnqueueRequest { Items = [DeadLetterItem(lockData)] });
+            var result = await EnqueueToDeadLetterAsync([DeadLetterItem(lockData)]);
 
             if (!result.Success)
             {
@@ -1081,7 +1098,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         await DeindexSessionLockAsync(lockId);
         var metadata = await GetMetadataAsync();
         await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - 1) });
-        await StateManager.SaveStateAsync();
+        await SaveStateAndReapAsync();
 
         Logger.LogWarning(
             "Lock {LockId} exceeded MaxDeliveryCount {MaxDeliveryCount}; dead-lettered",
@@ -1098,7 +1115,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         int priority = item.Priority;
 
         // Validation
-        if (string.IsNullOrEmpty(itemJson))
+        if (string.IsNullOrEmpty(itemJson) && item.Blob == null)
         {
             Logger.LogWarning("Enqueue failed: ItemJson is empty");
             return false;
@@ -1120,7 +1137,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             Sequence = metadata.NextSequence,
             ExpiryAt = item.ExpiryAt,
             ExpiryTtlSeconds = item.ExpiryTtlSeconds,
-            OriginalExpiryTtlSeconds = item.OriginalExpiryTtlSeconds
+            OriginalExpiryTtlSeconds = item.OriginalExpiryTtlSeconds,
+            Blob = item.Blob
         };
         queueMeta = await Segments(priority).AppendAsync(queueMeta, segmentItem);
 
@@ -1189,7 +1207,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             // Validate all items before processing (fail fast)
             foreach (var item in request.Items)
             {
-                if (string.IsNullOrEmpty(item.ItemJson))
+                // An offloaded item's payload is in its Blob, so only its ItemJson is empty.
+                if (string.IsNullOrEmpty(item.ItemJson) && item.Blob == null)
                 {
                     Logger.LogWarning("Enqueue failed: Item JSON is empty");
                     return new EnqueueResponse
@@ -1225,7 +1244,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
             // Group by priority and process in order
             var groupedItems = request.Items
-                .GroupBy(item => item.Priority)
+                .Select((item, index) => (item, index))
+                .GroupBy(entry => entry.item.Priority)
                 .OrderBy(g => g.Key);
 
             // Read everything the batch depends on before staging any of it. Dapr saves what a turn
@@ -1262,6 +1282,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
             int totalEnqueued = 0;
             int totalDeduplicated = 0;
+            var deduplicatedIndexes = new List<int>();
             var touchedIdempotencyKeys = new List<string>();
             var processedPriorities = new HashSet<int>();
 
@@ -1271,7 +1292,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 int priority = group.Key;
                 processedPriorities.Add(priority);
 
-                foreach (var item in group)
+                foreach (var (item, index) in group)
                 {
                     if (!string.IsNullOrEmpty(item.IdempotencyKey) && metadata.Config.DedupEnabled)
                     {
@@ -1280,6 +1301,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                         if (existingMarker.HasValue)
                         {
                             totalDeduplicated++;
+                            deduplicatedIndexes.Add(index);
                             touchedIdempotencyKeys.Add(idemKey);
                             continue; // skip EnqueueInternal - already seen within the TTL window
                         }
@@ -1318,7 +1340,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             }
 
             // Commit all staged changes atomically (all items across all priorities)
-            await StateManager.SaveStateAsync();
+            await SaveStateAndReapAsync();
 
             // Bound actor in-memory growth: once committed, idempotency markers are safe to
             // unload from the state manager's tracker (best-effort, controlled by config).
@@ -1343,7 +1365,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             {
                 Success = true,
                 ItemsEnqueued = totalEnqueued,
-                ItemsDeduplicated = totalDeduplicated
+                ItemsDeduplicated = totalDeduplicated,
+                DeduplicatedIndexes = deduplicatedIndexes
             };
         }
         catch (InvalidOperationException)
@@ -1373,7 +1396,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         var metadata = await GetMetadataAsync();
         metadata = metadata with { Config = metadata.Config with { DedupEnabled = request.Enabled } };
         await SetMetadataAsync(metadata);
-        await StateManager.SaveStateAsync();
+        await SaveStateAndReapAsync();
         return new ConfigureDedupResponse { Success = true };
     }
 
@@ -1431,7 +1454,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 return false;
             }
 
-            await StateManager.SaveStateAsync();
+            await SaveStateAndReapAsync();
             return true;
         }
 
@@ -1489,8 +1512,11 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 Priority = priority,
                 ExpiryAt = segmentItem!.ExpiryAt,
                 ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
-                OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds
+                OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
+                Blob = segmentItem.Blob
             });
+            // Handed out for good: the blob goes once the turn commits.
+            StageReap(segmentItem.Blob);
         }
 
         // Commit all changes atomically
@@ -1626,18 +1652,60 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     private static bool IsExpired(double? expiryAt, double now) => expiryAt is double at && now >= at;
 
     /// <summary>
-    /// Disposes of expired items already staged out of the queue or their lock: logs the count.
-    /// Stages nothing; the caller commits.
+    /// Disposes of expired items already staged out of the queue or their lock: logs the count and
+    /// stages their blobs for reaping once the caller commits.
     /// </summary>
-    private Task DropExpiredAsync(IReadOnlyCollection<string> itemJsons)
+    private Task DropExpiredAsync(IReadOnlyCollection<BlobRef?> blobs)
     {
-        if (itemJsons.Count == 0)
+        if (blobs.Count == 0)
         {
             return Task.CompletedTask;
         }
 
-        Logger.LogInformation("Dropped {Count} expired item(s) from {ActorId}", itemJsons.Count, Id.GetId());
+        foreach (var blob in blobs)
+        {
+            StageReap(blob);
+        }
+        Logger.LogInformation("Dropped {Count} expired item(s) from {ActorId}", blobs.Count, Id.GetId());
         return Task.CompletedTask;
+    }
+
+    /// <summary>Schedules the blob's deletion after the turn commits (see SaveStateAndReapAsync).</summary>
+    private void StageReap(BlobRef? blob)
+    {
+        if (blob != null)
+        {
+            _blobsToReap.Add(blob);
+        }
+    }
+
+    /// <summary>
+    /// Commits the turn, then schedules deletion of the blobs it finished with. After, not before: a
+    /// failed commit leaves the items in place, and their blobs must outlive them. Best-effort: a blob
+    /// whose reap can't be scheduled is still deleted at the deletion the API server scheduled for its
+    /// item's expiry.
+    /// </summary>
+    private async Task SaveStateAndReapAsync()
+    {
+        await StateManager.SaveStateAsync();
+        if (_blobsToReap.Count == 0)
+        {
+            return;
+        }
+
+        var blobs = _blobsToReap.ToList();
+        _blobsToReap.Clear();
+        foreach (var blob in blobs)
+        {
+            try
+            {
+                await BlobReaping.ScheduleDeletionAsync(_blobReaperActorInvoker, blob.Key, _blobReapConfig.BackstopSeconds);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Failed to schedule deletion of blob {BlobKey}; it is deleted at its expiry instead", blob.Key);
+            }
+        }
     }
 
     /// <summary>
@@ -1654,16 +1722,17 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
         if (!DeadLettersOnExpiry)
         {
-            await DropExpiredAsync(expired.Items.Select(e => e.Item.ItemJson).ToList());
+            await DropExpiredAsync(expired.Items.Select(e => e.Item.Blob).ToList());
             return true;
         }
 
         var items = expired.Items
-            .Select(e => DeadLetterItem(e.Item.ItemJson, e.Priority, e.Item.ExpiryTtlSeconds))
+            .Select(e => DeadLetterItem(e.Item.ItemJson, e.Item.Blob, e.Priority, e.Item.ExpiryTtlSeconds))
             .ToList();
         if (!await TryDeadLetterAsync(items))
         {
             await StateManager.ClearCacheAsync();
+            _blobsToReap.Clear();
             return false;
         }
 
@@ -1677,10 +1746,11 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// An item as it is enqueued to the dead-letter queue: its expiry replaced by the dead-letter period
     /// from now, and the producer's time to live kept in OriginalExpiryTtlSeconds.
     /// </summary>
-    private EnqueueItem DeadLetterItem(string itemJson, int priority, int? expiryTtlSeconds) =>
+    private EnqueueItem DeadLetterItem(string itemJson, BlobRef? blob, int priority, int? expiryTtlSeconds) =>
         new()
         {
             ItemJson = itemJson,
+            Blob = blob,
             Priority = priority,
             ExpiryAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + _expiryConfig.DeadLetterExpiryTtlSeconds,
             ExpiryTtlSeconds = _expiryConfig.DeadLetterExpiryTtlSeconds,
@@ -1688,17 +1758,33 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         };
 
     private EnqueueItem DeadLetterItem(LockState lockData) =>
-        DeadLetterItem(lockData.ItemJson, lockData.Priority, lockData.ExpiryTtlSeconds);
+        DeadLetterItem(lockData.ItemJson, lockData.Blob, lockData.Priority, lockData.ExpiryTtlSeconds);
 
     /// <summary>Enqueues items to this queue's dead-letter queue in one call. False on any failure.</summary>
+    /// <summary>
+    /// Enqueues items to this queue's dead-letter queue. Each blob's deletion is first moved to the
+    /// dead-letter expiry plus the grace period, if that is later, so the blob outlives the item it now
+    /// belongs to. A failure to move it throws, like a failure of the enqueue itself.
+    /// </summary>
+    private async Task<EnqueueResponse> EnqueueToDeadLetterAsync(List<EnqueueItem> items)
+    {
+        foreach (var item in items.Where(i => i.Blob != null))
+        {
+            await BlobReaping.PostponeDeletionAsync(_blobReaperActorInvoker, item.Blob!.Key,
+                BlobReaping.DelayUntilExpiryGrace(item.ExpiryAt, TimeProvider.System));
+        }
+
+        return await _actorInvoker.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
+            new ActorId($"{Id.GetId()}{DeadLetterActorIdSuffix}"),
+            "Enqueue",
+            new EnqueueRequest { Items = items });
+    }
+
     private async Task<bool> TryDeadLetterAsync(List<EnqueueItem> items)
     {
         try
         {
-            var result = await _actorInvoker.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
-                new ActorId($"{Id.GetId()}{DeadLetterActorIdSuffix}"),
-                "Enqueue",
-                new EnqueueRequest { Items = items });
+            var result = await EnqueueToDeadLetterAsync(items);
             if (!result.Success)
             {
                 Logger.LogError("DLQ enqueue of {Count} expired item(s) rejected: {Error}", items.Count, result.ErrorMessage);
@@ -1841,7 +1927,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     Sequence = segmentItem.Sequence,
                     ExpiryAt = segmentItem.ExpiryAt,
                     ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
-                    OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds
+                    OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
+                    Blob = segmentItem.Blob
                 };
 
                 await StateManager.SetStateAsync($"{lockId}-lock", lockData);
@@ -1859,7 +1946,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     DeliveryCount = segmentItem.DeliveryCount,
                     ExpiryAt = segmentItem.ExpiryAt,
                     ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
-                    OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds
+                    OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
+                    Blob = segmentItem.Blob
                 });
 
                 Logger.LogDebug("Created lock {LockId} ({Index}/{Count}) with TTL {TtlSeconds}s", lockId, i + 1, count, ttlSeconds);
@@ -1875,7 +1963,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             {
                 if (expired.Items.Count > 0)
                 {
-                    await StateManager.SaveStateAsync();
+                    await SaveStateAndReapAsync();
                 }
 
                 // Out of expiry budget with nothing live found yet: the caller calls again.
@@ -1904,7 +1992,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             // a bucket. This is what makes these locks findable again without a per-lock reminder.
             metadata = await IndexLocksAsync(metadata, newLockIds, lockExpiresAt, lockIndex!);
             await SetMetadataAsync(metadata);
-            await StateManager.SaveStateAsync();
+            await SaveStateAndReapAsync();
 
             Logger.LogInformation("Created {Count} locks with TTL {TtlSeconds}s, expires at {LockExpiresAt}", lockedItems.Count, ttlSeconds, lockExpiresAt);
 
@@ -2080,6 +2168,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 else
                 {
                     settledIds.Add(lockId);
+                    StageReap(lockState.Value.Blob);
                     outcome = AckOutcomeAcknowledged;
                 }
             }
@@ -2101,7 +2190,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         }
         await SetMetadataAsync(metadata with { LockCount = metadata.LockCount - settledIds.Count });
 
-        await StateManager.SaveStateAsync();
+        await SaveStateAndReapAsync();
 
         Logger.LogDebug("Acknowledged {Count} lock(s)", settledIds.Count);
 
@@ -2195,7 +2284,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 await SetMetadataAsync(metadata);
             }
 
-            await StateManager.SaveStateAsync();
+            await SaveStateAndReapAsync();
 
 
             Logger.LogDebug($"Extended lock {lockId} by {request.AdditionalTtlSeconds}s, new expiry: {newExpiresAt}");
@@ -2305,7 +2394,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     await SetMetadataAsync(metadata);
                 }
 
-                await StateManager.SaveStateAsync();
+                await SaveStateAndReapAsync();
             }
 
             int extended = results.Count(r => r.Outcome == ExtendOutcomeExtended);
@@ -2429,10 +2518,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     private async Task<string?> MoveLockToDeadLetterAsync(string lockId, LockState lockData, ActorMetadata metadata)
     {
         string dlqActorId = $"{Id.GetId()}{DeadLetterActorIdSuffix}";
-        var enqueueResult = await _actorInvoker.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
-            new ActorId(dlqActorId),
-            "Enqueue",
-            new EnqueueRequest { Items = [DeadLetterItem(lockData)] });
+        var enqueueResult = await EnqueueToDeadLetterAsync([DeadLetterItem(lockData)]);
 
         if (!enqueueResult.Success)
         {
@@ -2445,7 +2531,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         await DeindexSessionLockAsync(lockId);
         await SetMetadataAsync(metadata with { LockCount = metadata.LockCount - 1 });
 
-        await StateManager.SaveStateAsync();
+        await SaveStateAndReapAsync();
 
         return dlqActorId;
     }
@@ -2538,8 +2624,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 await StateManager.RemoveStateAsync($"{lockId}-lock");
                 await DeindexSessionLockAsync(lockId);
                 await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - 1) });
-                await DropExpiredAsync([lockData.ItemJson]);
-                await StateManager.SaveStateAsync();
+                await DropExpiredAsync([lockData.Blob]);
+                await SaveStateAndReapAsync();
 
                 return new NackResponse
                 {
@@ -2587,7 +2673,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             metadata = await GetMetadataAsync();
             await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - 1) });
 
-            await StateManager.SaveStateAsync();
+            await SaveStateAndReapAsync();
 
             Logger.LogDebug("Nacked lock {LockId}; item returned to its original position", lockId);
 
@@ -2678,7 +2764,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 Queues = new Dictionary<int, QueueMetadata>(metadata.Queues) { [priority] = ex.Range },
                 ErrorMessage = errorMsg
             });
-            await StateManager.SaveStateAsync();  // Persist error state immediately
+            await SaveStateAndReapAsync();  // Persist error state immediately
 
             Logger.LogCritical($"[LOAD-MISSING] Actor {Id.GetId()}, Segment {ex.Segment}, Priority {priority}: {errorMsg}");
             throw new InvalidOperationException(errorMsg);

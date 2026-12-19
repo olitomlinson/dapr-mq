@@ -155,6 +155,7 @@ public partial class ScheduleActor
         BeginTurn();
         var metadata = await RecoverLostReminderAsync(await GetMetadataAsync());
         bool found = false;
+        BlobRef? cancelledBlob = null;
 
         if (ScheduleId.TryParse(request.ScheduleId, out var id)
             && await HourMapAsync(id.Second / 3600) is { } map
@@ -164,7 +165,11 @@ public partial class ScheduleActor
             found = await List(id.Second).UpdateInSegmentAsync(
                 id.Segment,
                 e => e.ScheduleId == request.ScheduleId && !e.Cancelled,
-                e => e with { Item = null, Cancelled = true });
+                e =>
+                {
+                    cancelledBlob = e.Item?.Blob;
+                    return e with { Item = null, Cancelled = true };
+                });
         }
 
         if (!found)
@@ -187,6 +192,20 @@ public partial class ScheduleActor
             await SetMetadataAsync(metadata);
         }
         await StateManager.SaveStateAsync();
+
+        // After the commit, so a failed cancel never loses a blob its item still needs. Best-effort:
+        // the deletion the API server scheduled for the item's expiry still stands.
+        if (cancelledBlob != null)
+        {
+            try
+            {
+                await BlobReaping.ScheduleDeletionAsync(_blobReaper, cancelledBlob.Key, _blobReapConfig.BackstopSeconds);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Failed to schedule deletion of blob {BlobKey}; it is deleted at its expiry instead", cancelledBlob.Key);
+            }
+        }
         return new CancelScheduledResponse { Success = true };
     }
 }
