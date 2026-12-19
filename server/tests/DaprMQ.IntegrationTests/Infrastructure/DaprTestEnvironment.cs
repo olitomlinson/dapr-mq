@@ -459,6 +459,11 @@ public class DaprTestEnvironment : IAsyncLifetime
     /// </summary>
     public Task<string> GetPostgresLogsAsync() => DockerAsync($"logs {_postgresContainer!.Id}");
 
+    /// <summary>Every API server and Dapr sidecar container, named for test output.</summary>
+    public IEnumerable<(string Name, IContainer Container)> ApiServerAndSidecarContainers =>
+        _apiServerContainers.Select((c, i) => ($"api-server-{i}", c))
+            .Concat(_daprSidecarContainers.Select((c, i) => ($"daprd-{i}", c)));
+
     /// <summary>Full log of the first API replica (the gateway when split); see <see cref="GetPostgresLogsAsync"/>.</summary>
     public Task<string> GetApiServerLogsAsync() => DockerAsync($"logs {_apiServerContainers[0].Id}");
 

@@ -157,7 +157,7 @@ public class HttpStreamingTests(DaprTestFixture fixture)
     }
 
     /// <summary>A read-only stream of a repeating byte pattern, generated as it is read.</summary>
-    private sealed class PatternStream(long length) : Stream
+    internal sealed class PatternStream(long length) : Stream
     {
         private long _position;
 
