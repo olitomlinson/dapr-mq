@@ -171,6 +171,10 @@ blobStore:
   # Name of the Dapr Binary Store Component used for object storage.
   storeName: "daprmq-blobstore"
 
+  # Largest item JSON, in bytes, kept inline in actor state; anything larger is stored in the Binary
+  # Store and read back on delivery. 0 turns offload off. See proposals/open/large-payload-offload.md.
+  inlineMaxBytes: 65536
+
   # HMAC signing key for ObjectClaimTokens (opaque tokens issued in place of raw blob references
   # when large-object items are dequeued). Must be set explicitly for any non-dev deployment - the
   # application falls back to an insecure dev-only default if left empty.

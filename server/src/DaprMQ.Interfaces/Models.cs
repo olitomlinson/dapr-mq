@@ -47,6 +47,12 @@ public record EnqueueItem
     /// dead-letter period. Null on an item that was never dead-lettered.
     /// </summary>
     public int? OriginalExpiryTtlSeconds { get; init; }
+
+    /// <summary>
+    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
+    /// </summary>
+    public BlobRef? Blob { get; init; }
 }
 
 /// <summary>
@@ -214,6 +220,12 @@ public record EnqueueResponse
     /// the request's item count.
     /// </summary>
     public int ItemsDeduplicated { get; init; } = 0;
+
+    /// <summary>
+    /// Request indexes of the items counted in ItemsDeduplicated, so the API server can delete
+    /// the blobs it uploaded for them.
+    /// </summary>
+    public List<int> DeduplicatedIndexes { get; init; } = new();
 }
 
 /// <summary>
@@ -279,6 +291,12 @@ public record DequeueItem
     /// Priority of the item.
     /// </summary>
     public required int Priority { get; init; }
+
+    /// <summary>
+    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
+    /// </summary>
+    public BlobRef? Blob { get; init; }
 
     /// <summary>
     /// If the item's payload was offloaded to an object store, an opaque claim token to fetch it
@@ -377,6 +395,12 @@ public record DequeueLockedItem
     /// Unix timestamp when lock expires.
     /// </summary>
     public required double LockExpiresAt { get; init; }
+
+    /// <summary>
+    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
+    /// </summary>
+    public BlobRef? Blob { get; init; }
 
     /// <summary>
     /// If the item's payload was offloaded to an object store, an opaque claim token to fetch it

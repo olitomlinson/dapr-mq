@@ -52,7 +52,7 @@ public class QueueControllerTests
             _mockBlobReaperActorInvoker.Object,
             _blobReapConfig,
             _mockSessionCoordinatorActorInvoker.Object,
-            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>());
+            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>(), PassThroughPayloadStore.Instance);
 
     private QueueController CreateController(IQueueActorInvoker actorInvoker, ISessionCoordinatorActorInvoker sessionCoordinatorActorInvoker) =>
         new QueueController(
@@ -65,7 +65,7 @@ public class QueueControllerTests
             _mockBlobReaperActorInvoker.Object,
             _blobReapConfig,
             sessionCoordinatorActorInvoker,
-            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>());
+            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>(), PassThroughPayloadStore.Instance);
 
     [Fact]
     public async Task Enqueue_ValidSingleItem_Returns200()

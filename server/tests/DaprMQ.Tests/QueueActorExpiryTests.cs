@@ -89,6 +89,8 @@ public class QueueActorExpiryTests
         var actor = new QueueActor(
             actorHost,
             mockInvoker.Object,
+            Mock.Of<IBlobReaperActorInvoker>(),
+            new BlobReapConfig { BackstopSeconds = 30, PostDownloadSeconds = 30 },
             new IdempotencyConfig { TtlSeconds = 86400 },
             lockConfig ?? new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 },
             Mock.Of<ICatalogRegistrar>(),

@@ -225,7 +225,8 @@ public class DaprTestEnvironment : IAsyncLifetime
         var componentsPath = Path.GetFullPath(Path.Combine(testProjectRoot, "dapr-components"));
         _componentsPath = componentsPath;
         // Kept apart from dapr-components, which the SDK integration stacks share and which run no Azurite.
-        // Projects reusing this environment without a dapr-blobstore folder (the .NET SDK tests) skip it.
+        // A project reusing this environment without a dapr-blobstore folder runs without a Binary Store, so
+        // items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue there.
         _blobStoreComponentsPath = Path.GetFullPath(Path.Combine(testProjectRoot, "dapr-blobstore"));
 
         var apiRole = topology.IsSplit ? ReplicaRole.Gateway : ReplicaRole.Combined;

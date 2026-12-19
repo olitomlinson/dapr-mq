@@ -24,6 +24,7 @@ public class QueueController : ControllerBase
     private readonly ISessionCoordinatorActorInvoker _sessionCoordinatorActorInvoker;
     private readonly MessageExpiryStamper _expiryStamper;
     private readonly IScheduleActorInvoker _scheduleActorInvoker;
+    private readonly IPayloadStore _payloads;
 
     private const int MaxSessionIdLength = 256;
     private const string MixedSessionsError = "All items in one enqueue must have the same sessionId";
@@ -39,8 +40,10 @@ public class QueueController : ControllerBase
         BlobReapConfig blobReapConfig,
         ISessionCoordinatorActorInvoker sessionCoordinatorActorInvoker,
         MessageExpiryStamper expiryStamper,
-        IScheduleActorInvoker scheduleActorInvoker)
+        IScheduleActorInvoker scheduleActorInvoker,
+        IPayloadStore payloads)
     {
+        _payloads = payloads;
         _logger = logger;
         _actorInvoker = actorInvoker;
         _httpSinkActorInvoker = httpSinkActorInvoker;
@@ -153,6 +156,16 @@ public class QueueController : ControllerBase
             _logger.LogWarning(ex, $"Error enqueuing items to queue {queueId}");
             return new DeliveryFailureResult(ex);
         }
+        catch (ObjectTooLargeException ex)
+        {
+            _logger.LogWarning(ex, "A payload for queue {QueueId} is larger than the object store accepts", queueId);
+            return StatusCode(413, new ApiErrorResponse("A payload is larger than the object store accepts"));
+        }
+        catch (ObjectStoreFullException ex)
+        {
+            _logger.LogWarning(ex, "Object store full while enqueuing to queue {QueueId}", queueId);
+            return StatusCode(507, new ApiErrorResponse("The object store is full"));
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, $"Error enqueuing items to queue {queueId}");
@@ -165,10 +178,12 @@ public class QueueController : ControllerBase
     /// </summary>
     private async Task<IActionResult> EnqueueItemsAsync(string queueId, string targetActorId, List<EnqueueItem> items)
     {
-        var result = await _actorInvoker.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
-            new ActorId(targetActorId),
-            ActorMethodNames.Enqueue,
-            new EnqueueRequest { Items = items });
+        var result = await OffloadedEnqueue.RunAsync(_payloads, queueId, items,
+            stored => _actorInvoker.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
+                new ActorId(targetActorId),
+                ActorMethodNames.Enqueue,
+                new EnqueueRequest { Items = stored }),
+            r => OffloadedEnqueue.Unkept(r, items.Count));
 
         if (!result.Success)
         {
@@ -185,14 +200,16 @@ public class QueueController : ControllerBase
     /// </summary>
     private async Task<IActionResult> ScheduleItemsAsync(string queueId, string? sessionId, List<EnqueueItem> items, List<DateTimeOffset?> deliverAt)
     {
-        var result = await _scheduleActorInvoker.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(
-            new ActorId(ScheduleActorIds.ForQueue(queueId, sessionId)),
-            ActorMethodNames.Schedule,
-            new ScheduleRequest
-            {
-                SessionId = sessionId,
-                Items = items.Select((item, i) => new ScheduleItem { Item = item, DeliverAt = ToUnixSeconds(deliverAt[i]) }).ToList()
-            });
+        var result = await OffloadedEnqueue.RunAsync(_payloads, queueId, items,
+            stored => _scheduleActorInvoker.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(
+                new ActorId(ScheduleActorIds.ForQueue(queueId, sessionId)),
+                ActorMethodNames.Schedule,
+                new ScheduleRequest
+                {
+                    SessionId = sessionId,
+                    Items = stored.Select((item, i) => new ScheduleItem { Item = item, DeliverAt = ToUnixSeconds(deliverAt[i]) }).ToList()
+                }),
+            r => OffloadedEnqueue.Unkept(r, items.Count));
 
         if (!result.Success)
         {
@@ -338,7 +355,7 @@ public class QueueController : ControllerBase
                 foreach (var item in result.Items)
                 {
                     apiItems.Add(new ApiDequeueLockedItem(
-                        ResolveItemElement(item.ItemJson, item.ObjectClaimToken, item.BlobContentType),
+                        await ResolveItemElementAsync(item.ItemJson, item.Blob, item.ObjectClaimToken, item.BlobContentType, cancellationToken),
                         item.Priority,
                         item.LockId,
                         item.LockExpiresAt,
@@ -396,7 +413,7 @@ public class QueueController : ControllerBase
                 foreach (var item in result.Items)
                 {
                     apiItems.Add(new ApiDequeueItem(
-                        ResolveItemElement(item.ItemJson, item.ObjectClaimToken, item.BlobContentType),
+                        await ResolveItemElementAsync(item.ItemJson, item.Blob, item.ObjectClaimToken, item.BlobContentType, cancellationToken),
                         item.Priority,
                         item.ExpiryAt,
                         item.ExpiryTtlSeconds,
@@ -463,11 +480,12 @@ public class QueueController : ControllerBase
     /// objectClaimToken (and content type) instead of dereferencing content - the raw object-store
     /// reference is never exposed, and the caller must fetch bytes via GET /object/{token}.
     /// </summary>
-    private static JsonElement ResolveItemElement(string itemJson, string? objectClaimToken, string? contentType)
+    private async Task<JsonElement> ResolveItemElementAsync(string itemJson, BlobRef? blob, string? objectClaimToken, string? contentType, CancellationToken cancellationToken)
     {
         if (objectClaimToken == null)
         {
-            return JsonDocument.Parse(itemJson).RootElement;
+            // An offloaded payload is read back inline (phase 2a); a missing blob fails the call.
+            return JsonDocument.Parse(await _payloads.ReadAsync(itemJson, blob, cancellationToken)).RootElement;
         }
 
         return JsonSerializer.SerializeToElement(new { objectClaimToken, contentType });

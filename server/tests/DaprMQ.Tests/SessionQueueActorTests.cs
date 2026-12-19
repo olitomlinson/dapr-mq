@@ -144,6 +144,8 @@ public class SessionQueueActorTests
         var actor = new QueueActor(
             actorHost,
             mockInvoker.Object,
+            Mock.Of<IBlobReaperActorInvoker>(),
+            new BlobReapConfig { BackstopSeconds = 30, PostDownloadSeconds = 30 },
             idempotencyConfig,
             lockConfig,
             catalogRegistrar ?? Mock.Of<ICatalogRegistrar>(),

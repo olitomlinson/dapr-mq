@@ -180,4 +180,23 @@ public partial class ScheduleActorTests
 
         Assert.Equal(TimeSpan.FromSeconds(61), Assert.Single(_registered).DueTime);
     }
+
+    [Fact]
+    public async Task Cancel_AnOffloadedItem_SchedulesItsBlobsDeletionAfterTheCommit()
+    {
+        var blob = new BlobRef("orders/blob-1", 100_000, "application/json");
+        var actor = await CreateActorAsync();
+        var item = Item("a", T0 + 300) with { Item = new EnqueueItem { ItemJson = string.Empty, Blob = blob } };
+        var ids = (await actor.Schedule(Request(item))).ScheduleIds;
+        var savesBefore = _saves;
+        _reaper.Setup(r => r.InvokeMethodAsync(It.IsAny<ActorId>(), BlobReaping.ScheduleDeletionMethod, It.IsAny<ScheduleDeletionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback(() => Assert.True(_saves > savesBefore, "reap scheduled before the cancel committed"))
+            .Returns(Task.CompletedTask);
+
+        Assert.True((await actor.CancelScheduled(Cancel(ids[0]))).Success);
+
+        _reaper.Verify(r => r.InvokeMethodAsync(BlobReaping.ReaperId(blob.Key), BlobReaping.ScheduleDeletionMethod,
+            It.Is<ScheduleDeletionRequest>(q => q.BlobReference == blob.Key && q.DelaySeconds == ReapConfig.BackstopSeconds),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

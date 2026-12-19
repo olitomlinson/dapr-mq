@@ -73,10 +73,16 @@ curl -X POST http://localhost:8002/queue/my-queue/enqueue \
 
 ## Large Payloads
 
-`POST /queue/{queueId}/enqueue-object` has been removed, ahead of a reworked large-payload design
-([large-payload-offload.md](../proposals/open/large-payload-offload.md)). Until that lands, every item
-is stored inline. An item's JSON is never interpreted as a reference to stored data, whatever fields
-it has.
+Large items need nothing from the caller: enqueue them like any other. An item whose JSON is over
+`DAPRMQ_INLINE_MAX_BYTES` (default 65536 bytes; `0` turns this off) is stored in the Dapr Binary Store
+instead of in the queue's state, and every dequeue, `Consume` stream and HTTP sink returns it inline,
+exactly as it was enqueued. The stored copy is deleted once the item is acknowledged, dequeued, expired
+or cancelled.
+
+Enqueue can return two extra statuses for a large item: `413` when the Binary Store refuses an object
+that big, and `507` when the store is full (gRPC: `RESOURCE_EXHAUSTED` for both). An item's JSON is never
+interpreted as a reference to stored data, whatever fields it has
+([large-payload-offload.md](../proposals/open/large-payload-offload.md)).
 
 `GET /object/{token}` still exists, but no call issues tokens until the rework lands.
 

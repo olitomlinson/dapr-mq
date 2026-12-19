@@ -396,7 +396,20 @@ Each phase ships on its own, leaves `main` releasable, and runs `./build-and-tes
    `BlobReaperActor` stay. This closes the blob leak on a failed `enqueue-object` and the
    forged-reference hole. Test first: a forged reference is delivered as ordinary JSON with no token,
    and acknowledging it leaves the real blob in place.
-2. **Transparent offload and claim tokens on every path.** `Blob` on the item, lock, topic and
+2. **Transparent offload and claim tokens on every path.** Shipped as two PRs:
+   - **2a:** `Blob` carried through every move, offload on enqueue, read-back inline on every
+     delivery path, orphan handling, `DeduplicatedIndexes`, reaping from `Blob`, and deletion scheduled
+     before upload (open question 3). Every payload still comes back inline, as today.
+     As built: dead-lettering moves the blob's deletion to the dead-letter expiry plus 24h with
+     `PostponeDeletion`, which only moves it later, so a dead-letter enqueue that fails can't shorten
+     the life of a blob the original queue still holds. Settlement schedules the reap after the actor's
+     turn commits, not before. Every deployment and test stack that enqueues items over
+     `DAPRMQ_INLINE_MAX_BYTES` now needs the Binary Store component; the .NET SDK integration tests
+     gained one.
+   - **2b:** the delivery cap, claim tokens on every path, gRPC `GetObject`, the batch budget (open
+     question 4), and the admin console.
+
+   In full: `Blob` on the item, lock, topic and
    scheduled models, carried through every move; signing, reaping and the admin console read only
    `Blob`. The storage threshold on
    `enqueue`/`Enqueue`, read-back on every buffered path, the delivery cap, the queue id in the token,
@@ -437,9 +450,20 @@ and anything larger is left to client-side claim-check libraries:
      question 2: schedule deletion at expiry plus grace before uploading. That closes the leak for
      everything, at the cost of keeping each blob until its message expires, rather than reaping it
      after settlement. Decide before phase 2 whether to apply it to queues too.
+   - *Decided (2026-12-19):* before uploading, the API server schedules the blob's deletion at the
+     message's expiry plus 24 hours. Settlement still schedules it as today, and because
+     `BlobReaperActor.ScheduleDeletion` re-registers one reminder per blob, the later call replaces
+     the earlier one. A blob whose item never commits is deleted when its message would have expired,
+     and a settled blob still goes `BlobReapConfig`'s delay after settlement. Costs one reaper call per
+     offloaded item.
 4. **Batch size against transport limits.** A buffered dequeue with `count` > 1 can return up to
    `count` × `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`. Should the server stop a batch early when the next
    item would pass a total response budget, as it does for expired-item sweeps (`ExpiredMore`)?
+   - *Decided (2026-12-19):* yes. The actor stops adding items to a buffered dequeue when the next
+     one would push the response past 12 MiB, and always returns at least one item. It counts inline
+     `ItemJson` bytes, and a small allowance for an item returned as a claim token. The caller gets
+     fewer items than it asked for, so no new flag or code is needed. 12 MiB sits under the 16 MiB
+     sidecar and SDK limits (open question 6).
 5. **Token lifetime and reap delay.** Both default to 24 hours, so a large blob stays in the Binary
    Store for a day after its item is settled. Shortening both (for example to 1 hour) cuts storage, but
    a consumer, or an HTTP sink endpoint, has less time to fetch after delivery.

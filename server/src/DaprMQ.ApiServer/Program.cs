@@ -216,6 +216,14 @@ builder.Services.AddSingleton(objectStoreConfig);
 builder.Services.AddDaprBinaryStoreClient();
 builder.Services.AddSingleton<IObjectStore, DaprBinaryStoreObjectStore>();
 
+// Storage rule of large-payload-offload.md: JSON over DAPRMQ_INLINE_MAX_BYTES goes to the Binary Store
+// (0 turns offload off). Shared by the REST and gRPC APIs and HttpSinkActor.
+builder.Services.AddSingleton(new PayloadStoreConfig
+{
+    InlineMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_MAX_BYTES", 65536)
+});
+builder.Services.AddSingleton<IPayloadStore, PayloadStore>();
+
 // Register ObjectClaimToken issuer, used in place of exposing raw BlobReferences to end users.
 // Signing key defaults to a dev-only value - deployments must override DAPRMQ_OBJECT_CLAIM_SIGNING_KEY.
 var objectClaimTokenSigningKey = builder.Configuration.GetValue("DAPRMQ_OBJECT_CLAIM_SIGNING_KEY", "daprmq-dev-only-object-claim-signing-key") ?? "daprmq-dev-only-object-claim-signing-key";

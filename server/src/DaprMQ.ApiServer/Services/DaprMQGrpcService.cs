@@ -41,14 +41,18 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     /// </summary>
     internal TimeSpan SettleTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
+    private readonly ActorModels.IPayloadStore _payloads;
+
     public DaprMQGrpcService(
         ILogger<DaprMQGrpcService> logger,
         ActorModels.IQueueActorInvoker queueActorInvoker,
         ActorModels.ISessionCoordinatorActorInvoker sessionCoordinatorActorInvoker,
         SessionReleaseHandoff? releaseHandoff = null,
         MessageExpiryStamper? expiryStamper = null,
-        ActorModels.IScheduleActorInvoker? scheduleActorInvoker = null)
+        ActorModels.IScheduleActorInvoker? scheduleActorInvoker = null,
+        ActorModels.IPayloadStore? payloads = null)
     {
+        _payloads = payloads ?? ActorModels.PassThroughPayloadStore.Instance;
         _logger = logger;
         _queueActorInvoker = queueActorInvoker;
         _sessionCoordinatorActorInvoker = sessionCoordinatorActorInvoker;
@@ -108,11 +112,13 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 return await ScheduleAsync(request, targetActorId, actorItems, deliverAt, context);
             }
 
-            var result = await _queueActorInvoker.InvokeMethodAsync<ActorModels.EnqueueRequest, ActorModels.EnqueueResponse>(
-                new ActorId(targetActorId),
-                ActorMethodNames.Enqueue,
-                new ActorModels.EnqueueRequest { Items = actorItems },
-                context.CancellationToken);
+            var result = await OffloadedEnqueue.RunAsync(_payloads, request.QueueId, actorItems,
+                stored => _queueActorInvoker.InvokeMethodAsync<ActorModels.EnqueueRequest, ActorModels.EnqueueResponse>(
+                    new ActorId(targetActorId),
+                    ActorMethodNames.Enqueue,
+                    new ActorModels.EnqueueRequest { Items = stored },
+                    context.CancellationToken),
+                r => OffloadedEnqueue.Unkept(r, actorItems.Count));
 
             if (!result.Success)
             {
@@ -137,6 +143,16 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             _logger.LogWarning(ex, $"Error enqueuing items to queue {request.QueueId}");
             throw DeliveryFailures.ToRpcException(ex);
         }
+        catch (ActorModels.ObjectTooLargeException ex)
+        {
+            _logger.LogWarning(ex, "A payload for queue {QueueId} is larger than the object store accepts", request.QueueId);
+            throw new RpcException(new Status(StatusCode.ResourceExhausted, "A payload is larger than the object store accepts"));
+        }
+        catch (ActorModels.ObjectStoreFullException ex)
+        {
+            _logger.LogWarning(ex, "Object store full while enqueuing to queue {QueueId}", request.QueueId);
+            throw new RpcException(new Status(StatusCode.ResourceExhausted, "The object store is full"));
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, $"Error enqueuing items to queue {request.QueueId}");
@@ -149,15 +165,18 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         List<DateTimeOffset?> deliverAt, ServerCallContext context)
     {
         var sessionId = request.Items[0].HasSessionId ? request.Items[0].SessionId : null;
-        var result = await RequireScheduleInvoker().InvokeMethodAsync<ActorModels.ScheduleRequest, ActorModels.ScheduleResponse>(
-            new ActorId(ActorModels.ScheduleActorIds.QueuePrefix + targetActorId),
-            ActorMethodNames.Schedule,
-            new ActorModels.ScheduleRequest
-            {
-                SessionId = string.IsNullOrEmpty(sessionId) ? null : sessionId,
-                Items = items.Select((item, i) => new ActorModels.ScheduleItem { Item = item, DeliverAt = deliverAt[i]?.ToUnixTimeMilliseconds() / 1000.0 }).ToList()
-            },
-            context.CancellationToken);
+        var scheduleInvoker = RequireScheduleInvoker();
+        var result = await OffloadedEnqueue.RunAsync(_payloads, request.QueueId, items,
+            stored => scheduleInvoker.InvokeMethodAsync<ActorModels.ScheduleRequest, ActorModels.ScheduleResponse>(
+                new ActorId(ActorModels.ScheduleActorIds.QueuePrefix + targetActorId),
+                ActorMethodNames.Schedule,
+                new ActorModels.ScheduleRequest
+                {
+                    SessionId = string.IsNullOrEmpty(sessionId) ? null : sessionId,
+                    Items = stored.Select((item, i) => new ActorModels.ScheduleItem { Item = item, DeliverAt = deliverAt[i]?.ToUnixTimeMilliseconds() / 1000.0 }).ToList()
+                },
+                context.CancellationToken),
+            r => OffloadedEnqueue.Unkept(r, items.Count));
 
         if (!result.Success)
         {
@@ -277,7 +296,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 var dequeueSuccess = new DequeueSuccess();
                 foreach (var item in result.Items)
                 {
-                    dequeueSuccess.ItemJson.Add(item.ItemJson);
+                    dequeueSuccess.ItemJson.Add(await _payloads.ReadAsync(item.ItemJson, item.Blob, context.CancellationToken));
                     dequeueSuccess.Priority.Add(item.Priority);
                     dequeueSuccess.ExpiryAt.Add(item.ExpiryAt ?? 0);
                     dequeueSuccess.ExpiryTtlSeconds.Add(item.ExpiryTtlSeconds ?? 0);
@@ -387,7 +406,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 var dequeueSuccess = new DequeueLockedSuccess();
                 foreach (var item in result.Items)
                 {
-                    dequeueSuccess.ItemJson.Add(item.ItemJson);
+                    dequeueSuccess.ItemJson.Add(await _payloads.ReadAsync(item.ItemJson, item.Blob, context.CancellationToken));
                     dequeueSuccess.Priority.Add(item.Priority);
                     dequeueSuccess.LockId.Add(item.LockId);
                     dequeueSuccess.LockExpiresAt.Add(item.LockExpiresAt);
@@ -1129,7 +1148,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                             var delivered = new SessionDelivered
                             {
                                 LockId = item.LockId,
-                                ItemJson = item.ItemJson,
+                                ItemJson = await _payloads.ReadAsync(item.ItemJson, item.Blob, context.CancellationToken),
                                 Priority = item.Priority,
                                 LockExpiresAt = item.LockExpiresAt
                             };
@@ -1505,7 +1524,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     var delivered = new ConsumeDelivered
                     {
                         LockId = item.LockId,
-                        ItemJson = item.ItemJson,
+                        ItemJson = await _payloads.ReadAsync(item.ItemJson, item.Blob, context.CancellationToken),
                         Priority = item.Priority,
                         LockExpiresAt = item.LockExpiresAt,
                         DeliveryCount = item.DeliveryCount + 1
