@@ -23,6 +23,11 @@ dapr:
   # Dapr sidecar log level
   logLevel: "info"
 
+  # Largest request or response body the gateway and worker sidecars accept (dapr.io/max-body-size).
+  # Dapr's 4Mi default rejects a QueueActor saving a tail segment over 4Mi, which a queue of large
+  # items reaches. Revisit once large payloads are offloaded (proposals/open/large-payload-offload.md).
+  maxBodySize: "16Mi"
+
   # REQUIRED: Name of the Dapr state store Component CR deployed in your namespace
   # Multiple installations can share the same state store (actor isolation by app-id)
   # No default value - must be explicitly set during installation

@@ -25,6 +25,7 @@ spec:
         dapr.io/app-protocol: "http"
         dapr.io/config: {{ include "daprmq.fullname" . }}-dapr-config
         dapr.io/log-level: {{ .Values.dapr.logLevel | quote }}
+        dapr.io/max-body-size: {{ .Values.dapr.maxBodySize | quote }}
         {{- with .Values.worker.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
