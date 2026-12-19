@@ -426,3 +426,22 @@ and anything larger is left to client-side claim-check libraries:
    Store for a day after its item is settled. Shortening both (for example to 1 hour) cuts storage, but
    a consumer, or an HTTP sink endpoint, has less time to fetch after delivery.
    - *Recommendation:* keep 24 hours until storage cost shows up in practice.
+6. **Revise the transport limits once offload is fully implemented.** Until then, inline items have no
+   size threshold, so the limits were raised to 16 MiB to keep large inline items working (see
+   `transport-limits`, measured with `TransportLimitTests` in the server and .NET SDK integration
+   suites):
+   - **Dapr sidecar body size:** `dapr.io/max-body-size: 16Mi` on the gateway and worker (Helm
+     `dapr.maxBodySize`, default 16Mi; Dapr's own default is 4Mi). Dapr's 4Mi rejected a `QueueActor`
+     saving a tail segment over 4 MiB, because every enqueue rewrites the whole segment.
+   - **SDK gRPC receive size:** 16 MiB on the .NET SDK's own channel
+     (`DaprMQClient.MaxReceiveMessageBytes`). gRPC's 4 MB default rejected a larger `Consume`
+     delivery. Calling the gRPC API directly isn't supported, so only the SDKs need this.
+   - **Follow-up: the other four SDKs.** Go, Java, Python and TypeScript most likely still use gRPC's
+     4 MB default on their `Consume` channels, so a larger delivery would fail there. For each, add
+     the failing `Consume` test for a 5 MiB item first, then raise the receive limit to 16 MiB to
+     match.
+
+   The "16 MB gRPC message limit" quoted elsewhere in this proposal is the API server's channel to its
+   own sidecar, not a limit consumers see. Once offload caps inline items at `DAPRMQ_INLINE_MAX_BYTES`,
+   recompute the largest segment save, actor response and delivery from that threshold, the delivery
+   cap and the batch budget, and set both limits from the result, possibly back to the defaults.
