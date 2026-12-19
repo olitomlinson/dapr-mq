@@ -100,10 +100,49 @@ Large items need nothing from the producer: enqueue them like any other.
   item is dequeued, acknowledged, dropped on expiry or cancelled, and in any case a day after the item
   would have expired.
 
-Enqueue can return two extra statuses for a large item: `413` when the Binary Store refuses an object
-that big, and `507` when the store is full (gRPC: `RESOURCE_EXHAUSTED` for both). An item's JSON is never
+Enqueue can return two extra statuses for a large item: `413` when it is larger than the call
+accepts (`enqueue-stream`: `DAPRMQ_OBJECT_MAX_BYTES`, default 1 GiB) or the Binary Store refuses an
+object that big, and `507` when the store is full (gRPC: `RESOURCE_EXHAUSTED` for both). An item's JSON is never
 interpreted as a reference to stored data, whatever fields it has
 ([large-payload-offload.md](../proposals/open/large-payload-offload.md)).
+
+### Stream a payload in or out
+
+For payloads of any content type, or too large to buffer: up to `DAPRMQ_OBJECT_MAX_BYTES` (default
+1 GiB). The body is the payload; the API server streams it to or from the Binary Store, never holding
+more than `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` of it.
+
+```
+POST /queue/{queueId}/enqueue-stream
+```
+
+Enqueues one item. Its fields are headers: `Content-Type` (default `application/octet-stream`),
+`priority`, `idempotency-key`, `session-id`, `deliver-at`, `expiry-ttl-seconds`. JSON
+(`application/json`) no larger than `DAPRMQ_INLINE_MAX_BYTES` is stored inline, as with `enqueue`;
+anything else goes to the Binary Store. The response is the same as `enqueue`.
+
+```bash
+curl -X POST http://localhost:8080/queue/my-queue/enqueue-stream \
+  -H "Content-Type: video/mp4" -H "priority: 1" --data-binary @clip.mp4
+```
+
+| Status | Meaning |
+|---|---|
+| `400 Bad Request` | An `application/json` body that isn't valid JSON (checked up to the delivery cap), or a bad header |
+| `413 Payload Too Large` | The body is over `DAPRMQ_OBJECT_MAX_BYTES`. A declared `Content-Length` over it is refused before any of the body is read, so send `Expect: 100-continue` to avoid uploading it |
+| `507 Insufficient Storage` | The Binary Store is full |
+
+```
+POST /queue/{queueId}/dequeue-stream
+```
+
+Dequeues one item and returns its payload as the body, with its `Content-Type` and `Content-Length`.
+Takes the `dequeue` headers except `count`. Its fields come back as headers: `priority`, `expiry-at`,
+and in locked mode `lock-id`, `lock-expires-at` and `delivery-count` (1 on the first delivery). Other
+responses match `dequeue`: `204` empty, `423` locked, `410` lease expired, `503`, `504`.
+
+If the connection breaks part-way through the body, a locked item comes back when its lock expires; a
+plain dequeue has already removed it. Use `require-ack: true` for anything you can't afford to lose.
 
 ### Fetch a payload by claim token
 

@@ -19,6 +19,9 @@ public class PayloadStoreConfig
     /// </summary>
     public int BatchBudgetBytes { get; init; } = 12 * 1024 * 1024;
 
+    /// <summary>Largest payload any enqueue accepts, in bytes.</summary>
+    public long ObjectMaxBytes { get; init; } = 1024L * 1024 * 1024;
+
     /// <summary>What an item returned as a claim token counts against the batch budget.</summary>
     public const int ClaimTokenAllowanceBytes = 512;
 
@@ -41,6 +44,9 @@ public record DeliveredPayload(string? Json, string? ObjectClaimToken = null, lo
 
 public enum ClaimStatus { Ok, Invalid, Expired, NotFound }
 
+/// <summary>A streamed payload as stored: inline JSON, or a Blob with ItemJson empty.</summary>
+public record StoredPayload(string ItemJson, BlobRef? Blob);
+
 /// <summary>A claim token redeemed: on Ok, the payload's content (the caller disposes it), type and size.</summary>
 public record ClaimedObject(ClaimStatus Status, Stream? Content = null, string? ContentType = null, long? Size = null);
 
@@ -53,6 +59,21 @@ public interface IPayloadStore
     /// any upload fails, the blobs already uploaded are deleted and the failure is thrown.
     /// </summary>
     Task<List<EnqueueItem>> OffloadAsync(string queueId, IReadOnlyList<EnqueueItem> items, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The storage rule for a streamed payload: JSON no larger than InlineMaxBytes is returned inline;
+    /// anything else streams into the Binary Store, its deletion scheduled first for the item's expiry
+    /// plus a grace period. JSON small enough to be delivered inline is checked to be valid
+    /// (InvalidPayloadException). Over ObjectMaxBytes, throws ObjectTooLargeException and deletes what
+    /// was uploaded. Memory held is at most InlineDeliveryMaxBytes, never the whole payload.
+    /// </summary>
+    Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default);
+
+    /// <summary>Largest payload any enqueue accepts, in bytes.</summary>
+    long ObjectMaxBytes { get; }
+
+    /// <summary>The blob's content as a stream; the caller disposes it.</summary>
+    Task<Stream> OpenAsync(BlobRef blob, CancellationToken cancellationToken = default);
 
     /// <summary>The item's JSON: itemJson itself, or the blob's content. Throws ObjectNotFoundException if the blob is gone.</summary>
     Task<string> ReadAsync(string itemJson, BlobRef? blob, CancellationToken cancellationToken = default);
@@ -139,6 +160,67 @@ public partial class PayloadStore(
             result[i] = result[i] with { ItemJson = string.Empty, Blob = uploaded[i] };
         }
         return result;
+    }
+
+    public long ObjectMaxBytes => config.ObjectMaxBytes;
+
+    public Task<Stream> OpenAsync(BlobRef blob, CancellationToken cancellationToken = default) =>
+        objectStore.DownloadAsync(blob.Key, cancellationToken);
+
+    public async Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default)
+    {
+        var mediaType = NormalizeContentType(contentType);
+        var isJson = mediaType == JsonContentType;
+
+        // JSON is read up to the delivery cap: enough to store it inline, or to check that a payload
+        // buffered calls will return inline parses. Anything else is never inline, so nothing is read.
+        var prefix = isJson ? new byte[Math.Max(config.InlineMaxBytes, config.InlineDeliveryMaxBytes) + 1] : [];
+        var prefixLength = isJson ? await body.ReadAtLeastAsync(prefix, prefix.Length, throwOnEndOfStream: false, cancellationToken) : 0;
+        if (isJson && prefixLength <= config.InlineDeliveryMaxBytes)
+        {
+            try
+            {
+                using var _ = System.Text.Json.JsonDocument.Parse(prefix.AsMemory(0, prefixLength));
+            }
+            catch (System.Text.Json.JsonException ex)
+            {
+                throw new InvalidPayloadException("The body is not valid JSON", ex);
+            }
+            if (config.InlineMaxBytes > 0 && prefixLength <= config.InlineMaxBytes)
+            {
+                return new StoredPayload(Encoding.UTF8.GetString(prefix, 0, prefixLength), null);
+            }
+        }
+
+        var keyPrefix = KeyPrefix(queueId);
+        var objectId = Guid.NewGuid().ToString("N");
+        var key = $"{keyPrefix}/{objectId}";
+        // Scheduled first: a blob that exists always has a deletion coming.
+        await BlobReaping.ScheduleDeletionAsync(reaper, key, BlobReaping.DelayUntilExpiryGrace(expiryAt, time));
+
+        var content = new CappedStream(prefix, prefixLength, body, config.ObjectMaxBytes, key);
+        string stored;
+        try
+        {
+            stored = await objectStore.UploadAsync(keyPrefix, objectId, content, mediaType, cancellationToken);
+        }
+        catch
+        {
+            await DeleteAsync([new BlobRef(key, content.BytesRead, mediaType)]);
+            throw;
+        }
+        return new StoredPayload(string.Empty, new BlobRef(stored, content.BytesRead, mediaType));
+    }
+
+    /// <summary>The media type without parameters, lower-cased; application/octet-stream when none was given.</summary>
+    private static string NormalizeContentType(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType))
+        {
+            return "application/octet-stream";
+        }
+        var semicolon = contentType.IndexOf(';');
+        return (semicolon < 0 ? contentType : contentType[..semicolon]).Trim().ToLowerInvariant();
     }
 
     public async Task<DeliveredPayload> DeliverAsync(string queueId, string itemJson, BlobRef? blob, CancellationToken cancellationToken = default)

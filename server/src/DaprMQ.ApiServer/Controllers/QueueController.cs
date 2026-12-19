@@ -11,7 +11,7 @@ namespace DaprMQ.ApiServer.Controllers;
 
 [ApiController]
 [Route("queue")]
-public class QueueController : ControllerBase
+public partial class QueueController : ControllerBase
 {
     private readonly ILogger<QueueController> _logger;
     private readonly IQueueActorInvoker _actorInvoker;
@@ -304,49 +304,10 @@ public class QueueController : ControllerBase
 
             if (require_ack)
             {
-                // ExpiredMore: the turn only removed expired items. Each call is its own atomic turn.
-                DequeueLockedResponse result;
-                do
+                var (refusal, result) = await CallDequeueLockedAsync(actorId, ttl_seconds, count, allow_competing_consumers, lease_id);
+                if (refusal != null)
                 {
-                    result = await _actorInvoker.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(
-                        actorId,
-                        ActorMethodNames.DequeueLocked,
-                        new DequeueLockedRequest
-                        {
-                            TtlSeconds = ttl_seconds,
-                            Count = count,
-                            AllowCompetingConsumers = allow_competing_consumers,
-                            LeaseId = lease_id
-                        });
-                } while (result.ExpiredMore);
-
-                // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
-                DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.Message);
-
-                // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired lease-id).
-                if (result.ErrorCode == "SESSION_LEASE_EXPIRED")
-                {
-                    return StatusCode(410, new ApiErrorResponse(result.Message ?? "Session lease expired"));
-                }
-
-                if (result.ErrorCode != null)
-                {
-                    return BadRequest(new ApiErrorResponse(result.Message ?? "Invalid session lease"));
-                }
-
-                // If locked by another operation (Locked=true but no items), return 423 Locked
-                if (result.Locked && result.Items.Count == 0)
-                {
-                    return StatusCode(423, new ApiLockedResponse(
-                        result.Message,
-                        result.LockExpiresAt
-                    ));
-                }
-
-                // If queue is empty, return 204 No Content
-                if (result.IsEmpty)
-                {
-                    return NoContent();
+                    return refusal;
                 }
 
                 // A payload over the delivery cap comes back as a claim token, redeemed via
@@ -372,43 +333,10 @@ public class QueueController : ControllerBase
             }
             else
             {
-                // ExpiredMore: the turn only removed expired items. Each call is its own atomic turn.
-                DequeueResponse result;
-                do
+                var (refusal, result) = await CallDequeueAsync(actorId, count, lease_id);
+                if (refusal != null)
                 {
-                    result = await _actorInvoker.InvokeMethodAsync<DequeueRequest, DequeueResponse>(
-                        actorId,
-                        ActorMethodNames.Dequeue,
-                        new DequeueRequest { Count = count, LeaseId = lease_id });
-                } while (result.ExpiredMore);
-
-                // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
-                DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.Message);
-
-                // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired lease-id).
-                if (result.ErrorCode == "SESSION_LEASE_EXPIRED")
-                {
-                    return StatusCode(410, new ApiErrorResponse(result.Message ?? "Session lease expired"));
-                }
-
-                if (result.ErrorCode != null)
-                {
-                    return BadRequest(new ApiErrorResponse(result.Message ?? "Invalid session lease"));
-                }
-
-                // If locked by another operation, return 423 Locked
-                if (result.Locked)
-                {
-                    return StatusCode(423, new ApiLockedResponse(
-                        result.Message,
-                        result.LockExpiresAt
-                    ));
-                }
-
-                // If queue is empty, return 204 No Content
-                if (result.IsEmpty)
-                {
-                    return NoContent();
+                    return refusal;
                 }
 
                 // A payload over the delivery cap comes back as a claim token, redeemed via
@@ -481,6 +409,107 @@ public class QueueController : ControllerBase
         var objectId = blobReference.Split('/').Last();
         var extension = contentType != null && ContentTypeToExtension.TryGetValue(contentType, out var ext) ? ext : string.Empty;
         return $"{objectId}{extension}";
+    }
+
+    /// <summary>
+    /// Calls DequeueLocked, retrying while the actor only removed expired items, and maps every outcome
+    /// that isn't a delivery (failure, lease rejection, locked, empty) to its response. Shared by dequeue
+    /// and dequeue-stream.
+    /// </summary>
+    private async Task<(IActionResult? Refusal, DequeueLockedResponse Result)> CallDequeueLockedAsync(
+        ActorId actorId, int ttl_seconds, int count, bool allow_competing_consumers, string? lease_id)
+    {
+        // ExpiredMore: the turn only removed expired items. Each call is its own atomic turn.
+        DequeueLockedResponse result;
+        do
+        {
+            result = await _actorInvoker.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(
+                actorId,
+                ActorMethodNames.DequeueLocked,
+                new DequeueLockedRequest
+                {
+                    TtlSeconds = ttl_seconds,
+                    Count = count,
+                    AllowCompetingConsumers = allow_competing_consumers,
+                    LeaseId = lease_id
+                });
+        } while (result.ExpiredMore);
+
+        // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
+        DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.Message);
+
+        // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired lease-id).
+        if (result.ErrorCode == "SESSION_LEASE_EXPIRED")
+        {
+            return (StatusCode(410, new ApiErrorResponse(result.Message ?? "Session lease expired")), result);
+        }
+
+        if (result.ErrorCode != null)
+        {
+            return (BadRequest(new ApiErrorResponse(result.Message ?? "Invalid session lease")), result);
+        }
+
+        // If locked by another operation (Locked=true but no items), return 423 Locked
+        if (result.Locked && result.Items.Count == 0)
+        {
+            return (StatusCode(423, new ApiLockedResponse(
+                result.Message,
+                result.LockExpiresAt
+            )), result);
+        }
+
+        // If queue is empty, return 204 No Content
+        if (result.IsEmpty)
+        {
+            return (NoContent(), result);
+        }
+
+        return (null, result);
+    }
+
+    /// <summary>Calls Dequeue the same way; see CallDequeueLockedAsync.</summary>
+    private async Task<(IActionResult? Refusal, DequeueResponse Result)> CallDequeueAsync(ActorId actorId, int count, string? lease_id)
+    {
+        // ExpiredMore: the turn only removed expired items. Each call is its own atomic turn.
+        DequeueResponse result;
+        do
+        {
+            result = await _actorInvoker.InvokeMethodAsync<DequeueRequest, DequeueResponse>(
+                actorId,
+                ActorMethodNames.Dequeue,
+                new DequeueRequest { Count = count, LeaseId = lease_id });
+        } while (result.ExpiredMore);
+
+        // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
+        DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.Message);
+
+        // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired lease-id).
+        if (result.ErrorCode == "SESSION_LEASE_EXPIRED")
+        {
+            return (StatusCode(410, new ApiErrorResponse(result.Message ?? "Session lease expired")), result);
+        }
+
+        if (result.ErrorCode != null)
+        {
+            return (BadRequest(new ApiErrorResponse(result.Message ?? "Invalid session lease")), result);
+        }
+
+        // If locked by another operation, return 423 Locked
+        if (result.Locked)
+        {
+            return (StatusCode(423, new ApiLockedResponse(
+                result.Message,
+                result.LockExpiresAt
+            )), result);
+        }
+
+        // If queue is empty, return 204 No Content
+        if (result.IsEmpty)
+        {
+            return (NoContent(), result);
+        }
+
+        return (null, result);
     }
 
     /// <summary>The item as JSON, or null when it comes back as a claim token.</summary>

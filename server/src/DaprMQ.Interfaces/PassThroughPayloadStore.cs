@@ -18,5 +18,13 @@ public sealed class PassThroughPayloadStore : IPayloadStore
     public Task<ClaimedObject> OpenClaimAsync(string token, CancellationToken cancellationToken = default) =>
         Task.FromResult(new ClaimedObject(ClaimStatus.Invalid));
 
+    public Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("No Binary Store is configured");
+
+    public long ObjectMaxBytes => 0;
+
+    public Task<Stream> OpenAsync(BlobRef blob, CancellationToken cancellationToken = default) =>
+        throw new ObjectNotFoundException(blob.Key);
+
     public Task DeleteAsync(IEnumerable<BlobRef?> blobs) => Task.CompletedTask;
 }

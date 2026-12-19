@@ -128,7 +128,7 @@ public BlobRef? Blob { get; init; }     // set only by the API server
 |---|---|---|
 | `DAPRMQ_INLINE_MAX_BYTES` | 64 KiB | Largest JSON payload stored inline. Larger ones go to the Binary Store. |
 | `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` | 4 MiB | Largest payload a buffered call returns inline. Must be at least the storage threshold. |
-| `DAPRMQ_OBJECT_MAX_BYTES` | 100 MiB | Largest payload accepted by any enqueue call. |
+| `DAPRMQ_OBJECT_MAX_BYTES` | 1 GiB | Largest payload accepted by any enqueue call. |
 
 Helm: `blobStore.inlineMaxBytes`, `blobStore.inlineDeliveryMaxBytes`, `blobStore.objectMaxBytes`.
 
@@ -411,8 +411,9 @@ Each phase ships on its own, leaves `main` releasable, and runs `./build-and-tes
      the token (queue id and size included); `QueueActor` no longer signs anything. HTTP items over the
      cap omit `item` and carry `objectClaimToken`, `payloadSize` and `contentType` beside the metadata.
      `GetObject` maps an expired token to `FAILED_PRECONDITION` (HTTP 410). The batch budget counts an
-     item returned as a token as 512 bytes. `DAPRMQ_OBJECT_MAX_BYTES` is not enforced yet: an upload
-     over the Binary Store's own limit gets 413.
+     item returned as a token as 512 bytes. `DAPRMQ_OBJECT_MAX_BYTES` is not enforced on buffered enqueue: no
+     Binary Store size limit is configured, so its bound is the transport's (Kestrel's 30,000,000-byte
+     request body default on HTTP, the 4 MB default receive limit on gRPC `Enqueue`).
 
    In full: `Blob` on the item, lock, topic and
    scheduled models, carried through every move; signing, reaping and the admin console read only
@@ -422,6 +423,14 @@ Each phase ships on its own, leaves `main` releasable, and runs `./build-and-tes
    fixes the gRPC gap in [Context](#context)), `GetObject`, orphan handling and `DeduplicatedIndexes`.
    No SDK changes: payloads up to the delivery cap behave as they do today.
 3. **HTTP streaming.** `enqueue-stream` and `dequeue-stream`.
+   As built: `DAPRMQ_OBJECT_MAX_BYTES` (default 1 GiB, Helm `blobStore.objectMaxBytes`) is enforced
+   on `enqueue-stream`: a declared `Content-Length` over it gets 413 before the body is read, and the
+   upload stream counts bytes and fails past it, deleting the partial blob. `enqueue-stream` raises
+   Kestrel's per-request body limit to the cap. An `application/json` body up to the delivery cap is
+   read into memory and parsed (400 if invalid), so a buffered dequeue never returns JSON that isn't;
+   a larger one is stored unchecked. The `prefix` header is not accepted. `dequeue-stream` also sends
+   `expiry-at`; `delivery-count` is only sent in locked mode, as plain dequeue items don't carry it.
+   A 1 GiB round trip is covered by an integration test.
 4. **gRPC streaming.** `EnqueueStream` and `DequeueStream`.
 5. **SDKs.** All five get `enqueueStream`/`dequeueStream`, a claim-token fetch for buffered dequeue,
    and a lazy payload stream in `Consume` and `ConsumeSession` handlers.
