@@ -47,6 +47,12 @@ public record EnqueueItem
     /// dead-letter period. Null on an item that was never dead-lettered.
     /// </summary>
     public int? OriginalExpiryTtlSeconds { get; init; }
+
+    /// <summary>
+    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
+    /// </summary>
+    public BlobRef? Blob { get; init; }
 }
 
 /// <summary>
@@ -214,6 +220,12 @@ public record EnqueueResponse
     /// the request's item count.
     /// </summary>
     public int ItemsDeduplicated { get; init; } = 0;
+
+    /// <summary>
+    /// Request indexes of the items counted in ItemsDeduplicated, so the API server can delete
+    /// the blobs it uploaded for them.
+    /// </summary>
+    public List<int> DeduplicatedIndexes { get; init; } = new();
 }
 
 /// <summary>
@@ -281,13 +293,19 @@ public record DequeueItem
     public required int Priority { get; init; }
 
     /// <summary>
+    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
+    /// </summary>
+    public BlobRef? Blob { get; init; }
+
+    /// <summary>
     /// If the item's payload was offloaded to an object store, an opaque claim token to fetch it
     /// via the object download endpoint. Null for normal inline items. Never a raw BlobReference.
     /// </summary>
     public string? ObjectClaimToken { get; init; }
 
     /// <summary>
-    /// Content type recorded at enqueue-object time, if this item is a blob reference. Null for
+    /// Content type of the offloaded payload, if this item has one. Null for
     /// normal inline items or if no content type was supplied.
     /// </summary>
     public string? BlobContentType { get; init; }
@@ -379,13 +397,19 @@ public record DequeueLockedItem
     public required double LockExpiresAt { get; init; }
 
     /// <summary>
+    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
+    /// </summary>
+    public BlobRef? Blob { get; init; }
+
+    /// <summary>
     /// If the item's payload was offloaded to an object store, an opaque claim token to fetch it
     /// via the object download endpoint. Null for normal inline items. Never a raw BlobReference.
     /// </summary>
     public string? ObjectClaimToken { get; init; }
 
     /// <summary>
-    /// Content type recorded at enqueue-object time, if this item is a blob reference. Null for
+    /// Content type of the offloaded payload, if this item has one. Null for
     /// normal inline items or if no content type was supplied. Also embedded inside the claim
     /// token itself, but surfaced here too so callers don't need to decode the token to know it.
     /// </summary>

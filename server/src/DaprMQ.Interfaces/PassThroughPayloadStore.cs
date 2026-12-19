@@ -1,0 +1,16 @@
+
+namespace DaprMQ.Interfaces;
+
+/// <summary>Never offloads; reads only inline JSON. The default where no Binary Store is wired in.</summary>
+public sealed class PassThroughPayloadStore : IPayloadStore
+{
+    public static readonly PassThroughPayloadStore Instance = new();
+
+    public Task<List<EnqueueItem>> OffloadAsync(string queueId, IReadOnlyList<EnqueueItem> items, CancellationToken cancellationToken = default) =>
+        Task.FromResult(items.ToList());
+
+    public Task<string> ReadAsync(string itemJson, BlobRef? blob, CancellationToken cancellationToken = default) =>
+        blob == null ? Task.FromResult(itemJson) : throw new ObjectNotFoundException(blob.Key);
+
+    public Task DeleteAsync(IEnumerable<BlobRef?> blobs) => Task.CompletedTask;
+}

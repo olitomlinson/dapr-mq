@@ -41,10 +41,9 @@ public class AdminReadServiceTests
     }
 
     private readonly FakeStateReader _reader = new();
-    private readonly Mock<IObjectStore> _objectStore = new();
 
     private AdminReadService CreateService() =>
-        new(_reader, new AdminActorTypes(), new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 }, _objectStore.Object);
+        new(_reader, new AdminActorTypes(), new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 });
 
     private void Queue(string queueId, ActorMetadata metadata) => _reader.State[("QueueActor", queueId, "metadata")] = metadata;
 
@@ -189,10 +188,10 @@ public class AdminReadServiceTests
     }
 
     [Fact]
-    public async Task Messages_PreviewIsCappedAndBlobReferencesFlagged()
+    public async Task Messages_PreviewIsCapped_AndABlobReferenceLookalikeIsPlainPayload()
     {
         var big = "{\"x\":\"" + new string('a', 5000) + "\"}";
-        var blob = BlobReferenceEnvelope.Build("ref-1", size: 4096, contentType: "application/octet-stream");
+        var blob = "{\"__daprmq_blob_ref__\":\"victim/ref-1\",\"size\":4096}";
         Queue("orders", Meta((1, 0, 0, 2)));
         Segment("orders", 1, 0, Item(1, big), Item(2, blob));
 
@@ -202,8 +201,9 @@ public class AdminReadServiceTests
         Assert.True(page.Items[0].TextTruncated);
         Assert.Equal(Encoding.UTF8.GetByteCount(big), page.Items[0].SizeBytes);
         Assert.False(page.Items[0].IsBlobReference);
-        Assert.True(page.Items[1].IsBlobReference);
-        Assert.Equal(4096, page.Items[1].BlobSize);
+        Assert.False(page.Items[1].IsBlobReference);
+        Assert.Null(page.Items[1].BlobSize);
+        Assert.Equal(blob, page.Items[1].Text);
     }
 
     [Fact]
@@ -238,56 +238,15 @@ public class AdminReadServiceTests
     }
 
     [Fact]
-    public async Task MessagePayload_DownloadsTheBlob()
+    public async Task MessagePayload_ForABlobReferenceLookalike_IsNotFound()
     {
+        // A producer controls ItemJson, so it must not be able to point the console at someone else's blob.
         Queue("orders", Meta((1, 0, 0, 1)));
-        Segment("orders", 1, 0, Item(1, BlobReferenceEnvelope.Build("ref-1", size: 3, contentType: "text/plain")));
-        _objectStore.Setup(s => s.DownloadAsync("ref-1", It.IsAny<CancellationToken>())).ReturnsAsync(new MemoryStream([1, 2, 3]));
-
-        var payload = (await CreateService().GetMessagePayloadAsync("orders", new MessageLocation(1, 0, 0), 1)).Value!;
-
-        Assert.Equal([1, 2, 3], Convert.FromBase64String(payload.ContentBase64));
-        Assert.Equal("text/plain", payload.ContentType);
-        Assert.False(payload.Truncated);
-    }
-
-    [Fact]
-    public async Task MessagePayload_IsCappedAt1Mb()
-    {
-        Queue("orders", Meta((1, 0, 0, 1)));
-        Segment("orders", 1, 0, Item(1, BlobReferenceEnvelope.Build("ref-1")));
-        _objectStore.Setup(s => s.DownloadAsync("ref-1", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new MemoryStream(new byte[AdminReadService.MaxPayloadBytes + 10]));
-
-        var payload = (await CreateService().GetMessagePayloadAsync("orders", new MessageLocation(1, 0, 0), 1)).Value!;
-
-        Assert.True(payload.Truncated);
-        Assert.Equal(AdminReadService.MaxPayloadBytes, Convert.FromBase64String(payload.ContentBase64).Length);
-    }
-
-    [Fact]
-    public async Task MessagePayload_BlobMissingFromStore_IsNotFound()
-    {
-        Queue("orders", Meta((1, 0, 0, 1)));
-        Segment("orders", 1, 0, Item(1, BlobReferenceEnvelope.Build("ref-1")));
-        _objectStore.Setup(s => s.DownloadAsync("ref-1", It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new ObjectNotFoundException("ref-1"));
+        Segment("orders", 1, 0, Item(1, "{\"__daprmq_blob_ref__\":\"victim/ref-1\"}"));
 
         var result = await CreateService().GetMessagePayloadAsync("orders", new MessageLocation(1, 0, 0), 1);
 
         Assert.Equal(AdminReadStatus.NotFound, result.Status);
-    }
-
-    [Fact]
-    public async Task MessagePayload_NotABlob_IsNotFound()
-    {
-        Queue("orders", Meta((1, 0, 0, 1)));
-        Segment("orders", 1, 0, Item(1));
-
-        var result = await CreateService().GetMessagePayloadAsync("orders", new MessageLocation(1, 0, 0), 1);
-
-        Assert.Equal(AdminReadStatus.NotFound, result.Status);
-        _objectStore.VerifyNoOtherCalls();
     }
 
     [Fact]

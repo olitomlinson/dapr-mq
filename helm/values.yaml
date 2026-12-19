@@ -23,6 +23,11 @@ dapr:
   # Dapr sidecar log level
   logLevel: "info"
 
+  # Largest request or response body the gateway and worker sidecars accept (dapr.io/max-body-size).
+  # Dapr's 4Mi default rejects a QueueActor saving a tail segment over 4Mi, which a queue of large
+  # items reaches. Revisit once large payloads are offloaded (proposals/open/large-payload-offload.md).
+  maxBodySize: "16Mi"
+
   # REQUIRED: Name of the Dapr state store Component CR deployed in your namespace
   # Multiple installations can share the same state store (actor isolation by app-id)
   # No default value - must be explicitly set during installation
@@ -166,9 +171,9 @@ blobStore:
   # Name of the Dapr Binary Store Component used for object storage.
   storeName: "daprmq-blobstore"
 
-  # Largest object accepted by POST /queue/{id}/enqueue-object, in bytes. Bodies stream to the store,
-  # so this is not bounded by the sidecar's max body size.
-  maxObjectBytes: 104857600
+  # Largest item JSON, in bytes, kept inline in actor state; anything larger is stored in the Binary
+  # Store and read back on delivery. 0 turns offload off. See proposals/open/large-payload-offload.md.
+  inlineMaxBytes: 65536
 
   # HMAC signing key for ObjectClaimTokens (opaque tokens issued in place of raw blob references
   # when large-object items are dequeued). Must be set explicitly for any non-dev deployment - the

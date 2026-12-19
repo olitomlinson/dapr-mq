@@ -30,8 +30,12 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
     internal const string StateKey = "sink-state";
     private const string ReminderName = "sink-poll";
 
-    public HttpSinkActor(ActorHost host, IQueueActorInvoker actorInvoker, IHttpClientFactory httpClientFactory, ICatalogRegistrar catalogRegistrar) : base(host)
+    private readonly IPayloadStore _payloads;
+
+    public HttpSinkActor(ActorHost host, IQueueActorInvoker actorInvoker, IHttpClientFactory httpClientFactory, ICatalogRegistrar catalogRegistrar,
+        IPayloadStore? payloads = null) : base(host)
     {
+        _payloads = payloads ?? PassThroughPayloadStore.Instance;
         _queueActorInvoker = actorInvoker ?? throw new ArgumentNullException(nameof(actorInvoker));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _catalogRegistrar = catalogRegistrar ?? throw new ArgumentNullException(nameof(catalogRegistrar));
@@ -184,12 +188,19 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
             // GET /object/{token} while the token remains valid.
             //TODO : I don't love this as its not fully type safe, must refactor
 
-            var result = dequeueResult.Items.Select(item =>
+            // An offloaded payload (phase 2a) is read back and sent inline; a missing blob fails the poll.
+            var payloads = new List<string>(dequeueResult.Items.Count);
+            foreach (var item in dequeueResult.Items)
+            {
+                payloads.Add(await _payloads.ReadAsync(item.ItemJson, item.Blob));
+            }
+
+            var result = dequeueResult.Items.Select((item, i) =>
                         new
                         {
                             item = item.ObjectClaimToken != null
                                 ? (object)new { objectClaimToken = item.ObjectClaimToken, contentType = item.BlobContentType }
-                                : JsonDocument.Parse(item.ItemJson).RootElement,
+                                : JsonDocument.Parse(payloads[i]).RootElement,
                             item.Priority,
                             item.LockId,
                             item.LockExpiresAt,

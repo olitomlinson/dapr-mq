@@ -42,7 +42,6 @@ public class QueueControllerScheduleTests
             Mock.Of<IHttpSinkActorInvoker>(),
             Mock.Of<Dapr.Actors.Client.IActorProxyFactory>(),
             Mock.Of<IObjectStore>(),
-            new ObjectStoreConfig { StoreName = "daprmq-blobstore", MaxObjectBytes = 1024 },
             new ObjectClaimTokenIssuer(new ObjectClaimTokenConfig
             {
                 SigningKey = "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray(),
@@ -52,7 +51,7 @@ public class QueueControllerScheduleTests
             new BlobReapConfig { BackstopSeconds = 86400, PostDownloadSeconds = 86400 },
             Mock.Of<ISessionCoordinatorActorInvoker>(),
             new MessageExpiryStamper(new ExpiryConfig(), new FakeTimeProvider(Now)),
-            _schedule.Object);
+            _schedule.Object, PassThroughPayloadStore.Instance);
 
     private static ApiEnqueueItem Item(int id, DateTimeOffset? deliverAt = null, string? sessionId = null, int? expiryTtlSeconds = null) =>
         new(JsonSerializer.SerializeToElement(new { id }), SessionId: sessionId, ExpiryTtlSeconds: expiryTtlSeconds, DeliverAt: deliverAt);

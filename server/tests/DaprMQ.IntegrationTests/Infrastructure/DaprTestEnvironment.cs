@@ -225,7 +225,8 @@ public class DaprTestEnvironment : IAsyncLifetime
         var componentsPath = Path.GetFullPath(Path.Combine(testProjectRoot, "dapr-components"));
         _componentsPath = componentsPath;
         // Kept apart from dapr-components, which the SDK integration stacks share and which run no Azurite.
-        // Projects reusing this environment without a dapr-blobstore folder (the .NET SDK tests) skip it.
+        // A project reusing this environment without a dapr-blobstore folder runs without a Binary Store, so
+        // items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue there.
         _blobStoreComponentsPath = Path.GetFullPath(Path.Combine(testProjectRoot, "dapr-blobstore"));
 
         var apiRole = topology.IsSplit ? ReplicaRole.Gateway : ReplicaRole.Combined;
@@ -321,7 +322,6 @@ public class DaprTestEnvironment : IAsyncLifetime
             .WithEnvironment("DAPRMQ_BLOB_REAP_POST_DOWNLOAD_SECONDS", "30")
             // Small enough that LargeObjectTests can exceed it quickly, large enough to prove bodies
             // past daprd's 16Mi max body size stream through
-            .WithEnvironment("DAPRMQ_OBJECT_MAX_BYTES", (32 * 1024 * 1024).ToString())
             // Lets MessageExpiryTests use a time to live short enough to expire within a test
             .WithEnvironment("DAPRMQ_MIN_EXPIRY_TTL_SECONDS", "1");
 
@@ -367,6 +367,8 @@ public class DaprTestEnvironment : IAsyncLifetime
             "--resources-path", "/tmp/dapr-components",
             .. (withBlobStore ? new[] { "--resources-path", "/tmp/dapr-blobstore" } : []),
             "--config", "/tmp/dapr-components/config.yml",
+            // As Helm sets it (dapr.maxBodySize): Dapr's 4Mi default rejects a QueueActor's segment save.
+            "--max-body-size", "16Mi",
             "--log-level", "info",
         ];
         var daprSidecarBuilder = new ContainerBuilder()

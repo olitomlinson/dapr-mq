@@ -154,8 +154,8 @@ public partial class ScheduleActor
     {
         BeginTurn();
         var metadata = await RecoverLostReminderAsync(await GetMetadataAsync());
-        string? cancelledJson = null;
         bool found = false;
+        BlobRef? cancelledBlob = null;
 
         if (ScheduleId.TryParse(request.ScheduleId, out var id)
             && await HourMapAsync(id.Second / 3600) is { } map
@@ -167,7 +167,7 @@ public partial class ScheduleActor
                 e => e.ScheduleId == request.ScheduleId && !e.Cancelled,
                 e =>
                 {
-                    cancelledJson = e.Item?.ItemJson;
+                    cancelledBlob = e.Item?.Blob;
                     return e with { Item = null, Cancelled = true };
                 });
         }
@@ -182,9 +182,6 @@ public partial class ScheduleActor
             return new CancelScheduledResponse { Success = false, ErrorCode = "SCHEDULE_NOT_FOUND", ErrorMessage = "Scheduled item not found" };
         }
 
-        // Otherwise a cancelled object's blob would stay in the store forever.
-        await BlobReaping.ScheduleIfNeededAsync(_blobReaperInvoker, _blobReapConfig, cancelledJson, Logger);
-
         metadata = metadata with { Count = metadata.Count - 1 };
         if (metadata.Count == 0)
         {
@@ -195,6 +192,20 @@ public partial class ScheduleActor
             await SetMetadataAsync(metadata);
         }
         await StateManager.SaveStateAsync();
+
+        // After the commit, so a failed cancel never loses a blob its item still needs. Best-effort:
+        // the deletion the API server scheduled for the item's expiry still stands.
+        if (cancelledBlob != null)
+        {
+            try
+            {
+                await BlobReaping.ScheduleDeletionAsync(_blobReaper, cancelledBlob.Key, _blobReapConfig.BackstopSeconds);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Failed to schedule deletion of blob {BlobKey}; it is deleted at its expiry instead", cancelledBlob.Key);
+            }
+        }
         return new CancelScheduledResponse { Success = true };
     }
 }

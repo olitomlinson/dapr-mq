@@ -38,12 +38,11 @@ public class QueueControllerSessionTests
             _mockHttpSinkActorInvoker.Object,
             _mockActorProxyFactory.Object,
             _mockObjectStore.Object,
-            new ObjectStoreConfig { StoreName = "daprmq-blobstore", MaxObjectBytes = 1024 },
             _objectClaimTokenIssuer,
             _mockBlobReaperActorInvoker.Object,
             _blobReapConfig,
             (sessionCoordinatorActorInvoker ?? new Mock<ISessionCoordinatorActorInvoker>().Object),
-            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>());
+            new MessageExpiryStamper(new ExpiryConfig(), TimeProvider.System), Mock.Of<IScheduleActorInvoker>(), PassThroughPayloadStore.Instance);
 
     // ---- AcceptSession ----
 

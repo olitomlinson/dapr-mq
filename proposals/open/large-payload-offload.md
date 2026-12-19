@@ -46,7 +46,8 @@ There are also two gaps in the existing object path:
   access boundary to cross yet, but the hole opens as soon as there is one.
 
 The second gap belongs to `enqueue-object`, which this proposal removes. The third is fixed in phase
-1, by moving the blob reference out of the payload ([The blob reference](#the-blob-reference)). The
+1, by never reading an item's JSON as a blob reference. Phase 2 then keeps the reference out of the
+payload ([The blob reference](#the-blob-reference)). The
 first is fixed in phase 2, when every buffered path returns a claim token.
 
 ## Proposal
@@ -66,21 +67,30 @@ first is fixed in phase 2, when every buffered path returns a claim token.
     ([Delivery: signed claim tokens](#delivery-signed-claim-tokens)).
 
 `QueueActor` stores and moves each item's blob reference alongside its payload. All upload, download,
-read-back and token signing happens in the API server (and in `HttpSinkActor` for HTTP sinks).
+and read-back happens in the API server (and in `HttpSinkActor` for HTTP sinks). Claim tokens are
+signed where they are today, in `QueueActor` ([QueueActor.cs:1520](../../server/src/DaprMQ/QueueActor.cs#L1520)),
+which already knows the queue id that phase 2 adds to the token.
 
 ### What changes first
 
-Pre-v1, so no alias and no migration. Object items already stored in a deployment become unreadable.
+Pre-v1, so no alias and no migration. An object item already stored in a deployment keeps the old
+marker in its `ItemJson`. After phase 1 it's delivered as ordinary JSON, so its blob key is visible to
+the consumer, and its blob is never reaped. Operators who care can drain or purge those queues before
+upgrading.
 
 - `POST /queue/{id}/enqueue-object` and its config are removed. `enqueue-stream` replaces it in
   phase 3.
-- The blob reference moves out of `ItemJson` into its own field, and `BlobReferenceEnvelope`'s
-  in-payload marker is removed.
+- Nothing reads `ItemJson` for the `__daprmq_blob_ref__` marker any more: `QueueActor` signs no token
+  and schedules no reap from it, `ScheduleActor` reaps nothing on cancel, and the admin console never
+  treats an item as offloaded. So `QueueActor` and `ScheduleActor` lose their reaper and token
+  dependencies, and `AdminReadService` its object store.
 - Until phase 2, nothing creates blob references, so every item is inline and no claim token is
-  issued.
+  issued. `Blob` is added in phase 2, with the offload that sets it, rather than as a field nothing
+  sets.
 
 Kept: `IObjectStore`, `BlobReaperActor`, the Binary Store component, `ObjectClaimToken` and
-`IObjectClaimTokenIssuer`, `GET /object/{token}`, and `BlobReapConfig`.
+`IObjectClaimTokenIssuer`, `GET /object/{token}`, `BlobReapConfig`, and the admin and dequeue response
+fields for offloaded payloads.
 
 ### The blob reference
 
@@ -101,6 +111,12 @@ public BlobRef? Blob { get; init; }     // set only by the API server
   tokens and schedules reaps only for items with `Blob` set.
 - **Every move carries `Blob` with the item:** segments, locks, nack, lock expiry, session restore,
   dead-lettering, `ScheduleActor` and topic fan-out.
+- **The admin console reads `Blob` too.** `AdminReadService` decides whether an item is offloaded,
+  shows its size and content type, and downloads its payload for the console
+  ([AdminReadService.cs:369](../../server/src/DaprMQ/AdminReadService.cs#L369)), all from `Blob`.
+  Today it parses `ItemJson`, so the console can be pointed at any blob as well.
+- **`ScheduleActor` reaps from `Blob`** when a scheduled item is cancelled
+  ([ScheduleActor.Delivery.cs:186](../../server/src/DaprMQ/ScheduleActor.Delivery.cs#L186)).
 - **There is no `kind`.** Delivery depends only on the consumer's call, `ContentType` and `Size`, so
   the reference doesn't need to record how the payload arrived.
 - **The reference never leaves the server.** A consumer sees the payload, or a claim token for it.
@@ -374,13 +390,28 @@ Each phase writes its own tests first, outside-in.
 
 Each phase ships on its own, leaves `main` releasable, and runs `./build-and-test.sh` before merge.
 
-1. **Remove `enqueue-object` and move the blob reference out of the payload.** Remove the endpoint,
-   its config, tests and docs. Add `Blob` to the item, lock, topic and scheduled models, and remove
-   `BlobReferenceEnvelope`'s in-payload marker. The actor reads only `Blob` when deciding to sign a
-   token or schedule a reap. Claim tokens, `GET /object/{token}` and reaping stay. This closes the
-   blob leak on a failed `enqueue-object` and the forged-reference hole. Test first: a forged
-   reference gets no token and causes no reap.
-2. **Transparent offload and claim tokens on every path.** The storage threshold on
+1. **Remove `enqueue-object` and stop reading blob references from `ItemJson`.** Remove the endpoint,
+   `DAPRMQ_OBJECT_MAX_BYTES`, their tests and docs. Remove every place that parses `ItemJson` for the
+   marker ([What changes first](#what-changes-first)). Claim tokens, `GET /object/{token}` and
+   `BlobReaperActor` stay. This closes the blob leak on a failed `enqueue-object` and the
+   forged-reference hole. Test first: a forged reference is delivered as ordinary JSON with no token,
+   and acknowledging it leaves the real blob in place.
+2. **Transparent offload and claim tokens on every path.** Shipped as two PRs:
+   - **2a:** `Blob` carried through every move, offload on enqueue, read-back inline on every
+     delivery path, orphan handling, `DeduplicatedIndexes`, reaping from `Blob`, and deletion scheduled
+     before upload (open question 3). Every payload still comes back inline, as today.
+     As built: dead-lettering moves the blob's deletion to the dead-letter expiry plus 24h with
+     `PostponeDeletion`, which only moves it later, so a dead-letter enqueue that fails can't shorten
+     the life of a blob the original queue still holds. Settlement schedules the reap after the actor's
+     turn commits, not before. Every deployment and test stack that enqueues items over
+     `DAPRMQ_INLINE_MAX_BYTES` now needs the Binary Store component; the .NET SDK integration tests
+     gained one.
+   - **2b:** the delivery cap, claim tokens on every path, gRPC `GetObject`, the batch budget (open
+     question 4), and the admin console.
+
+   In full: `Blob` on the item, lock, topic and
+   scheduled models, carried through every move; signing, reaping and the admin console read only
+   `Blob`. The storage threshold on
    `enqueue`/`Enqueue`, read-back on every buffered path, the delivery cap, the queue id in the token,
    claim tokens on gRPC `Dequeue`/`DequeueLocked` and on the `Consume`/`ConsumeSession` frames (which
    fixes the gRPC gap in [Context](#context)), `GetObject`, orphan handling and `DeduplicatedIndexes`.
@@ -419,10 +450,40 @@ and anything larger is left to client-side claim-check libraries:
      question 2: schedule deletion at expiry plus grace before uploading. That closes the leak for
      everything, at the cost of keeping each blob until its message expires, rather than reaping it
      after settlement. Decide before phase 2 whether to apply it to queues too.
+   - *Decided (2026-12-19):* before uploading, the API server schedules the blob's deletion at the
+     message's expiry plus 24 hours. Settlement still schedules it as today, and because
+     `BlobReaperActor.ScheduleDeletion` re-registers one reminder per blob, the later call replaces
+     the earlier one. A blob whose item never commits is deleted when its message would have expired,
+     and a settled blob still goes `BlobReapConfig`'s delay after settlement. Costs one reaper call per
+     offloaded item.
 4. **Batch size against transport limits.** A buffered dequeue with `count` > 1 can return up to
    `count` × `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`. Should the server stop a batch early when the next
    item would pass a total response budget, as it does for expired-item sweeps (`ExpiredMore`)?
+   - *Decided (2026-12-19):* yes. The actor stops adding items to a buffered dequeue when the next
+     one would push the response past 12 MiB, and always returns at least one item. It counts inline
+     `ItemJson` bytes, and a small allowance for an item returned as a claim token. The caller gets
+     fewer items than it asked for, so no new flag or code is needed. 12 MiB sits under the 16 MiB
+     sidecar and SDK limits (open question 6).
 5. **Token lifetime and reap delay.** Both default to 24 hours, so a large blob stays in the Binary
    Store for a day after its item is settled. Shortening both (for example to 1 hour) cuts storage, but
    a consumer, or an HTTP sink endpoint, has less time to fetch after delivery.
    - *Recommendation:* keep 24 hours until storage cost shows up in practice.
+6. **Revise the transport limits once offload is fully implemented.** Until then, inline items have no
+   size threshold, so the limits were raised to 16 MiB to keep large inline items working (see
+   `transport-limits`, measured with `TransportLimitTests` in the server and .NET SDK integration
+   suites):
+   - **Dapr sidecar body size:** `dapr.io/max-body-size: 16Mi` on the gateway and worker (Helm
+     `dapr.maxBodySize`, default 16Mi; Dapr's own default is 4Mi). Dapr's 4Mi rejected a `QueueActor`
+     saving a tail segment over 4 MiB, because every enqueue rewrites the whole segment.
+   - **SDK gRPC receive size:** 16 MiB on the .NET SDK's own channel
+     (`DaprMQClient.MaxReceiveMessageBytes`). gRPC's 4 MB default rejected a larger `Consume`
+     delivery. Calling the gRPC API directly isn't supported, so only the SDKs need this.
+   - **Follow-up: the other four SDKs.** Go, Java, Python and TypeScript most likely still use gRPC's
+     4 MB default on their `Consume` channels, so a larger delivery would fail there. For each, add
+     the failing `Consume` test for a 5 MiB item first, then raise the receive limit to 16 MiB to
+     match.
+
+   The "16 MB gRPC message limit" quoted elsewhere in this proposal is the API server's channel to its
+   own sidecar, not a limit consumers see. Once offload caps inline items at `DAPRMQ_INLINE_MAX_BYTES`,
+   recompute the largest segment save, actor response and delivery from that threshold, the delivery
+   cap and the batch budget, and set both limits from the result, possibly back to the defaults.

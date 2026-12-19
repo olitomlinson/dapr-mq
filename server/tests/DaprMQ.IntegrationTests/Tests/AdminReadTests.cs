@@ -177,24 +177,4 @@ public class AdminReadTests(DaprTestFixture fixture)
         Assert.All(detail.Subscribers, s => Assert.Equal($"{topicId}-sub-{s.SubscriberId}", s.QueueId));
         Assert.All(detail.Subscribers, s => Assert.Equal(0, s.Lag));
     }
-
-    [Fact]
-    public async Task BlobMessage_PayloadLoadsOnRequest()
-    {
-        var queueId = $"admin-blob-{Guid.NewGuid():N}";
-        var content = new byte[4096];
-        new Random(7).NextBytes(content);
-        var enqueue = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/enqueue-object") { Content = new ByteArrayContent(content) };
-        (await fixture.ApiClient.SendAsync(enqueue)).EnsureSuccessStatusCode();
-
-        var page = await GetOkAsync<AdminMessagePage>($"queues/{queueId}/messages");
-        var message = Assert.Single(page.Items);
-        Assert.True(message.IsBlobReference);
-
-        var payload = await GetOkAsync<AdminPayload>(
-            $"queues/{queueId}/messages/{Uri.EscapeDataString(message.Location)}/payload?sequence={message.Sequence}");
-
-        Assert.Equal(content, Convert.FromBase64String(payload.ContentBase64));
-        Assert.False(payload.Truncated);
-    }
 }

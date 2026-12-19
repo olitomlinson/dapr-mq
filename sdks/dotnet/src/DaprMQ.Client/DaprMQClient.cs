@@ -69,11 +69,20 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
     }
 
     /// <summary>
+    /// Largest gRPC message the client's own channel accepts, matching the server's Dapr sidecars
+    /// (Helm <c>dapr.maxBodySize</c>). gRPC's 4 MB default would reject a larger delivery on a Consume
+    /// stream. A caller passing its own GrpcChannel should set <c>MaxReceiveMessageSize</c> to this.
+    /// </summary>
+    public const int MaxReceiveMessageBytes = 16 * 1024 * 1024;
+
+    /// <summary>
     /// Convenience constructor that builds both the HttpClient and GrpcChannel internally.
     /// Disposed by this instance's DisposeAsync.
     /// </summary>
     public DaprMQClient(DaprMQClientOptions options)
-        : this(new HttpClient { BaseAddress = options.HttpBaseAddress }, GrpcChannel.ForAddress(options.GrpcAddress), options.Retry)
+        : this(new HttpClient { BaseAddress = options.HttpBaseAddress },
+            GrpcChannel.ForAddress(options.GrpcAddress, new GrpcChannelOptions { MaxReceiveMessageSize = MaxReceiveMessageBytes }),
+            options.Retry)
     {
         _ownsHttpClient = true;
         _ownsGrpcChannel = true;

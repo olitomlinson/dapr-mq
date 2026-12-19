@@ -124,21 +124,6 @@ public partial class ScheduleActorTests
         Assert.True((await actor.CancelScheduled(Cancel(ids[149]))).Success);
     }
 
-    [Fact]
-    public async Task Cancel_AnEnvelopeItem_SchedulesItsBlobsDeletion_AndAPlainItemDoesNot()
-    {
-        var actor = await CreateActorAsync();
-        var envelope = BlobReferenceEnvelope.Build("orders/abc", 10, "application/octet-stream");
-        var ids = (await actor.Schedule(Request(Item("plain", T0 + 300), Item("obj", T0 + 300, itemJson: envelope)))).ScheduleIds;
-
-        await actor.CancelScheduled(Cancel(ids[0]));
-        _reaper.VerifyNoOtherCalls();
-
-        await actor.CancelScheduled(Cancel(ids[1]));
-        _reaper.Verify(i => i.InvokeMethodAsync(It.IsAny<ActorId>(), "ScheduleDeletion",
-            It.Is<ScheduleDeletionRequest>(r => r.BlobReference == "orders/abc" && r.DelaySeconds == 3600), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
     // --- Recovering a lost reminder ---
 
     [Fact]
@@ -194,5 +179,24 @@ public partial class ScheduleActorTests
         await CreateActorAsync();
 
         Assert.Equal(TimeSpan.FromSeconds(61), Assert.Single(_registered).DueTime);
+    }
+
+    [Fact]
+    public async Task Cancel_AnOffloadedItem_SchedulesItsBlobsDeletionAfterTheCommit()
+    {
+        var blob = new BlobRef("orders/blob-1", 100_000, "application/json");
+        var actor = await CreateActorAsync();
+        var item = Item("a", T0 + 300) with { Item = new EnqueueItem { ItemJson = string.Empty, Blob = blob } };
+        var ids = (await actor.Schedule(Request(item))).ScheduleIds;
+        var savesBefore = _saves;
+        _reaper.Setup(r => r.InvokeMethodAsync(It.IsAny<ActorId>(), BlobReaping.ScheduleDeletionMethod, It.IsAny<ScheduleDeletionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback(() => Assert.True(_saves > savesBefore, "reap scheduled before the cancel committed"))
+            .Returns(Task.CompletedTask);
+
+        Assert.True((await actor.CancelScheduled(Cancel(ids[0]))).Success);
+
+        _reaper.Verify(r => r.InvokeMethodAsync(BlobReaping.ReaperId(blob.Key), BlobReaping.ScheduleDeletionMethod,
+            It.Is<ScheduleDeletionRequest>(q => q.BlobReference == blob.Key && q.DelaySeconds == ReapConfig.BackstopSeconds),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 }

@@ -201,8 +201,7 @@ builder.Services.AddSingleton<DaprMQ.IAdminReadService>(sp =>
             Topic = actorConfig.TopicActorTypeName,
             HttpSink = actorConfig.HttpSinkActorTypeName
         },
-        sp.GetRequiredService<LockConfig>(),
-        sp.GetRequiredService<IObjectStore>()));
+        sp.GetRequiredService<LockConfig>()));
 
 // Register TopicActor tunables (global defaults - see TopicActorConfig)
 builder.Services.AddSingleton(new TopicActorConfig());
@@ -211,12 +210,19 @@ builder.Services.TryAddSingleton(TimeProvider.System);
 // Register object store used to offload large item payloads (backed by a Dapr Binary Store component)
 var objectStoreConfig = new ObjectStoreConfig
 {
-    StoreName = builder.Configuration.GetValue("DAPRMQ_BLOB_STORE_NAME", "daprmq-blobstore") ?? "daprmq-blobstore",
-    MaxObjectBytes = builder.Configuration.GetValue("DAPRMQ_OBJECT_MAX_BYTES", 100L * 1024 * 1024)
+    StoreName = builder.Configuration.GetValue("DAPRMQ_BLOB_STORE_NAME", "daprmq-blobstore") ?? "daprmq-blobstore"
 };
 builder.Services.AddSingleton(objectStoreConfig);
 builder.Services.AddDaprBinaryStoreClient();
 builder.Services.AddSingleton<IObjectStore, DaprBinaryStoreObjectStore>();
+
+// Storage rule of large-payload-offload.md: JSON over DAPRMQ_INLINE_MAX_BYTES goes to the Binary Store
+// (0 turns offload off). Shared by the REST and gRPC APIs and HttpSinkActor.
+builder.Services.AddSingleton(new PayloadStoreConfig
+{
+    InlineMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_MAX_BYTES", 65536)
+});
+builder.Services.AddSingleton<IPayloadStore, PayloadStore>();
 
 // Register ObjectClaimToken issuer, used in place of exposing raw BlobReferences to end users.
 // Signing key defaults to a dev-only value - deployments must override DAPRMQ_OBJECT_CLAIM_SIGNING_KEY.

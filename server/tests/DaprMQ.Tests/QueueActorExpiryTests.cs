@@ -70,8 +70,7 @@ public class QueueActorExpiryTests
         QueueActor Actor,
         Dictionary<string, object> State,
         Mock<IActorStateManager> StateManager,
-        Mock<IQueueActorInvoker> Invoker,
-        Mock<IBlobReaperActorInvoker> BlobReaper);
+        Mock<IQueueActorInvoker> Invoker);
 
     private static async Task<Harness> CreateActorAsync(
         string actorId = "test-queue",
@@ -86,19 +85,12 @@ public class QueueActorExpiryTests
                 It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EnqueueResponse { Success = true });
 
-        var blobReaper = new Mock<IBlobReaperActorInvoker>();
-
         var actorHost = ActorHost.CreateForTest<QueueActor>(new ActorTestOptions { ActorId = new ActorId(actorId) });
         var actor = new QueueActor(
             actorHost,
             mockInvoker.Object,
-            blobReaper.Object,
-            new ObjectClaimTokenIssuer(new ObjectClaimTokenConfig
-            {
-                SigningKey = "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray(),
-                TokenTtl = TimeSpan.FromMinutes(5)
-            }),
-            new BlobReapConfig { BackstopSeconds = 86400, PostDownloadSeconds = 86400 },
+            Mock.Of<IBlobReaperActorInvoker>(),
+            new BlobReapConfig { BackstopSeconds = 30, PostDownloadSeconds = 30 },
             new IdempotencyConfig { TtlSeconds = 86400 },
             lockConfig ?? new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 },
             Mock.Of<ICatalogRegistrar>(),
@@ -112,7 +104,7 @@ public class QueueActorExpiryTests
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         await (Task)onActivate.Invoke(actor, null)!;
 
-        return new Harness(actor, stateData, mockStateManager, mockInvoker, blobReaper);
+        return new Harness(actor, stateData, mockStateManager, mockInvoker);
     }
 
     private static EnqueueItem Item(int n, double? expiryAt, int? expiryTtlSeconds = 3600) =>
@@ -261,20 +253,6 @@ public class QueueActorExpiryTests
         Assert.Equal(expiryAt, item.ExpiryAt);
         Assert.Equal(3600, item.ExpiryTtlSeconds);
         Assert.Null(item.OriginalExpiryTtlSeconds);
-    }
-
-    [Fact]
-    public async Task Dequeue_DroppingAnExpiredBlobItem_SchedulesItsBlobReap()
-    {
-        var h = await CreateActorAsync();
-        var blobItem = Expired(1) with { ItemJson = BlobReferenceEnvelope.Build("q/obj", 10, "text/plain") };
-        await EnqueueAsync(h.Actor, blobItem);
-
-        await h.Actor.Dequeue(new DequeueRequest());
-
-        h.BlobReaper.Verify(r => r.InvokeMethodAsync(
-            It.IsAny<ActorId>(), It.IsAny<string>(),
-            It.Is<ScheduleDeletionRequest>(d => d.BlobReference == "q/obj"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

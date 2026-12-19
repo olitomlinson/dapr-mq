@@ -19,6 +19,7 @@ spec:
         dapr.io/app-protocol: {{ .Values.dapr.protocol | quote }}
         dapr.io/config: {{ include "daprmq.fullname" . }}-dapr-config
         dapr.io/log-level: {{ .Values.dapr.logLevel | quote }}
+        dapr.io/max-body-size: {{ .Values.dapr.maxBodySize | quote }}
         {{- with .Values.gateway.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -62,8 +63,8 @@ spec:
           value: "{{ .Release.Name }}-daprmq-BlobReaperActor"
         - name: DAPRMQ_BLOB_STORE_NAME
           value: {{ .Values.blobStore.storeName | quote }}
-        - name: DAPRMQ_OBJECT_MAX_BYTES
-          value: {{ .Values.blobStore.maxObjectBytes | int64 | quote }}
+        - name: DAPRMQ_INLINE_MAX_BYTES
+          value: {{ .Values.blobStore.inlineMaxBytes | quote }}
         - name: DAPRMQ_OBJECT_CLAIM_SIGNING_KEY
           value: {{ .Values.blobStore.signingKey | quote }}
         - name: DAPRMQ_BLOB_REAP_BACKSTOP_SECONDS
