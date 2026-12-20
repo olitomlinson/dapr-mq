@@ -55,7 +55,7 @@ public class DaprMQGrpcServiceOffloadTests
     [Fact]
     public async Task Dequeue_ReadsAnOffloadedPayloadBackInline()
     {
-        _payloads.Setup(p => p.ReadAsync(It.IsAny<string>(), Blob, It.IsAny<CancellationToken>())).ReturnsAsync("{\"big\":true}");
+        _payloads.Setup(p => p.DeliverAsync("q", It.IsAny<string>(), Blob, It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.DeliveredPayload("{\"big\":true}"));
         _invoker.Setup(i => i.InvokeMethodAsync<ActorModels.DequeueRequest, ActorModels.DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActorModels.DequeueResponse { Items = [new ActorModels.DequeueItem { ItemJson = string.Empty, Priority = 1, Blob = Blob }] });
 
@@ -67,7 +67,7 @@ public class DaprMQGrpcServiceOffloadTests
     [Fact]
     public async Task DequeueLocked_ReadsAnOffloadedPayloadBackInline()
     {
-        _payloads.Setup(p => p.ReadAsync(It.IsAny<string>(), Blob, It.IsAny<CancellationToken>())).ReturnsAsync("{\"big\":true}");
+        _payloads.Setup(p => p.DeliverAsync("q", It.IsAny<string>(), Blob, It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.DeliveredPayload("{\"big\":true}"));
         _invoker.Setup(i => i.InvokeMethodAsync<ActorModels.DequeueLockedRequest, ActorModels.DequeueLockedResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActorModels.DequeueLockedResponse
             {
@@ -77,5 +77,63 @@ public class DaprMQGrpcServiceOffloadTests
         var response = await Service().DequeueLocked(new DequeueLockedRequest { QueueId = "q", TtlSeconds = 30, Count = 1 }, _context.Object);
 
         Assert.Equal("{\"big\":true}", Assert.Single(response.Success.ItemJson));
+    }
+
+    [Fact]
+    public async Task Dequeue_OverTheDeliveryCap_ReturnsTheClaimToken()
+    {
+        _payloads.Setup(p => p.DeliverAsync("q", It.IsAny<string>(), Blob, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ActorModels.DeliveredPayload(null, "token-a", 5_000_000, "application/json"));
+        _invoker.Setup(i => i.InvokeMethodAsync<ActorModels.DequeueRequest, ActorModels.DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ActorModels.DequeueResponse
+            {
+                Items =
+                [
+                    new ActorModels.DequeueItem { ItemJson = "{}", Priority = 1 },
+                    new ActorModels.DequeueItem { ItemJson = string.Empty, Priority = 1, Blob = Blob }
+                ]
+            });
+        _payloads.Setup(p => p.DeliverAsync("q", "{}", null, It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.DeliveredPayload("{}"));
+
+        var response = await Service().Dequeue(new DequeueRequest { QueueId = "q", Count = 2 }, _context.Object);
+
+        Assert.Equal(["{}", ""], response.Success.ItemJson);
+        Assert.Equal(["", "token-a"], response.Success.ObjectClaimToken);
+        Assert.Equal([0L, 5_000_000L], response.Success.PayloadSize);
+        Assert.Equal(["", "application/json"], response.Success.ContentType);
+    }
+
+    [Fact]
+    public async Task GetObject_StreamsThePayloadIn64KiBChunks_TypeAndSizeOnTheFirst()
+    {
+        var bytes = new byte[150 * 1024];
+        new Random(1).NextBytes(bytes);
+        _payloads.Setup(p => p.OpenClaimAsync("token-a", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ActorModels.ClaimedObject(ActorModels.ClaimStatus.Ok, new MemoryStream(bytes), "application/json", bytes.Length));
+        var chunks = new List<ObjectChunk>();
+        var writer = new Mock<IServerStreamWriter<ObjectChunk>>();
+        writer.Setup(w => w.WriteAsync(It.IsAny<ObjectChunk>())).Callback((ObjectChunk c) => chunks.Add(c.Clone())).Returns(Task.CompletedTask);
+
+        await Service().GetObject(new GetObjectRequest { ObjectClaimToken = "token-a" }, writer.Object, _context.Object);
+
+        Assert.All(chunks, c => Assert.True(c.Data.Length <= 64 * 1024));
+        Assert.Equal(bytes, chunks.SelectMany(c => c.Data).ToArray());
+        Assert.Equal("application/json", chunks[0].ContentType);
+        Assert.Equal(bytes.Length, chunks[0].Size);
+        Assert.All(chunks.Skip(1), c => Assert.Equal(string.Empty, c.ContentType));
+    }
+
+    [Theory]
+    [InlineData(ActorModels.ClaimStatus.Invalid, StatusCode.InvalidArgument)]
+    [InlineData(ActorModels.ClaimStatus.Expired, StatusCode.FailedPrecondition)]
+    [InlineData(ActorModels.ClaimStatus.NotFound, StatusCode.NotFound)]
+    public async Task GetObject_UnredeemableToken_MapsToAStatus(ActorModels.ClaimStatus status, StatusCode expected)
+    {
+        _payloads.Setup(p => p.OpenClaimAsync("token-a", It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.ClaimedObject(status));
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() =>
+            Service().GetObject(new GetObjectRequest { ObjectClaimToken = "token-a" }, Mock.Of<IServerStreamWriter<ObjectChunk>>(), _context.Object));
+
+        Assert.Equal(expected, ex.StatusCode);
     }
 }

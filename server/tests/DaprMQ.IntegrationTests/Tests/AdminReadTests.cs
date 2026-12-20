@@ -177,4 +177,23 @@ public class AdminReadTests(DaprTestFixture fixture)
         Assert.All(detail.Subscribers, s => Assert.Equal($"{topicId}-sub-{s.SubscriberId}", s.QueueId));
         Assert.All(detail.Subscribers, s => Assert.Equal(0, s.Lag));
     }
+
+    [Fact]
+    public async Task OffloadedMessage_IsMarkedAndItsPayloadLoadsOnRequest()
+    {
+        var queueId = $"admin-blob-{Guid.NewGuid():N}";
+        var data = new string('a', 100 * 1024);
+        await EnqueueAsync(queueId, new { data });
+
+        var page = await GetOkAsync<AdminMessagePage>($"queues/{queueId}/messages");
+        var message = Assert.Single(page.Items);
+        Assert.True(message.IsBlobReference);
+        Assert.Equal("application/json", message.BlobContentType);
+        Assert.Equal(JsonSerializer.Serialize(new { data }).Length, message.BlobSize);
+
+        var payload = await GetOkAsync<AdminPayload>(
+            $"queues/{queueId}/messages/{Uri.EscapeDataString(message.Location)}/payload?sequence={message.Sequence}");
+
+        Assert.Equal(data, JsonDocument.Parse(Convert.FromBase64String(payload.ContentBase64)).RootElement.GetProperty("data").GetString());
+    }
 }

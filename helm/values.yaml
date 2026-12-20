@@ -175,6 +175,11 @@ blobStore:
   # Store and read back on delivery. 0 turns offload off. See proposals/open/large-payload-offload.md.
   inlineMaxBytes: 65536
 
+  # Largest payload, in bytes, a buffered dequeue (REST, gRPC, Consume, HTTP sink) returns inline. A
+  # larger one comes back as a claim token, fetched with GET /object/{token} or gRPC GetObject. Must be
+  # at least inlineMaxBytes.
+  inlineDeliveryMaxBytes: 4194304
+
   # HMAC signing key for ObjectClaimTokens (opaque tokens issued in place of raw blob references
   # when large-object items are dequeued). Must be set explicitly for any non-dev deployment - the
   # application falls back to an insecure dev-only default if left empty.

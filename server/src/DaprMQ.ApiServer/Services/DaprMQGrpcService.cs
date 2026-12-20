@@ -196,6 +196,43 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     private ActorModels.IScheduleActorInvoker RequireScheduleInvoker() =>
         _scheduleActorInvoker ?? throw new RpcException(new Status(StatusCode.Unimplemented, "Scheduled delivery is not configured"));
 
+    /// <summary>Size of one ObjectChunk's data.</summary>
+    internal const int ObjectChunkBytes = 64 * 1024;
+
+    /// <summary>
+    /// Downloads a payload by the claim token a delivery returned for it: the gRPC equivalent of
+    /// GET /object/{token}. Verifies the token and streams the blob; never calls a queue actor.
+    /// </summary>
+    public override async Task GetObject(GetObjectRequest request, IServerStreamWriter<ObjectChunk> responseStream, ServerCallContext context)
+    {
+        var claimed = await _payloads.OpenClaimAsync(request.ObjectClaimToken, context.CancellationToken);
+        switch (claimed.Status)
+        {
+            case ActorModels.ClaimStatus.Invalid:
+                throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid object claim token"));
+            case ActorModels.ClaimStatus.Expired:
+                throw new RpcException(new Status(StatusCode.FailedPrecondition, "Object claim token has expired"));
+            case ActorModels.ClaimStatus.NotFound:
+                throw new RpcException(new Status(StatusCode.NotFound, "Object not found"));
+        }
+
+        await using var content = claimed.Content!;
+        var buffer = new byte[ObjectChunkBytes];
+        var first = true;
+        int read;
+        while ((read = await content.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, context.CancellationToken)) > 0)
+        {
+            var chunk = new ObjectChunk { Data = Google.Protobuf.ByteString.CopyFrom(buffer, 0, read) };
+            if (first)
+            {
+                chunk.ContentType = claimed.ContentType ?? string.Empty;
+                chunk.Size = claimed.Size ?? 0;
+                first = false;
+            }
+            await responseStream.WriteAsync(chunk);
+        }
+    }
+
     public override async Task<CancelScheduledResponse> CancelScheduled(CancelScheduledRequest request, ServerCallContext context)
     {
         if (!ActorModels.ScheduleId.TryParse(request.ScheduleId, out var parsed))
@@ -296,7 +333,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 var dequeueSuccess = new DequeueSuccess();
                 foreach (var item in result.Items)
                 {
-                    dequeueSuccess.ItemJson.Add(await _payloads.ReadAsync(item.ItemJson, item.Blob, context.CancellationToken));
+                    var payload = await _payloads.DeliverAsync(request.QueueId, item.ItemJson, item.Blob, context.CancellationToken);
+                    dequeueSuccess.ItemJson.Add(payload.Json ?? string.Empty);
+                    dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
+                    dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
+                    dequeueSuccess.ContentType.Add(payload.ContentType ?? string.Empty);
                     dequeueSuccess.Priority.Add(item.Priority);
                     dequeueSuccess.ExpiryAt.Add(item.ExpiryAt ?? 0);
                     dequeueSuccess.ExpiryTtlSeconds.Add(item.ExpiryTtlSeconds ?? 0);
@@ -406,7 +447,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 var dequeueSuccess = new DequeueLockedSuccess();
                 foreach (var item in result.Items)
                 {
-                    dequeueSuccess.ItemJson.Add(await _payloads.ReadAsync(item.ItemJson, item.Blob, context.CancellationToken));
+                    var payload = await _payloads.DeliverAsync(request.QueueId, item.ItemJson, item.Blob, context.CancellationToken);
+                    dequeueSuccess.ItemJson.Add(payload.Json ?? string.Empty);
+                    dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
+                    dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
+                    dequeueSuccess.ContentType.Add(payload.ContentType ?? string.Empty);
                     dequeueSuccess.Priority.Add(item.Priority);
                     dequeueSuccess.LockId.Add(item.LockId);
                     dequeueSuccess.LockExpiresAt.Add(item.LockExpiresAt);
@@ -1145,10 +1190,14 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                         foreach (var item in dequeueResult.Items)
                         {
                             Interlocked.Increment(ref outstanding);
+                            var payload = await _payloads.DeliverAsync(start.QueueId, item.ItemJson, item.Blob, context.CancellationToken);
                             var delivered = new SessionDelivered
                             {
                                 LockId = item.LockId,
-                                ItemJson = await _payloads.ReadAsync(item.ItemJson, item.Blob, context.CancellationToken),
+                                ItemJson = payload.Json ?? string.Empty,
+                                ObjectClaimToken = payload.ObjectClaimToken ?? string.Empty,
+                                PayloadSize = payload.PayloadSize ?? 0,
+                                ContentType = payload.ContentType ?? string.Empty,
                                 Priority = item.Priority,
                                 LockExpiresAt = item.LockExpiresAt
                             };
@@ -1521,10 +1570,14 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 foreach (var item in dequeueResult.Items)
                 {
                     outstanding[item.LockId] = new OutstandingLock(item.LockExpiresAt);
+                    var payload = await _payloads.DeliverAsync(start.QueueId, item.ItemJson, item.Blob, context.CancellationToken);
                     var delivered = new ConsumeDelivered
                     {
                         LockId = item.LockId,
-                        ItemJson = await _payloads.ReadAsync(item.ItemJson, item.Blob, context.CancellationToken),
+                        ItemJson = payload.Json ?? string.Empty,
+                        ObjectClaimToken = payload.ObjectClaimToken ?? string.Empty,
+                        PayloadSize = payload.PayloadSize ?? 0,
+                        ContentType = payload.ContentType ?? string.Empty,
                         Priority = item.Priority,
                         LockExpiresAt = item.LockExpiresAt,
                         DeliveryCount = item.DeliveryCount + 1

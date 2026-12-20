@@ -197,6 +197,9 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     private readonly IBlobReaperActorInvoker _blobReaperActorInvoker;
     private readonly BlobReapConfig _blobReapConfig;
 
+    // The delivery cap and batch budget a buffered dequeue stops at (large-payload-offload.md, open question 4).
+    private readonly PayloadStoreConfig _payloadConfig;
+
     // Blobs of items this turn finished with; their deletion is scheduled once the turn commits.
     private readonly List<BlobRef> _blobsToReap = new();
 
@@ -418,8 +421,10 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         ICatalogRegistrar catalogRegistrar,
         ISessionActivityReporter sessionActivityReporter,
         SessionDirectoryConfig sessionDirectoryConfig,
-        ExpiryConfig expiryConfig) : base(host)
+        ExpiryConfig expiryConfig,
+        PayloadStoreConfig? payloadConfig = null) : base(host)
     {
+        _payloadConfig = payloadConfig ?? new PayloadStoreConfig();
         _actorInvoker = queueActorInvoker ?? throw new ArgumentNullException(nameof(queueActorInvoker));
         _blobReaperActorInvoker = blobReaperActorInvoker ?? throw new ArgumentNullException(nameof(blobReaperActorInvoker));
         _blobReapConfig = blobReapConfig ?? throw new ArgumentNullException(nameof(blobReapConfig));
@@ -1458,10 +1463,11 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             return true;
         }
 
-        // Dequeue up to Count items
+        // Dequeue up to Count items, stopping before the batch passes its budget
+        var budget = new BatchBudget(_payloadConfig);
         for (int i = 0; i < request.Count; i++)
         {
-            var (response, priority, segmentItem) = await DequeueWithPriorityAsync(expired);
+            var (response, priority, segmentItem) = await DequeueWithPriorityAsync(expired, fits: budget.Fits);
             var itemJson = segmentItem?.ItemJson;
 
             // Out of expiry budget: commit the removals, and the caller calls again unless it already
@@ -1515,6 +1521,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
                 Blob = segmentItem.Blob
             });
+            budget.Add(segmentItem);
             // Handed out for good: the blob goes once the turn commits.
             StageReap(segmentItem.Blob);
         }
@@ -1544,7 +1551,10 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// that turn-wide budget is spent it stops with ExpiredMore set and no item.
     /// </summary>
     /// <param name="skipLockCheck">If true, skip the lock check (used for competing consumers)</param>
-    private async Task<(DequeueResponse response, int priority, QueueSegmentItem? item)> DequeueWithPriorityAsync(ExpiredRemovals expired, bool skipLockCheck = false)
+    /// <param name="fits">If given, the live item at the head is taken only if this accepts it; otherwise
+    /// the call stops as if the queue were empty, leaving the item in place.</param>
+    private async Task<(DequeueResponse response, int priority, QueueSegmentItem? item)> DequeueWithPriorityAsync(
+        ExpiredRemovals expired, bool skipLockCheck = false, Func<QueueSegmentItem, bool>? fits = null)
     {
 
         var metadata = await GetMetadataAsync();
@@ -1584,6 +1594,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     metadata = await CheckAndLoadSegmentsAsync(priority, metadata);
 
                     if (!metadata.Queues.TryGetValue(priority, out var queueMeta) || queueMeta.Count == 0) break;
+
+                    if (fits != null
+                        && (await Segments(priority).PeekHeadAsync(queueMeta, 1)).FirstOrDefault() is { } head
+                        && !IsExpired(head.ExpiryAt, expired.Now)
+                        && !fits(head))
+                    {
+                        return (new DequeueResponse { Locked = false, IsEmpty = true }, -1, null);
+                    }
 
                     var (segmentItem, newQueueMeta, desync) = await Segments(priority).PopHeadAsync(queueMeta);
 
@@ -1641,6 +1659,25 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// Expired items one turn's dequeue removed from the head. Shared by every pop in the turn, so the
     /// turn as a whole removes at most ExpirySweepBatchSize of them.
     /// </summary>
+    /// <summary>
+    /// The bytes a buffered dequeue has put in its response so far, by the delivery rule. The first item
+    /// always fits; later ones only while the total stays within BatchBudgetBytes.
+    /// </summary>
+    private sealed class BatchBudget(PayloadStoreConfig config)
+    {
+        private long _used;
+        private bool _any;
+
+        public bool Fits(QueueSegmentItem item) =>
+            !_any || _used + config.DeliverySize(item.ItemJson, item.Blob) <= config.BatchBudgetBytes;
+
+        public void Add(QueueSegmentItem item)
+        {
+            _used += config.DeliverySize(item.ItemJson, item.Blob);
+            _any = true;
+        }
+    }
+
     private sealed class ExpiredRemovals(int budget)
     {
         public double Now { get; } = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -1897,12 +1934,13 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             // extra read.
             var lockIndex = metadata.Queues.Values.Any(q => q.Count > 0) ? await ReadLockIndexAsync(lockExpiresAt) : null;
             var expired = new ExpiredRemovals(_expiryConfig.ExpirySweepBatchSize);
+            var budget = new BatchBudget(_payloadConfig);
 
             for (int i = 0; lockIndex != null && i < count; i++)
             {
                 // Dequeue item (removes from queue) and store in lock
                 // Skip lock check to allow parallel locks
-                var (dequeueResult, priority, segmentItem) = await DequeueWithPriorityAsync(expired, skipLockCheck: true);
+                var (dequeueResult, priority, segmentItem) = await DequeueWithPriorityAsync(expired, skipLockCheck: true, fits: budget.Fits);
                 var itemJson = segmentItem?.ItemJson;
 
                 // If queue is empty, or the expiry budget is spent, return partial results
@@ -1949,6 +1987,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
                     Blob = segmentItem.Blob
                 });
+                budget.Add(segmentItem);
 
                 Logger.LogDebug("Created lock {LockId} ({Index}/{Count}) with TTL {TtlSeconds}s", lockId, i + 1, count, ttlSeconds);
             }

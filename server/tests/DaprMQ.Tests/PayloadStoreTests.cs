@@ -25,8 +25,17 @@ public class PayloadStoreTests
             .Returns(Task.CompletedTask);
     }
 
+    private const int DeliveryCap = 1000;
+    private readonly ObjectClaimTokenIssuer _issuer = new(new ObjectClaimTokenConfig
+    {
+        SigningKey = "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray(),
+        TokenTtl = TimeSpan.FromMinutes(5)
+    });
+
     private PayloadStore Create(int limit = Limit) =>
-        new(_store.Object, _reaper.Object, new PayloadStoreConfig { InlineMaxBytes = limit }, _time, NullLogger<PayloadStore>.Instance);
+        new(_store.Object, _reaper.Object, _issuer,
+            new PayloadStoreConfig { InlineMaxBytes = limit, InlineDeliveryMaxBytes = DeliveryCap },
+            new BlobReapConfig { BackstopSeconds = 30, PostDownloadSeconds = 60 }, _time, NullLogger<PayloadStore>.Instance);
 
     private static EnqueueItem Item(int bytes, double? expiryAt = 1_000_100) =>
         new() { ItemJson = $"\"{new string('a', bytes - 2)}\"", ExpiryAt = expiryAt };
@@ -123,5 +132,93 @@ public class PayloadStoreTests
         await Create().DeleteAsync([null, new BlobRef("q/1", 1, null), new BlobRef("q/2", 1, null)]);
 
         _store.Verify(s => s.DeleteAsync("q/2", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Deliver_InlineItem_ReturnsItsJson()
+    {
+        var delivered = await Create().DeliverAsync("q", "{}", null);
+
+        Assert.Equal("{}", delivered.Json);
+        Assert.Null(delivered.ObjectClaimToken);
+    }
+
+    [Fact]
+    public async Task Deliver_JsonBlobAtTheCap_IsReadBackInline()
+    {
+        _store.Setup(s => s.DownloadAsync("q/1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("{\"big\":true}")));
+
+        var delivered = await Create().DeliverAsync("q", string.Empty, new BlobRef("q/1", DeliveryCap, "application/json"));
+
+        Assert.Equal("{\"big\":true}", delivered.Json);
+        Assert.Null(delivered.ObjectClaimToken);
+    }
+
+    [Fact]
+    public async Task Deliver_BlobOverTheCap_ReturnsAClaimTokenWithoutDownloading()
+    {
+        var blob = new BlobRef("q/1", DeliveryCap + 1, "application/json");
+
+        var delivered = await Create().DeliverAsync("orders", string.Empty, blob);
+
+        Assert.Null(delivered.Json);
+        Assert.Equal(DeliveryCap + 1, delivered.PayloadSize);
+        Assert.Equal("application/json", delivered.ContentType);
+        Assert.True(_issuer.TryResolve(delivered.ObjectClaimToken!, out var claim, out _));
+        Assert.Equal("q/1", claim!.BlobReference);
+        Assert.Equal("orders", claim.QueueId);
+        _store.Verify(s => s.DownloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Deliver_SmallBlobThatIsNotJson_ReturnsAClaimToken()
+    {
+        var delivered = await Create().DeliverAsync("q", string.Empty, new BlobRef("q/1", 10, "application/pdf"));
+
+        Assert.Null(delivered.Json);
+        Assert.NotNull(delivered.ObjectClaimToken);
+    }
+
+    [Fact]
+    public async Task OpenClaim_ValidToken_OpensThePayloadAndPostponesItsDeletion()
+    {
+        var blob = new BlobRef("q/1", 12, "application/json");
+        _store.Setup(s => s.DownloadAsync("q/1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("{\"big\":true}")));
+
+        var claimed = await Create().OpenClaimAsync(_issuer.Issue("q", blob));
+
+        Assert.Equal(ClaimStatus.Ok, claimed.Status);
+        Assert.Equal("application/json", claimed.ContentType);
+        Assert.Equal(12, claimed.Size);
+        Assert.Equal("{\"big\":true}", await new StreamReader(claimed.Content!).ReadToEndAsync());
+        _reaper.Verify(r => r.InvokeMethodAsync(BlobReaping.ReaperId("q/1"), BlobReaping.PostponeDeletionMethod,
+            It.Is<PostponeDeletionRequest>(p => p.BlobReference == "q/1" && p.NewDelaySeconds == 60), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OpenClaim_InvalidToken_IsInvalid()
+    {
+        Assert.Equal(ClaimStatus.Invalid, (await Create().OpenClaimAsync("not-a-token")).Status);
+    }
+
+    [Fact]
+    public async Task OpenClaim_ExpiredToken_IsExpired()
+    {
+        var expired = ObjectClaimToken.Create("q/1", "application/json", TimeSpan.FromSeconds(-1),
+            "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray());
+
+        Assert.Equal(ClaimStatus.Expired, (await Create().OpenClaimAsync(expired)).Status);
+    }
+
+    [Fact]
+    public async Task OpenClaim_BlobGone_IsNotFound()
+    {
+        _store.Setup(s => s.DownloadAsync("q/1", It.IsAny<CancellationToken>())).ThrowsAsync(new ObjectNotFoundException("q/1"));
+
+        var claimed = await Create().OpenClaimAsync(_issuer.Issue("q", new BlobRef("q/1", 12, "application/json")));
+
+        Assert.Equal(ClaimStatus.NotFound, claimed.Status);
     }
 }

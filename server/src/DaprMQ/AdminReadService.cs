@@ -57,8 +57,14 @@ public class AdminReadService : IAdminReadService
     private readonly AdminActorTypes _types;
     private readonly LockConfig _lockConfig;
 
-    public AdminReadService(IQueueActorStateReader reader, AdminActorTypes types, LockConfig lockConfig)
+    /// <summary>Largest payload the console downloads; a larger one is truncated.</summary>
+    public const int MaxPayloadBytes = 1024 * 1024;
+
+    private readonly IObjectStore _objectStore;
+
+    public AdminReadService(IQueueActorStateReader reader, AdminActorTypes types, LockConfig lockConfig, IObjectStore objectStore)
     {
+        _objectStore = objectStore ?? throw new ArgumentNullException(nameof(objectStore));
         _reader = reader ?? throw new ArgumentNullException(nameof(reader));
         _types = types ?? throw new ArgumentNullException(nameof(types));
         _lockConfig = lockConfig ?? throw new ArgumentNullException(nameof(lockConfig));
@@ -184,7 +190,7 @@ public class AdminReadService : IAdminReadService
     {
         var found = await FindMessageAsync(queueId, location, sequence, cancellationToken);
         return found.Status == AdminReadStatus.Ok
-            ? NoOffloadedPayload()
+            ? await ReadPayloadAsync(found.Value!.Item.Blob, cancellationToken)
             : new AdminReadResult<AdminPayload> { Status = found.Status };
     }
 
@@ -234,7 +240,7 @@ public class AdminReadService : IAdminReadService
         var lockState = await ReadLockAsync(queueId, lockId, cancellationToken);
         return lockState == null
             ? AdminReadResult<AdminPayload>.NotFound()
-            : NoOffloadedPayload();
+            : await ReadPayloadAsync(lockState.Blob, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -364,10 +370,39 @@ public class AdminReadService : IAdminReadService
     }
 
     /// <summary>
-    /// No item has an offloaded payload until transparent offload sets a server-owned blob reference
-    /// (large-payload-offload.md, phase 2). ItemJson is producer-controlled, so it is never parsed for one.
+    /// Downloads an offloaded payload, up to MaxPayloadBytes. Only the server-owned Blob says an item is
+    /// offloaded: ItemJson is producer-controlled, so it is never parsed for a reference. NotFound for an
+    /// inline item or a missing blob.
     /// </summary>
-    private static AdminReadResult<AdminPayload> NoOffloadedPayload() => AdminReadResult<AdminPayload>.NotFound();
+    private async Task<AdminReadResult<AdminPayload>> ReadPayloadAsync(BlobRef? blob, CancellationToken cancellationToken)
+    {
+        if (blob == null)
+        {
+            return AdminReadResult<AdminPayload>.NotFound();
+        }
+
+        Stream stream;
+        try
+        {
+            stream = await _objectStore.DownloadAsync(blob.Key, cancellationToken);
+        }
+        catch (ObjectNotFoundException)
+        {
+            return AdminReadResult<AdminPayload>.NotFound();
+        }
+
+        await using var _ = stream;
+        var buffer = new byte[MaxPayloadBytes + 1];
+        var read = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken);
+        var length = Math.Min(read, MaxPayloadBytes);
+        return AdminReadResult<AdminPayload>.Ok(new AdminPayload
+        {
+            ContentType = blob.ContentType,
+            SizeBytes = blob.Size,
+            ContentBase64 = Convert.ToBase64String(buffer, 0, length),
+            Truncated = read > MaxPayloadBytes
+        });
+    }
 
     private static AdminMessage ToMessage(MessageLocation location, int priority, QueueSegmentItem item, int maxChars)
     {
@@ -381,10 +416,12 @@ public class AdminReadService : IAdminReadService
             ExpiryAt = item.ExpiryAt,
             ExpiryTtlSeconds = item.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = item.OriginalExpiryTtlSeconds,
-            SizeBytes = Encoding.UTF8.GetByteCount(item.ItemJson),
+            SizeBytes = item.Blob?.Size ?? Encoding.UTF8.GetByteCount(item.ItemJson),
             Text = text,
             TextTruncated = truncated,
-            IsBlobReference = false
+            IsBlobReference = item.Blob != null,
+            BlobSize = item.Blob?.Size,
+            BlobContentType = item.Blob?.ContentType
         };
     }
 
@@ -403,10 +440,12 @@ public class AdminReadService : IAdminReadService
             ExpiryTtlSeconds = lockState.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = lockState.OriginalExpiryTtlSeconds,
             CompetingConsumerMode = lockState.CompetingConsumerMode,
-            SizeBytes = Encoding.UTF8.GetByteCount(lockState.ItemJson),
+            SizeBytes = lockState.Blob?.Size ?? Encoding.UTF8.GetByteCount(lockState.ItemJson),
             Text = text,
             TextTruncated = truncated,
-            IsBlobReference = false
+            IsBlobReference = lockState.Blob != null,
+            BlobSize = lockState.Blob?.Size,
+            BlobContentType = lockState.Blob?.ContentType
         };
     }
 

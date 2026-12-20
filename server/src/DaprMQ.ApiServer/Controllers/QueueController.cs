@@ -349,19 +349,23 @@ public class QueueController : ControllerBase
                     return NoContent();
                 }
 
-                // Return items array - blob items never stream inline; they carry an
-                // objectClaimToken the caller redeems via GET /object/{token}.
+                // A payload over the delivery cap comes back as a claim token, redeemed via
+                // GET /object/{token}; the rest inline.
                 var apiItems = new List<ApiDequeueLockedItem>();
                 foreach (var item in result.Items)
                 {
+                    var payload = await _payloads.DeliverAsync(queueId, item.ItemJson, item.Blob, cancellationToken);
                     apiItems.Add(new ApiDequeueLockedItem(
-                        await ResolveItemElementAsync(item.ItemJson, item.Blob, item.ObjectClaimToken, item.BlobContentType, cancellationToken),
+                        ToItemElement(payload),
                         item.Priority,
                         item.LockId,
                         item.LockExpiresAt,
                         item.ExpiryAt,
                         item.ExpiryTtlSeconds,
-                        item.OriginalExpiryTtlSeconds));
+                        item.OriginalExpiryTtlSeconds,
+                        payload.ObjectClaimToken,
+                        payload.PayloadSize,
+                        payload.ContentType));
                 }
 
                 return Ok(new ApiDequeueLockedResponse(apiItems, result.Locked, result.Message));
@@ -407,17 +411,21 @@ public class QueueController : ControllerBase
                     return NoContent();
                 }
 
-                // Return items array - blob items never stream inline; they carry an
-                // objectClaimToken the caller redeems via GET /object/{token}.
+                // A payload over the delivery cap comes back as a claim token, redeemed via
+                // GET /object/{token}; the rest inline.
                 var apiItems = new List<ApiDequeueItem>();
                 foreach (var item in result.Items)
                 {
+                    var payload = await _payloads.DeliverAsync(queueId, item.ItemJson, item.Blob, cancellationToken);
                     apiItems.Add(new ApiDequeueItem(
-                        await ResolveItemElementAsync(item.ItemJson, item.Blob, item.ObjectClaimToken, item.BlobContentType, cancellationToken),
+                        ToItemElement(payload),
                         item.Priority,
                         item.ExpiryAt,
                         item.ExpiryTtlSeconds,
-                        item.OriginalExpiryTtlSeconds));
+                        item.OriginalExpiryTtlSeconds,
+                        payload.ObjectClaimToken,
+                        payload.PayloadSize,
+                        payload.ContentType));
                 }
 
                 return Ok(new ApiDequeueResponse(apiItems));
@@ -475,21 +483,9 @@ public class QueueController : ControllerBase
         return $"{objectId}{extension}";
     }
 
-    /// <summary>
-    /// For a normal inline item, parses ItemJson as-is. For an offloaded blob item, returns the
-    /// objectClaimToken (and content type) instead of dereferencing content - the raw object-store
-    /// reference is never exposed, and the caller must fetch bytes via GET /object/{token}.
-    /// </summary>
-    private async Task<JsonElement> ResolveItemElementAsync(string itemJson, BlobRef? blob, string? objectClaimToken, string? contentType, CancellationToken cancellationToken)
-    {
-        if (objectClaimToken == null)
-        {
-            // An offloaded payload is read back inline (phase 2a); a missing blob fails the call.
-            return JsonDocument.Parse(await _payloads.ReadAsync(itemJson, blob, cancellationToken)).RootElement;
-        }
-
-        return JsonSerializer.SerializeToElement(new { objectClaimToken, contentType });
-    }
+    /// <summary>The item as JSON, or null when it comes back as a claim token.</summary>
+    private static JsonElement? ToItemElement(DeliveredPayload payload) =>
+        payload.Json == null ? null : JsonDocument.Parse(payload.Json).RootElement;
 
     /// <summary>
     /// Acknowledge dequeued items using lock ID.

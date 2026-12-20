@@ -42,8 +42,10 @@ public class AdminReadServiceTests
 
     private readonly FakeStateReader _reader = new();
 
+    private readonly Mock<IObjectStore> _objectStore = new();
+
     private AdminReadService CreateService() =>
-        new(_reader, new AdminActorTypes(), new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 });
+        new(_reader, new AdminActorTypes(), new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 }, _objectStore.Object);
 
     private void Queue(string queueId, ActorMetadata metadata) => _reader.State[("QueueActor", queueId, "metadata")] = metadata;
 
@@ -413,5 +415,67 @@ public class AdminReadServiceTests
     public async Task Topic_Unknown_IsNotFound()
     {
         Assert.Equal(AdminReadStatus.NotFound, (await CreateService().GetTopicAsync("missing")).Status);
+    }
+
+    private static readonly BlobRef Blob = new("orders/blob-1", 100_000, "application/json");
+
+    [Fact]
+    public async Task OffloadedMessage_IsMarkedWithItsBlobsSizeAndType()
+    {
+        Queue("orders", Meta((1, 0, 0, 1)));
+        Segment("orders", 1, 0, Item(1, json: string.Empty) with { Blob = Blob });
+
+        var page = await CreateService().ListMessagesAsync("orders", null, null, 10);
+
+        var message = Assert.Single(page.Value!.Items);
+        Assert.True(message.IsBlobReference);
+        Assert.Equal(100_000, message.BlobSize);
+        Assert.Equal("application/json", message.BlobContentType);
+    }
+
+    [Fact]
+    public async Task MessagePayload_ForAnOffloadedMessage_IsReadFromItsBlob()
+    {
+        Queue("orders", Meta((1, 0, 0, 1)));
+        Segment("orders", 1, 0, Item(1, json: string.Empty) with { Blob = Blob });
+        _objectStore.Setup(s => s.DownloadAsync(Blob.Key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("{\"big\":true}")));
+
+        var result = await CreateService().GetMessagePayloadAsync("orders", new MessageLocation(1, 0, 0), 1);
+
+        Assert.Equal(AdminReadStatus.Ok, result.Status);
+        Assert.Equal("{\"big\":true}", Encoding.UTF8.GetString(Convert.FromBase64String(result.Value!.ContentBase64)));
+        Assert.Equal("application/json", result.Value.ContentType);
+        Assert.Equal(100_000, result.Value.SizeBytes);
+        Assert.False(result.Value.Truncated);
+    }
+
+    [Fact]
+    public async Task MessagePayload_OverTheCap_IsTruncated()
+    {
+        Queue("orders", Meta((1, 0, 0, 1)));
+        Segment("orders", 1, 0, Item(1, json: string.Empty) with { Blob = Blob });
+        _objectStore.Setup(s => s.DownloadAsync(Blob.Key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MemoryStream(new byte[AdminReadService.MaxPayloadBytes + 10]));
+
+        var result = await CreateService().GetMessagePayloadAsync("orders", new MessageLocation(1, 0, 0), 1);
+
+        Assert.True(result.Value!.Truncated);
+        Assert.Equal(AdminReadService.MaxPayloadBytes, Convert.FromBase64String(result.Value.ContentBase64).Length);
+    }
+
+    [Fact]
+    public async Task LockPayload_ForAnOffloadedItem_IsReadFromItsBlob()
+    {
+        Lock("orders", "lock-1", 1, json: string.Empty);
+        var key = ("QueueActor", "orders", "lock-1-lock");
+        _reader.State[key] = ((LockState)_reader.State[key]) with { Blob = Blob };
+        _objectStore.Setup(s => s.DownloadAsync(Blob.Key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("{}")));
+
+        var result = await CreateService().GetLockPayloadAsync("orders", "lock-1");
+
+        Assert.Equal(AdminReadStatus.Ok, result.Status);
+        Assert.Equal("{}", Encoding.UTF8.GetString(Convert.FromBase64String(result.Value!.ContentBase64)));
     }
 }

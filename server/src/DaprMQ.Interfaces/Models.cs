@@ -299,18 +299,6 @@ public record DequeueItem
     public BlobRef? Blob { get; init; }
 
     /// <summary>
-    /// If the item's payload was offloaded to an object store, an opaque claim token to fetch it
-    /// via the object download endpoint. Null for normal inline items. Never a raw BlobReference.
-    /// </summary>
-    public string? ObjectClaimToken { get; init; }
-
-    /// <summary>
-    /// Content type of the offloaded payload, if this item has one. Null for
-    /// normal inline items or if no content type was supplied.
-    /// </summary>
-    public string? BlobContentType { get; init; }
-
-    /// <summary>
     /// When the item expires, in Unix seconds. Stamped by the API server; null means it never expires
     /// (only items queued before message expiry existed, or planted by tests).
     /// </summary>
@@ -401,19 +389,6 @@ public record DequeueLockedItem
     /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
     /// </summary>
     public BlobRef? Blob { get; init; }
-
-    /// <summary>
-    /// If the item's payload was offloaded to an object store, an opaque claim token to fetch it
-    /// via the object download endpoint. Null for normal inline items. Never a raw BlobReference.
-    /// </summary>
-    public string? ObjectClaimToken { get; init; }
-
-    /// <summary>
-    /// Content type of the offloaded payload, if this item has one. Null for
-    /// normal inline items or if no content type was supplied. Also embedded inside the claim
-    /// token itself, but surfaced here too so callers don't need to decode the token to know it.
-    /// </summary>
-    public string? BlobContentType { get; init; }
 
     /// <summary>
     /// How many earlier deliveries of this item were nacked or lapsed (0 on a first delivery).

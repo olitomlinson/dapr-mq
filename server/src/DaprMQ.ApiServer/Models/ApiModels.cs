@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Text.Json;
 
 namespace DaprMQ.ApiServer.Models;
@@ -50,11 +51,16 @@ public record ApiDequeueResponse(
 );
 
 public record ApiDequeueItem(
-    object Item,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Item,
     int Priority,
     double? ExpiryAt = null,
     int? ExpiryTtlSeconds = null,
-    int? OriginalExpiryTtlSeconds = null
+    int? OriginalExpiryTtlSeconds = null,
+    // A payload too large to return inline (large-payload-offload.md): Item is omitted, and the
+    // payload is fetched with GET /object/{ObjectClaimToken}.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType = null
 );
 
 public record ApiDequeueLockedResponse(
@@ -64,13 +70,18 @@ public record ApiDequeueLockedResponse(
 );
 
 public record ApiDequeueLockedItem(
-    object Item,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Item,
     int Priority,
     string LockId,
     double LockExpiresAt,
     double? ExpiryAt = null,
     int? ExpiryTtlSeconds = null,
-    int? OriginalExpiryTtlSeconds = null
+    int? OriginalExpiryTtlSeconds = null,
+    // A payload too large to return inline (large-payload-offload.md): Item is omitted, and the
+    // payload is fetched with GET /object/{ObjectClaimToken}.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType = null
 );
 
 public record ApiAcknowledgeResponse(

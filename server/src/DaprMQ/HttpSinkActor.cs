@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Text.Json;
 using Dapr.Actors;
 using Dapr.Actors.Runtime;
@@ -179,36 +180,26 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
             var httpClient = _httpClientFactory.CreateClient();
             httpClient.Timeout = TimeSpan.FromSeconds(30);
 
-            // Deserialize ItemJson strings into actual JSON objects to avoid double-encoding
-            // while preserving metadata (priority, lockId, lockExpiresAt). Items whose payload
-            // was offloaded to an object store are NOT dereferenced here - sending the actual
-            // bytes over this POST would reintroduce the memory/bandwidth cost per poll that
-            // offloading exists to avoid, and gets worse as batch size or object size grows.
-            // Instead we send an opaque claim token; the endpoint fetches the content itself via
-            // GET /object/{token} while the token remains valid.
-            //TODO : I don't love this as its not fully type safe, must refactor
-
-            // An offloaded payload (phase 2a) is read back and sent inline; a missing blob fails the poll.
-            var payloads = new List<string>(dequeueResult.Items.Count);
+            // Each item goes as JSON, not a JSON string, with its metadata. A payload over the delivery
+            // cap goes as a claim token instead, which the endpoint redeems via GET /object/{token}:
+            // sending it here would put every large payload in a batch into one POST. A missing blob
+            // fails the poll, and the items come back when their locks expire.
+            var result = new List<SinkItem>(dequeueResult.Items.Count);
             foreach (var item in dequeueResult.Items)
             {
-                payloads.Add(await _payloads.ReadAsync(item.ItemJson, item.Blob));
+                var payload = await _payloads.DeliverAsync(state.QueueActorId, item.ItemJson, item.Blob);
+                result.Add(new SinkItem(
+                    payload.Json == null ? null : JsonDocument.Parse(payload.Json).RootElement,
+                    item.Priority,
+                    item.LockId,
+                    item.LockExpiresAt,
+                    item.ExpiryAt,
+                    item.ExpiryTtlSeconds,
+                    item.OriginalExpiryTtlSeconds,
+                    payload.ObjectClaimToken,
+                    payload.PayloadSize,
+                    payload.ContentType));
             }
-
-            var result = dequeueResult.Items.Select((item, i) =>
-                        new
-                        {
-                            item = item.ObjectClaimToken != null
-                                ? (object)new { objectClaimToken = item.ObjectClaimToken, contentType = item.BlobContentType }
-                                : JsonDocument.Parse(payloads[i]).RootElement,
-                            item.Priority,
-                            item.LockId,
-                            item.LockExpiresAt,
-                            item.ExpiryAt,
-                            item.ExpiryTtlSeconds,
-                            item.OriginalExpiryTtlSeconds
-                        }
-                    ).ToList();
 
             var response = await httpClient.PostAsync(state.Url, JsonContent.Create(result));
 
@@ -282,3 +273,16 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
         }
     }
 }
+
+/// <summary>One item of an HTTP sink's POST body, in the same shape as an HTTP dequeue's item.</summary>
+internal sealed record SinkItem(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? Item,
+    int Priority,
+    string LockId,
+    double LockExpiresAt,
+    double? ExpiryAt,
+    int? ExpiryTtlSeconds,
+    int? OriginalExpiryTtlSeconds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType);

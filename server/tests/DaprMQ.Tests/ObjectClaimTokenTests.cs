@@ -19,6 +19,20 @@ public class ObjectClaimTokenTests
     }
 
     [Fact]
+    public void IssuedForABlob_CarriesTheQueueIdAndSize()
+    {
+        var issuer = new ObjectClaimTokenIssuer(new ObjectClaimTokenConfig { SigningKey = SigningKey, TokenTtl = TimeSpan.FromMinutes(5) });
+
+        var token = issuer.Issue("orders", new BlobRef("orders/obj-1", 5_000_000, "application/json"));
+
+        Assert.True(issuer.TryResolve(token, out var claim, out _));
+        Assert.Equal("orders/obj-1", claim!.BlobReference);
+        Assert.Equal("application/json", claim.ContentType);
+        Assert.Equal("orders", claim.QueueId);
+        Assert.Equal(5_000_000, claim.Size);
+    }
+
+    [Fact]
     public void TryParse_NullContentType_RoundTrips()
     {
         var token = ObjectClaimToken.Create("my-queue/obj-2", null, TimeSpan.FromMinutes(5), SigningKey);

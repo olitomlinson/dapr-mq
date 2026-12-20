@@ -12,5 +12,11 @@ public sealed class PassThroughPayloadStore : IPayloadStore
     public Task<string> ReadAsync(string itemJson, BlobRef? blob, CancellationToken cancellationToken = default) =>
         blob == null ? Task.FromResult(itemJson) : throw new ObjectNotFoundException(blob.Key);
 
+    public async Task<DeliveredPayload> DeliverAsync(string queueId, string itemJson, BlobRef? blob, CancellationToken cancellationToken = default) =>
+        new(await ReadAsync(itemJson, blob, cancellationToken));
+
+    public Task<ClaimedObject> OpenClaimAsync(string token, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ClaimedObject(ClaimStatus.Invalid));
+
     public Task DeleteAsync(IEnumerable<BlobRef?> blobs) => Task.CompletedTask;
 }

@@ -9,7 +9,40 @@ public class PayloadStoreConfig
 {
     /// <summary>Largest JSON, in UTF-8 bytes, kept inline. 0 turns offload off.</summary>
     public int InlineMaxBytes { get; init; } = 65536;
+
+    /// <summary>Largest payload a buffered call returns inline; a larger one gets a claim token.</summary>
+    public int InlineDeliveryMaxBytes { get; init; } = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// A buffered dequeue stops adding items before its payloads pass this many bytes, so a batch stays
+    /// under the 16 MiB sidecar and SDK limits. It always returns at least one item.
+    /// </summary>
+    public int BatchBudgetBytes { get; init; } = 12 * 1024 * 1024;
+
+    /// <summary>What an item returned as a claim token counts against the batch budget.</summary>
+    public const int ClaimTokenAllowanceBytes = 512;
+
+    /// <summary>The delivery rule: whether a buffered call returns this payload inline.</summary>
+    public bool DeliversInline(BlobRef? blob) =>
+        blob == null || (blob.ContentType == "application/json" && blob.Size <= InlineDeliveryMaxBytes);
+
+    /// <summary>The bytes an item adds to a buffered response, by the delivery rule.</summary>
+    public long DeliverySize(string itemJson, BlobRef? blob) =>
+        blob == null ? Encoding.UTF8.GetByteCount(itemJson)
+        : DeliversInline(blob) ? blob.Size
+        : ClaimTokenAllowanceBytes;
 }
+
+/// <summary>
+/// How a buffered call returns one item's payload: inline as Json, or, when the delivery rule says not
+/// to, as a signed claim token with the payload's size and content type.
+/// </summary>
+public record DeliveredPayload(string? Json, string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null);
+
+public enum ClaimStatus { Ok, Invalid, Expired, NotFound }
+
+/// <summary>A claim token redeemed: on Ok, the payload's content (the caller disposes it), type and size.</summary>
+public record ClaimedObject(ClaimStatus Status, Stream? Content = null, string? ContentType = null, long? Size = null);
 
 /// <summary>Moves payloads between items and the Binary Store on the API server's side of the actor call.</summary>
 public interface IPayloadStore
@@ -24,6 +57,19 @@ public interface IPayloadStore
     /// <summary>The item's JSON: itemJson itself, or the blob's content. Throws ObjectNotFoundException if the blob is gone.</summary>
     Task<string> ReadAsync(string itemJson, BlobRef? blob, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The delivery rule for buffered calls: the payload inline when it is JSON no larger than
+    /// InlineDeliveryMaxBytes, otherwise a claim token for it, issued for queueId. Throws
+    /// ObjectNotFoundException if a blob to be read back is gone.
+    /// </summary>
+    Task<DeliveredPayload> DeliverAsync(string queueId, string itemJson, BlobRef? blob, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Redeems a claim token: verifies it, opens the payload, and postpones the blob's deletion to
+    /// BlobReapConfig.PostDownloadSeconds from now, best-effort. Never calls a queue actor.
+    /// </summary>
+    Task<ClaimedObject> OpenClaimAsync(string token, CancellationToken cancellationToken = default);
+
     /// <summary>Deletes the blobs now. Best-effort: a failure is logged and left to the reaper.</summary>
     Task DeleteAsync(IEnumerable<BlobRef?> blobs);
 }
@@ -31,7 +77,9 @@ public interface IPayloadStore
 public partial class PayloadStore(
     IObjectStore objectStore,
     IBlobReaperActorInvoker reaper,
+    IObjectClaimTokenIssuer tokens,
     PayloadStoreConfig config,
+    BlobReapConfig reapConfig,
     TimeProvider time,
     ILogger<PayloadStore> logger) : IPayloadStore
 {
@@ -93,6 +141,15 @@ public partial class PayloadStore(
         return result;
     }
 
+    public async Task<DeliveredPayload> DeliverAsync(string queueId, string itemJson, BlobRef? blob, CancellationToken cancellationToken = default)
+    {
+        if (config.DeliversInline(blob))
+        {
+            return new DeliveredPayload(await ReadAsync(itemJson, blob, cancellationToken));
+        }
+        return new DeliveredPayload(null, tokens.Issue(queueId, blob!), blob!.Size, blob.ContentType);
+    }
+
     public async Task<string> ReadAsync(string itemJson, BlobRef? blob, CancellationToken cancellationToken = default)
     {
         if (blob == null)
@@ -102,6 +159,34 @@ public partial class PayloadStore(
         await using var stream = await objectStore.DownloadAsync(blob.Key, cancellationToken);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return await reader.ReadToEndAsync(cancellationToken);
+    }
+
+    public async Task<ClaimedObject> OpenClaimAsync(string token, CancellationToken cancellationToken = default)
+    {
+        if (!tokens.TryResolve(token, out var claim, out var isExpired))
+        {
+            return new ClaimedObject(isExpired ? ClaimStatus.Expired : ClaimStatus.Invalid);
+        }
+
+        Stream content;
+        try
+        {
+            content = await objectStore.DownloadAsync(claim!.BlobReference, cancellationToken);
+        }
+        catch (ObjectNotFoundException)
+        {
+            return new ClaimedObject(ClaimStatus.NotFound);
+        }
+
+        try
+        {
+            await BlobReaping.PostponeDeletionAsync(reaper, claim.BlobReference, reapConfig.PostDownloadSeconds);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to postpone deletion of blob {BlobKey} after a download", claim.BlobReference);
+        }
+        return new ClaimedObject(ClaimStatus.Ok, content, claim.ContentType, claim.Size);
     }
 
     public async Task DeleteAsync(IEnumerable<BlobRef?> blobs)
