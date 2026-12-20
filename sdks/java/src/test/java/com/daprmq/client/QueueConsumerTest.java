@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
@@ -299,24 +298,27 @@ class QueueConsumerTest {
     @Test
     void stopInterruptsHandlersOnceTheDrainTimeoutRunsOut() throws Exception {
         FakeServerStream stream = new FakeServerStream();
-        AtomicBoolean interrupted = new AtomicBoolean();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
         QueueConsumer consumer = consumer(new FakeClient(stream), new QueueConsumerOptions().drainTimeoutMillis(100), ctx -> {
+            started.countDown();
             try {
                 Thread.sleep(60_000);
             } catch (InterruptedException e) {
-                interrupted.set(true);
+                interrupted.countDown();
                 throw e;
             }
         }, new CopyOnWriteArrayList<>());
 
         consumer.start();
         stream.deliver("L1");
-        TimeUnit.MILLISECONDS.sleep(50);
+        assertTrue(started.await(5, TimeUnit.SECONDS), "handler never started");
         long began = System.nanoTime();
         consumer.stop();
 
         assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) < 2000);
-        assertTrue(interrupted.get());
+        // stop() interrupts the handler but doesn't wait for it to exit, so wait for the interrupt to land.
+        assertTrue(interrupted.await(2, TimeUnit.SECONDS), "handler was not interrupted");
         assertEquals(List.of(), stream.settled()); // left unsettled: the server returns it when the stream closes
     }
 
