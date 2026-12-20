@@ -465,13 +465,12 @@ and anything larger is left to client-side claim-check libraries:
    - **SDK gRPC receive size:** 16 MiB on the .NET SDK's own channel
      (`DaprMQClient.MaxReceiveMessageBytes`). gRPC's 4 MB default rejected a larger `Consume`
      delivery. Calling the gRPC API directly isn't supported, so only the SDKs need this.
-   - **Follow-up: the other SDKs.** Java is done (`DaprMQClient.MAX_RECEIVE_MESSAGE_BYTES`,
-     `TransportLimitIT`), and so are Go (`daprmq.MaxReceiveMessageBytes`,
-     `TestTL01_Consume_Delivers_An_Item_At_The_Delivery_Cap`) and Python
-     (`MAX_RECEIVE_MESSAGE_BYTES`, `test_transport_limit.py`). TypeScript most likely still uses
-     gRPC's 4 MB default on its `Consume` channel. With offload, the largest inline delivery is
-     4 MiB, which passes 4 MB once framed: add the failing `Consume` test for an item at the delivery
-     cap first, then raise the receive limit to 16 MiB to match.
+   - **The other SDKs:** done in all four. Java (`DaprMQClient.MAX_RECEIVE_MESSAGE_BYTES`,
+     `TransportLimitIT`), Go (`daprmq.MaxReceiveMessageBytes`,
+     `TestTL01_Consume_Delivers_An_Item_At_The_Delivery_Cap`), Python (`MAX_RECEIVE_MESSAGE_BYTES`,
+     `test_transport_limit.py`) and TypeScript (`MAX_RECEIVE_MESSAGE_BYTES`,
+     `transportLimit.integration.test.ts`) each receive 16 MiB, with a `Consume` test for an item at
+     the 4 MiB delivery cap, which passes gRPC's 4 MB default once framed.
 
    The "16 MB gRPC message limit" quoted elsewhere in this proposal is the API server's channel to its
    own sidecar, not a limit consumers see. Once offload caps inline items at `DAPRMQ_INLINE_MAX_BYTES`,

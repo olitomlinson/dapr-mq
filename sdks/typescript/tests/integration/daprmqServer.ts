@@ -1,7 +1,7 @@
 /**
  * Starts a throwaway DaprMQ stack with Testcontainers (no docker compose, no pre-existing server),
  * mirroring server/tests/DaprMQ.IntegrationTests/Infrastructure/DaprTestEnvironment.cs: Postgres,
- * Dapr placement + scheduler, the DaprMQ API server and a daprd sidecar on one private network with
+ * Azurite (the Binary Store), Dapr placement + scheduler, the DaprMQ API server and a daprd sidecar on one private network with
  * dynamic host ports.
  *
  * `DaprTopology.perf(n)` scales it out as sdks/testing/PERFORMANCE_TESTS.md#scales-and-topology
@@ -21,6 +21,9 @@ export const API_IMAGE = process.env.DAPRMQ_API_IMAGE ?? "daprmq-api:test";
 const DAPR_VERSION = "1.19.1";
 const POSTGRES_PASSWORD = "test_password";
 const COMPONENTS_DIR = resolve(import.meta.dirname, "../../../../server/tests/DaprMQ.IntegrationTests/dapr-components");
+// The Binary Store component (binarystore.azure.blobstorage against Azurite), kept apart from
+// dapr-components; without it, items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue.
+const BLOBSTORE_DIR = resolve(COMPONENTS_DIR, "../dapr-blobstore");
 const STARTUP_TIMEOUT_MS = 90_000;
 const SCHEDULER_PORT = 50006;
 const LOAD_BALANCER_ALIAS = "api-lb";
@@ -202,6 +205,15 @@ export async function startDaprMQServer(topology = new DaprTopology(), image = A
     containers.push(postgres);
     await waitFor("postgres", async () => (await postgres.exec(["pg_isready", "-U", "postgres", "-d", "actor_state"])).exitCode === 0);
 
+    // The sidecar's binarystore component creates its blob container at init.
+    const azurite = await new GenericContainer("mcr.microsoft.com/azure-storage/azurite:3.37.0")
+      .withNetwork(network)
+      .withNetworkAliases("azurite")
+      .withCommand(["azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--skipApiVersionCheck", "--loose"])
+      .start();
+    containers.push(azurite);
+    await waitFor("azurite", async () => (await azurite.exec(["nc", "-z", "127.0.0.1", "10000"])).exitCode === 0);
+
     containers.push(
       await new GenericContainer(`ghcr.io/dapr/dapr:${DAPR_VERSION}`)
         .withNetwork(network)
@@ -259,12 +271,17 @@ export async function startDaprMQServer(topology = new DaprTopology(), image = A
           .withNetworkAliases(...(legacy ? [sidecarAlias, "dapr-sidecar"] : [sidecarAlias]))
           .withBindMounts([
             { source: COMPONENTS_DIR, target: "/tmp/dapr-components", mode: "ro" },
+            { source: BLOBSTORE_DIR, target: "/tmp/dapr-blobstore", mode: "ro" },
           ])
           .withCommand([
             "./daprd", "--app-id", "daprmq-api", "--app-channel-address", apiAlias, "--app-port", "5000",
             "--dapr-http-port", "3500", "--dapr-grpc-port", "50001",
             "--placement-host-address", "dapr-placement:50005", "--scheduler-host-address", topology.schedulerHostAddress,
-            "--resources-path", "/tmp/dapr-components", "--config", "/tmp/dapr-components/config.yml", "--log-level", "info",
+            "--resources-path", "/tmp/dapr-components", "--resources-path", "/tmp/dapr-blobstore",
+            "--config", "/tmp/dapr-components/config.yml",
+            // Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
+            "--max-body-size", "16Mi",
+            "--log-level", "info",
           ])
           .start(),
       );
@@ -272,7 +289,7 @@ export async function startDaprMQServer(topology = new DaprTopology(), image = A
 
     // Every replica on its own, not just through the load balancer (which answers as soon as one is up).
     for (const api of apis) {
-      const url = `http://localhost:${api.getMappedPort(5000)}`;
+      const url = `http://${api.getHost()}:${api.getMappedPort(5000)}`;
       await waitFor(`DaprMQ API + sidecar at ${url} (queue operations servable)`, () => operationsReady(url));
     }
 
@@ -286,11 +303,12 @@ export async function startDaprMQServer(topology = new DaprTopology(), image = A
         .withCopyContentToContainer([{ content: topology.nginxConfig(), target: "/etc/nginx/nginx.conf" }])
         .start();
       containers.push(front);
-      const lbUrl = `http://localhost:${front.getMappedPort(5000)}`;
+      const lbUrl = `http://${front.getHost()}:${front.getMappedPort(5000)}`;
       await waitFor("nginx load balancer", () => operationsReady(lbUrl));
     }
 
-    return { httpUrl: `http://localhost:${front.getMappedPort(5000)}`, grpcAddress: `localhost:${front.getMappedPort(5001)}`, stop };
+    const host = front.getHost();
+    return { httpUrl: `http://${host}:${front.getMappedPort(5000)}`, grpcAddress: `${host}:${front.getMappedPort(5001)}`, stop };
   } catch (err) {
     await stop();
     throw err;
