@@ -35,7 +35,7 @@ defer client.Close()
 | `GRPCDialOptions` | plaintext | Applied after the default, so `grpc.WithTransportCredentials(...)` switches to TLS |
 | `Retry` | see below | `daprmq.RetryOptions` |
 
-`Client` is REST-backed for every operation except `ConsumeSession` and `WaitForReady`, which use gRPC. It is safe for concurrent use; share one per process. `Close()` releases the gRPC connection (ending any open streams) and is safe to call more than once.
+`Client` is REST-backed for every operation except `ConsumeSession` and `WaitForReady`, which use gRPC. The gRPC connection accepts messages up to `daprmq.MaxReceiveMessageBytes` (16 MiB), so a `Consume` delivery at the server's inline cap fits; a `grpc.WithDefaultCallOptions` in `GRPCDialOptions` overrides it. It is safe for concurrent use; share one per process. `Close()` releases the gRPC connection (ending any open streams) and is safe to call more than once.
 
 ### Errors
 
@@ -49,7 +49,7 @@ if errors.As(err, &mqErr) && mqErr.Code == daprmq.CodeLockNotFound {
 }
 ```
 
-Codes: `CodeLockNotFound`, `CodeLockExpired`, `CodeValidation`, `CodeNotFound`, `CodeSessionNotFound`, `CodeSessionLocked`, `CodeSessionLeaseExpired`, `CodeInvalidLeaseID`, `CodeSessionActorUnavailable`, `CodeNoSessionsAvailable`, `CodeSessionLost`, `CodeUnavailable`, `CodeDeliveryUnknown`. A code the server sends that isn't in that list comes through unchanged as a `Code` string. `StatusCode` holds the HTTP status when there was one.
+Codes: `CodeLockNotFound`, `CodeLockExpired`, `CodeValidation`, `CodeNotFound`, `CodeSessionNotFound`, `CodeSessionLocked`, `CodeSessionLeaseExpired`, `CodeInvalidLeaseID`, `CodeSessionActorUnavailable`, `CodeNoSessionsAvailable`, `CodeSessionLost`, `CodeUnavailable`, `CodeDeliveryUnknown`, and for large payloads `CodePayloadTooLarge`, `CodeObjectStoreFull`, `CodeObjectClaimExpired`, `CodeObjectNotFound`. A code the server sends that isn't in that list comes through unchanged as a `Code` string. `StatusCode` holds the HTTP status when there was one.
 
 Not errors: an empty queue (`DequeueLocked` returns a result with no `Items`), a locked queue (`Locked: true`), and no session available (`AcceptSession` returns `nil, nil`).
 
@@ -115,6 +115,58 @@ for _, item := range result.Items {
 - `DeadLetter(ctx, queueID, lockID, opts)` moves the item to `{queueID}-deadletter`.
 
 Durations sent to the server (`TTL`, `LeaseDuration`, `ExtendLock`'s `additional`, `ExpiryTTL`) are whole seconds, rounded up.
+
+## Large payloads
+
+Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
+
+- **Streaming calls** (`EnqueueStream`, `DequeueStream`) carry the payload as bytes, of any content type, up to the server's object limit (1 GiB by default). Neither the SDK nor the server holds it in memory.
+- **Buffered calls** (`DequeueLocked`, `Consume`, `ConsumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver JSON of up to 4 MiB inline in `Item`. A larger payload, or one that isn't JSON, arrives with `Item` nil and `ObjectClaimToken`, `PayloadSize` and `ContentType` set (the embedded `Payload`): open it with `OpenObject`.
+
+```go
+// Stream in. An io.ReadSeeker (*os.File, *bytes.Reader) is rewound and retried after a failed
+// attempt; any other io.Reader is sent once and never retried.
+f, _ := os.Open("clip.mp4")
+defer f.Close()
+_, err := client.EnqueueStream(ctx, "videos", f, "video/mp4", &daprmq.EnqueueStreamOptions{Priority: daprmq.Ptr(1)})
+
+// Stream out: always locked. Read the payload, close it, then settle by LockID.
+result, err := client.DequeueStream(ctx, "videos", &daprmq.DequeueStreamOptions{LockTTL: 2 * time.Minute})
+if err == nil && result.Item != nil {
+    item := result.Item
+    _, copyErr := io.Copy(out, item.Body)
+    item.Close()
+    if copyErr == nil {
+        err = client.Acknowledge(ctx, "videos", item.LockID, nil)
+    }
+}
+
+// Buffered dequeue of an item over the cap: fetch it by its claim token.
+locked, _ := client.DequeueLocked(ctx, "orders", nil)
+for _, i := range locked.Items {
+    if i.ObjectClaimToken != "" {
+        payload, err := client.OpenObject(ctx, i.ObjectClaimToken)
+        // payload.Body, payload.ContentType, payload.Length; payload.Close() when done
+    }
+}
+```
+
+The lock on a streamed item starts when `DequeueStream` returns, before the body is read, so reading the payload counts against `LockTTL` (default 30 seconds). For a large payload, pass a longer one or call `ExtendLock` while reading. Settle only after the read succeeds: `Acknowledge`, or `Nack`/`DeadLetter` on failure. An unsettled lock expires and the item returns to its position with `DeliveryCount` + 1. Closing the item closes the HTTP response; it does not release the lock. An empty queue returns a nil `Item`; a locked one returns `Locked: true`.
+
+Deliveries from `Consume`/`ConsumeSession` and the consumers' messages have `OpenPayload(ctx)`, which returns the payload as a stream either way: fetched by its token, or the inline `Item`'s JSON. A handler that never calls it transfers nothing extra.
+
+```go
+consumer := daprmq.NewQueueConsumer(client, "orders", func(ctx context.Context, m daprmq.QueueMessage) error {
+    payload, err := m.OpenPayload(ctx)
+    if err != nil {
+        return err
+    }
+    defer payload.Close()
+    return process(ctx, payload.Body)
+}, nil)
+```
+
+Failures: `CodePayloadTooLarge` (over the object limit), `CodeObjectStoreFull` (the Binary Store is out of space), `CodeObjectClaimExpired` (the token outlived its claim period, 24 hours after settlement by default), `CodeObjectNotFound`, and `CodeValidation` for a malformed token.
 
 ## Consuming a queue over a stream (`Consume`)
 

@@ -39,6 +39,13 @@ const (
 	// connection broke after it was sent) and it isn't safe to repeat automatically. See
 	// docs/TIMEOUTS_AND_RETRIES.md for what to do per operation.
 	CodeDeliveryUnknown Code = "DELIVERY_UNKNOWN"
+
+	// Large payloads: the payload is over the server's object limit (HTTP 413), the object store is
+	// full (507), a claim token has expired (410), or the object behind it is gone (404).
+	CodePayloadTooLarge    Code = "PAYLOAD_TOO_LARGE"
+	CodeObjectStoreFull    Code = "OBJECT_STORE_FULL"
+	CodeObjectClaimExpired Code = "OBJECT_CLAIM_EXPIRED"
+	CodeObjectNotFound     Code = "OBJECT_NOT_FOUND"
 )
 
 // Error is the error every DaprMQ failure returns. Caller cancellation is not one: it comes back
