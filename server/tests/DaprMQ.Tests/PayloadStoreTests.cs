@@ -26,6 +26,7 @@ public class PayloadStoreTests
     }
 
     private const int DeliveryCap = 1000;
+    private const long ObjectCap = 5000;
     private readonly ObjectClaimTokenIssuer _issuer = new(new ObjectClaimTokenConfig
     {
         SigningKey = "test-signing-key-that-is-long-enough-for-hmac-sha256"u8.ToArray(),
@@ -34,7 +35,7 @@ public class PayloadStoreTests
 
     private PayloadStore Create(int limit = Limit) =>
         new(_store.Object, _reaper.Object, _issuer,
-            new PayloadStoreConfig { InlineMaxBytes = limit, InlineDeliveryMaxBytes = DeliveryCap },
+            new PayloadStoreConfig { InlineMaxBytes = limit, InlineDeliveryMaxBytes = DeliveryCap, ObjectMaxBytes = ObjectCap },
             new BlobReapConfig { BackstopSeconds = 30, PostDownloadSeconds = 60 }, _time, NullLogger<PayloadStore>.Instance);
 
     private static EnqueueItem Item(int bytes, double? expiryAt = 1_000_100) =>
@@ -220,5 +221,97 @@ public class PayloadStoreTests
         var claimed = await Create().OpenClaimAsync(_issuer.Issue("q", new BlobRef("q/1", 12, "application/json")));
 
         Assert.Equal(ClaimStatus.NotFound, claimed.Status);
+    }
+
+    private static MemoryStream Body(string text) => new(Encoding.UTF8.GetBytes(text));
+
+    private static MemoryStream Bytes(int n) => new(new byte[n]);
+
+    [Fact]
+    public async Task StoreStream_SmallJson_IsInline()
+    {
+        var stored = await Create().StoreStreamAsync("q", Body("{\"n\":1}"), "application/json; charset=utf-8", null);
+
+        Assert.Equal("{\"n\":1}", stored.ItemJson);
+        Assert.Null(stored.Blob);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task StoreStream_InvalidJson_IsRejected()
+    {
+        await Assert.ThrowsAsync<InvalidPayloadException>(() => Create().StoreStreamAsync("q", Body("{nope"), "application/json", null));
+    }
+
+    [Fact]
+    public async Task StoreStream_JsonOverTheInlineLimit_IsUploadedWhole()
+    {
+        byte[]? uploaded = null;
+        _store.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string p, string o, Stream content, string? _, CancellationToken _) =>
+            {
+                using var copy = new MemoryStream();
+                await content.CopyToAsync(copy);
+                uploaded = copy.ToArray();
+                return $"{p}/{o}";
+            });
+        var json = $"\"{new string('a', 3000)}\"";
+
+        var stored = await Create().StoreStreamAsync("q", Body(json), "application/json", 1_000_100);
+
+        Assert.Equal(string.Empty, stored.ItemJson);
+        Assert.Equal(json.Length, stored.Blob!.Size);
+        Assert.Equal("application/json", stored.Blob.ContentType);
+        Assert.Equal(json, Encoding.UTF8.GetString(uploaded!));
+        Assert.StartsWith("schedule ", _calls[0]);
+    }
+
+    [Fact]
+    public async Task StoreStream_SmallBinary_IsUploadedWithItsContentType()
+    {
+        byte[]? uploaded = null;
+        _store.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), "image/png", It.IsAny<CancellationToken>()))
+            .Returns(async (string p, string o, Stream content, string? _, CancellationToken _) =>
+            {
+                using var copy = new MemoryStream();
+                await content.CopyToAsync(copy);
+                uploaded = copy.ToArray();
+                return $"{p}/{o}";
+            });
+
+        var stored = await Create().StoreStreamAsync("q", Bytes(4), "image/png", null);
+
+        Assert.Equal(new BlobRef(stored.Blob!.Key, 4, "image/png"), stored.Blob);
+        Assert.Equal(4, uploaded!.Length);
+    }
+
+    [Fact]
+    public async Task StoreStream_OverTheObjectCap_IsTooLarge_AndThePartialBlobIsDeleted()
+    {
+        _store.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string p, string o, Stream content, string? _, CancellationToken _) =>
+            {
+                await content.CopyToAsync(Stream.Null);
+                return $"{p}/{o}";
+            });
+
+        await Assert.ThrowsAsync<ObjectTooLargeException>(() => Create().StoreStreamAsync("q", Bytes((int)ObjectCap + 1), "application/octet-stream", null));
+
+        _store.Verify(s => s.DeleteAsync(It.Is<string>(k => k.StartsWith("q/")), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task StoreStream_AtTheObjectCap_IsStored()
+    {
+        _store.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string p, string o, Stream content, string? _, CancellationToken _) =>
+            {
+                await content.CopyToAsync(Stream.Null);
+                return $"{p}/{o}";
+            });
+
+        var stored = await Create().StoreStreamAsync("q", Bytes((int)ObjectCap), "application/octet-stream", null);
+
+        Assert.Equal(ObjectCap, stored.Blob!.Size);
     }
 }

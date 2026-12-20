@@ -180,6 +180,10 @@ blobStore:
   # at least inlineMaxBytes.
   inlineDeliveryMaxBytes: 4194304
 
+  # Largest payload, in bytes, any enqueue accepts (POST /queue/{id}/enqueue-stream streams up to this).
+  # The Binary Store's own limit, if lower, still applies.
+  objectMaxBytes: 1073741824
+
   # HMAC signing key for ObjectClaimTokens (opaque tokens issued in place of raw blob references
   # when large-object items are dequeued). Must be set explicitly for any non-dev deployment - the
   # application falls back to an insecure dev-only default if left empty.
