@@ -342,8 +342,10 @@ One storage rule, and the consumer's call decides how a payload comes back ([pro
   a blob whose item never commits is still deleted. Settlement (acknowledge, plain dequeue) reschedules it for
   `BlobReapConfig`'s delay (24 hours, at least the token lifetime), replacing the first reminder. `BlobReaperActor` holds
   one reminder per blob.
-- **Topic publish isn't offloaded.** One blob shared by N subscriber queues would be reaped on the first subscriber's
-  settlement, so a published item stays inline.
+- **Topic publish.** A large published payload is uploaded once, under the `topic_{topicId}` prefix, and its
+  `BlobRef` is marked `Shared`: every subscriber's copy references the one blob. Settling a copy doesn't reschedule a
+  shared blob's deletion, so it is deleted only at the message's expiry plus 24 hours, as scheduled before the upload.
+  Dead-lettering only ever postpones that deletion.
 
 ## Scheduled delivery
 
@@ -769,7 +771,7 @@ metadata:
 - **Memory Optimization**: With offloading enabled (v4.1+), only head, buffer, and tail segments kept in memory
 - **Priority-Based Ordering**: Items are FIFO within each priority level (0 = highest priority)
 - **Lazy Expiry**: Expired messages are removed only when a dequeue reaches them, so they count towards queue depth until then
-- **Topic Publish Stays Inline**: Large payload offload covers queue enqueues only; a published item is stored inline in every subscriber queue
+- **Shared Topic Blobs Live Until Expiry**: A large published payload is stored once for all subscribers and kept until the message expires (plus 24 hours), even after every subscriber has settled it
 - **No Transactions**: Enqueue/Dequeue are separate operations
 - **State Store Dependency**: Requires configured Dapr state store
 - **Language**: C# implementation only (.NET 10.0+)

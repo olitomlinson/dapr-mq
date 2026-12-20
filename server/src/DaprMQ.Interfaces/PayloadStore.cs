@@ -61,6 +61,12 @@ public interface IPayloadStore
     Task<List<EnqueueItem>> OffloadAsync(string queueId, IReadOnlyList<EnqueueItem> items, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// OffloadAsync for a topic publish: the blobs go under ownerId's prefix and are marked Shared, as
+    /// every subscriber's copy of an item references the one blob.
+    /// </summary>
+    Task<List<EnqueueItem>> OffloadSharedAsync(string ownerId, IReadOnlyList<EnqueueItem> items, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// The storage rule for a streamed payload: JSON no larger than InlineMaxBytes is returned inline;
     /// anything else streams into the Binary Store, its deletion scheduled first for the item's expiry
     /// plus a grace period. JSON small enough to be delivered inline is checked to be valid
@@ -114,7 +120,13 @@ public partial class PayloadStore(
     public static string KeyPrefix(string queueId) =>
         queueId.Length == 0 ? "_" : InvalidPrefixChars().Replace(queueId, "_");
 
-    public async Task<List<EnqueueItem>> OffloadAsync(string queueId, IReadOnlyList<EnqueueItem> items, CancellationToken cancellationToken = default)
+    public Task<List<EnqueueItem>> OffloadAsync(string queueId, IReadOnlyList<EnqueueItem> items, CancellationToken cancellationToken = default) =>
+        OffloadAsync(queueId, items, shared: false, cancellationToken);
+
+    public Task<List<EnqueueItem>> OffloadSharedAsync(string ownerId, IReadOnlyList<EnqueueItem> items, CancellationToken cancellationToken = default) =>
+        OffloadAsync(ownerId, items, shared: true, cancellationToken);
+
+    private async Task<List<EnqueueItem>> OffloadAsync(string queueId, IReadOnlyList<EnqueueItem> items, bool shared, CancellationToken cancellationToken)
     {
         var result = items.ToList();
         if (config.InlineMaxBytes <= 0)
@@ -146,7 +158,7 @@ public partial class PayloadStore(
                     var bytes = Encoding.UTF8.GetBytes(item.ItemJson);
                     using var content = new MemoryStream(bytes);
                     var stored = await objectStore.UploadAsync(prefix, objectId, content, JsonContentType, ct);
-                    uploaded[i] = new BlobRef(stored, bytes.Length, JsonContentType);
+                    uploaded[i] = new BlobRef(stored, bytes.Length, JsonContentType, shared);
                 });
         }
         catch

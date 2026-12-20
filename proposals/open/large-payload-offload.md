@@ -1,6 +1,6 @@
 # Large payloads: one storage rule, consumer-chosen delivery
 
-**Status:** implemented (2026-12-20): phases 1 to 3 in #137 to #141, phase 5 in #144, #145, #146, #148 and #149, phase 6 in the docs PR; phase 4 was dropped. Open questions 2 (topic publish) and 6 (transport limits) remain. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
+**Status:** implemented (2026-12-20): phases 1 to 3 in #137 to #141, phase 5 in #144, #145, #146, #148 and #149, phase 6 in the docs PR; phase 4 was dropped. Open question 2 (topic publish) in the topic publish PR; open question 6 (transport limits) remains. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
 
 ## Context
 
@@ -144,8 +144,9 @@ The blobs are durable before the actor commits, so a 200 still means every item 
 upload fails, the server deletes the blobs already uploaded for that request and returns the upload's
 error: 413 for too large, 507 when the store is full, 503 when it's unavailable. Nothing is enqueued.
 
-**Topic publish isn't offloaded in the first phase.** One blob shared by N subscriber queues would be
-reaped on the first subscriber's acknowledge. See [Open questions](#open-questions) 2.
+**Topic publish** uploads each large payload once, under the topic's prefix, and marks its reference
+`Shared`. Settling a subscriber's copy leaves a shared blob; only the deletion scheduled before the upload,
+at the message's expiry plus the grace period, removes it. See [Open questions](#open-questions) 2.
 
 ### Delivery: signed claim tokens
 
@@ -431,6 +432,10 @@ and anything larger is left to client-side claim-check libraries:
      blob with its own `reapAt`. The cost is one copy kept for the message's whole lifetime, a year by
      default, which is still less than today's inline copy per subscriber. A copy per subscriber
      (N uploads in `TopicActor`'s turn) and reference counting were considered and rejected.
+   - *Implemented (2026-12-20):* as recommended, with a `Shared` flag on `BlobRef` in place of `reapAt`:
+     the deletion is already scheduled at expiry plus grace by the upload, as for queue enqueues
+     (question 3), so the queue actor only has to skip shared blobs on settlement. Dead-lettering keeps
+     the one blob and postpones its deletion, which only ever moves later.
 3. **Leaked blobs.** A crash or `DELIVERY_UNKNOWN` between upload and commit leaks a blob, and the
    Binary Store can't list. ASB's libraries clean up with storage lifecycle rules that delete by age.
    - *Recommendation:* every message now has an expiry, so queue enqueues can use the same pattern as

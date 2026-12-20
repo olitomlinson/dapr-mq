@@ -15,13 +15,15 @@ public class TopicController : ControllerBase
     private readonly ITopicActorInvoker _actorInvoker;
     private readonly MessageExpiryStamper _expiryStamper;
     private readonly IScheduleActorInvoker _scheduleActorInvoker;
+    private readonly IPayloadStore _payloads;
 
-    public TopicController(ILogger<TopicController> logger, ITopicActorInvoker actorInvoker, MessageExpiryStamper expiryStamper, IScheduleActorInvoker scheduleActorInvoker)
+    public TopicController(ILogger<TopicController> logger, ITopicActorInvoker actorInvoker, MessageExpiryStamper expiryStamper, IScheduleActorInvoker scheduleActorInvoker, IPayloadStore payloads)
     {
         _logger = logger;
         _actorInvoker = actorInvoker;
         _expiryStamper = expiryStamper;
         _scheduleActorInvoker = scheduleActorInvoker;
+        _payloads = payloads;
     }
 
     /// <summary>
@@ -54,15 +56,21 @@ public class TopicController : ControllerBase
                 IdempotencyKey = apiItem.IdempotencyKey
             }, apiItem.ExpiryTtlSeconds, apiItem.DeliverAt)).ToList();
 
+            // Large payloads are uploaded once, as Shared blobs: every subscriber's copy references the
+            // same blob, so settling one copy leaves it and only its deletion at expiry removes it.
+            var ownerId = $"topic:{topicId}";
             if (request.Items.Any(i => _expiryStamper.IsFuture(i.DeliverAt)))
             {
-                var scheduled = await _scheduleActorInvoker.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(
-                    new ActorId(ScheduleActorIds.ForTopic(topicId)),
-                    ActorMethodNames.Schedule,
-                    new ScheduleRequest
-                    {
-                        Items = actorItems.Select((item, i) => new ScheduleItem { Item = item, DeliverAt = QueueController.ToUnixSeconds(request.Items[i].DeliverAt) }).ToList()
-                    });
+                var scheduled = await OffloadedEnqueue.RunAsync(_payloads, ownerId, actorItems,
+                    stored => _scheduleActorInvoker.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(
+                        new ActorId(ScheduleActorIds.ForTopic(topicId)),
+                        ActorMethodNames.Schedule,
+                        new ScheduleRequest
+                        {
+                            Items = stored.Select((item, i) => new ScheduleItem { Item = item, DeliverAt = QueueController.ToUnixSeconds(request.Items[i].DeliverAt) }).ToList()
+                        }),
+                    r => OffloadedEnqueue.Unkept(r, actorItems.Count),
+                    shared: true);
 
                 if (!scheduled.Success)
                 {
@@ -74,10 +82,13 @@ public class TopicController : ControllerBase
                 return StatusCode(202, new ApiScheduledPublishResponse(true, scheduled.ScheduleIds));
             }
 
-            var result = await _actorInvoker.InvokeMethodAsync<PublishRequest, PublishResponse>(
-                new ActorId(topicId),
-                ActorMethodNames.Publish,
-                new PublishRequest { Items = actorItems });
+            var result = await OffloadedEnqueue.RunAsync(_payloads, ownerId, actorItems,
+                stored => _actorInvoker.InvokeMethodAsync<PublishRequest, PublishResponse>(
+                    new ActorId(topicId),
+                    ActorMethodNames.Publish,
+                    new PublishRequest { Items = stored }),
+                r => OffloadedEnqueue.Unkept(r, actorItems.Count),
+                shared: true);
 
             if (!result.Accepted)
             {
@@ -90,6 +101,16 @@ public class TopicController : ControllerBase
         {
             _logger.LogWarning(ex, $"Error publishing to topic {topicId}");
             return new DeliveryFailureResult(ex);
+        }
+        catch (ObjectTooLargeException ex)
+        {
+            _logger.LogWarning(ex, "A payload for topic {TopicId} is larger than the object store accepts", topicId);
+            return StatusCode(413, new ApiErrorResponse("A payload is larger than the object store accepts"));
+        }
+        catch (ObjectStoreFullException ex)
+        {
+            _logger.LogWarning(ex, "Object store full while publishing to topic {TopicId}", topicId);
+            return StatusCode(507, new ApiErrorResponse("The object store is full"));
         }
         catch (Exception ex)
         {

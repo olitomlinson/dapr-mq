@@ -14,18 +14,23 @@ public static class OffloadedEnqueue
     /// and for the items <paramref name="unkept"/> names. After a call whose outcome is unknown they are
     /// kept, for the reaper to delete at their expiry. A failure to store a payload is thrown as
     /// ObjectTooLargeException, ObjectStoreFullException, or a NotDelivered ActorCallException.
+    /// With <paramref name="shared"/>, for a topic publish, the blobs are offloaded as Shared under
+    /// <paramref name="queueId"/>, the topic's owner id.
     /// </summary>
     public static async Task<TResult> RunAsync<TResult>(
         IPayloadStore payloads,
         string queueId,
         List<EnqueueItem> items,
         Func<List<EnqueueItem>, Task<TResult>> call,
-        Func<TResult, IEnumerable<int>> unkept)
+        Func<TResult, IEnumerable<int>> unkept,
+        bool shared = false)
     {
         List<EnqueueItem> stored;
         try
         {
-            stored = await payloads.OffloadAsync(queueId, items);
+            stored = shared
+                ? await payloads.OffloadSharedAsync(queueId, items)
+                : await payloads.OffloadAsync(queueId, items);
         }
         catch (Exception ex) when (ex is not ObjectTooLargeException and not ObjectStoreFullException)
         {
@@ -50,6 +55,10 @@ public static class OffloadedEnqueue
     /// <summary>A failed enqueue kept nothing; a successful one kept all but its duplicates.</summary>
     public static IEnumerable<int> Unkept(EnqueueResponse result, int count) =>
         result.Success ? result.DeduplicatedIndexes : Enumerable.Range(0, count);
+
+    /// <summary>A rejected publish kept nothing.</summary>
+    public static IEnumerable<int> Unkept(PublishResponse result, int count) =>
+        result.Accepted ? [] : Enumerable.Range(0, count);
 
     /// <summary>A failed schedule kept nothing.</summary>
     public static IEnumerable<int> Unkept(ScheduleResponse result, int count) =>

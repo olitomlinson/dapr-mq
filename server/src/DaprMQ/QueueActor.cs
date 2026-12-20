@@ -1707,10 +1707,13 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         return Task.CompletedTask;
     }
 
-    /// <summary>Schedules the blob's deletion after the turn commits (see SaveStateAndReapAsync).</summary>
+    /// <summary>
+    /// Schedules the blob's deletion after the turn commits (see SaveStateAndReapAsync). Not a Shared
+    /// blob: other subscribers' copies still reference it, and its deletion at expiry is already scheduled.
+    /// </summary>
     private void StageReap(BlobRef? blob)
     {
-        if (blob != null)
+        if (blob is { Shared: false })
         {
             _blobsToReap.Add(blob);
         }
