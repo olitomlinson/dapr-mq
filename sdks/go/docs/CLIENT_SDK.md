@@ -84,7 +84,7 @@ _, err := client.Enqueue(ctx, "my-queue", []daprmq.EnqueueItem{
     {Item: urgent, Priority: daprmq.Ptr(daprmq.PriorityFastLane)},
 }, nil)
 
-result, err := client.DequeueLocked(ctx, "my-queue", &daprmq.DequeueLockedOptions{TTL: 60 * time.Second})
+result, err := client.DequeueLocked(ctx, "my-queue", &daprmq.DequeueLockedOptions{LockTTL: 60 * time.Second})
 if err != nil {
     return err
 }

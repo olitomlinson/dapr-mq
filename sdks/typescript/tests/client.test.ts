@@ -81,7 +81,7 @@ describe("DaprMQClient.dequeueLocked", () => {
     });
     const client = createClient(fake.fetch);
 
-    const result = await client.dequeueLocked("q", { count: 5, ttlSeconds: 60, leaseId: "lease-1" });
+    const result = await client.dequeueLocked("q", { count: 5, lockTtlSeconds: 60, leaseId: "lease-1" });
 
     expect(result?.items).toHaveLength(1);
     expect(result?.items[0].lockId).toBe("L1");

@@ -349,11 +349,11 @@ class DaprMQClient:
         queue_id: str,
         *,
         count: int = 1,
-        ttl_seconds: int = 30,
+        lock_ttl_seconds: int = 30,
         lease_id: str | None = None,
         allow_competing_consumers: bool = False,
     ) -> DequeueLockedResult | None:
-        headers = {"require-ack": "true", "count": str(count), "ttl-seconds": str(ttl_seconds)}
+        headers = {"require-ack": "true", "count": str(count), "ttl-seconds": str(lock_ttl_seconds)}
         if lease_id is not None:
             headers["lease-id"] = lease_id
         if allow_competing_consumers:

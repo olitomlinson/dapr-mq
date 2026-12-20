@@ -355,8 +355,8 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
         return dequeueLocked(queueId, 1, 30, null);
     }
 
-    public DequeueLockedResult dequeueLocked(String queueId, int count, int ttlSeconds, String leaseId) {
-        return dequeueLocked(queueId, count, ttlSeconds, leaseId, false);
+    public DequeueLockedResult dequeueLocked(String queueId, int count, int lockTtlSeconds, String leaseId) {
+        return dequeueLocked(queueId, count, lockTtlSeconds, leaseId, false);
     }
 
     /**
@@ -364,11 +364,11 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
      * server otherwise answers 423 Locked while any lock is outstanding) - needed when scaling a
      * consumer out to multiple replicas.
      */
-    public DequeueLockedResult dequeueLocked(String queueId, int count, int ttlSeconds, String leaseId, boolean allowCompetingConsumers) {
+    public DequeueLockedResult dequeueLocked(String queueId, int count, int lockTtlSeconds, String leaseId, boolean allowCompetingConsumers) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("require-ack", "true");
         headers.put("count", String.valueOf(count));
-        headers.put("ttl-seconds", String.valueOf(ttlSeconds));
+        headers.put("ttl-seconds", String.valueOf(lockTtlSeconds));
         if (leaseId != null) {
             headers.put("lease-id", leaseId);
         }

@@ -135,7 +135,7 @@ public sealed class StateReadsScenario(DaprTestEnvironment stack, DaprMQClient c
         var expiring = Queue("lock-expiry");
         const int locked = 20;
         await EnqueueAsync(expiring, locked, ct);
-        Assert(await client.DequeueLockedAsync(expiring, count: locked, ttlSeconds: 1, ct: ct));
+        Assert(await client.DequeueLockedAsync(expiring, count: locked, lockTtlSeconds: 1, ct: ct));
         await Task.Delay(TimeSpan.FromSeconds(2.5), ct);
         await Step("lock-expiry-sweep", locked, async () =>
         {

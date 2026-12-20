@@ -423,17 +423,18 @@ export class DaprMQClient {
     queueId: string,
     options: {
       count?: number;
-      ttlSeconds?: number;
+      /** How long the locks last, in seconds. Default 30. */
+      lockTtlSeconds?: number;
       leaseId?: string;
       allowCompetingConsumers?: boolean;
       signal?: AbortSignal;
     } = {},
   ): Promise<DequeueLockedResult | null> {
-    const { count = 1, ttlSeconds = 30, leaseId, allowCompetingConsumers = false, signal } = options;
+    const { count = 1, lockTtlSeconds = 30, leaseId, allowCompetingConsumers = false, signal } = options;
     const headers: Record<string, string> = {
       "require-ack": "true",
       count: String(count),
-      "ttl-seconds": String(ttlSeconds),
+      "ttl-seconds": String(lockTtlSeconds),
     };
     if (leaseId != null) {
       headers["lease-id"] = leaseId;

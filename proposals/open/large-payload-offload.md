@@ -1,6 +1,6 @@
 # Large payloads: one storage rule, consumer-chosen delivery
 
-**Status:** implemented (2026-12-20): phases 1 to 3 in #137 to #141, phase 5 in #144, #145, #146, #148 and #149, phase 6 in the docs PR; phase 4 was dropped. Open questions 2 (topic publish) and 6 (transport limits) and follow-up 7 (`lockTtlSeconds`) remain. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
+**Status:** implemented (2026-12-20): phases 1 to 3 in #137 to #141, phase 5 in #144, #145, #146, #148 and #149, phase 6 in the docs PR; phase 4 was dropped. Open questions 2 (topic publish) and 6 (transport limits) remain. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
 
 ## Context
 
@@ -476,8 +476,7 @@ and anything larger is left to client-side claim-check libraries:
    own sidecar, not a limit consumers see. Once offload caps inline items at `DAPRMQ_INLINE_MAX_BYTES`,
    recompute the largest segment save, actor response and delivery from that threshold, the delivery
    cap and the batch budget, and set both limits from the result, possibly back to the defaults.
-7. **Follow-up: rename `ttlSeconds` to `lockTtlSeconds` on `DequeueLocked` in all five SDKs.** The
-   new stream dequeue calls it `lockTtlSeconds`, because a bare `ttlSeconds` reads like the message
-   expiry (`expiryTtlSeconds`). The existing `DequeueLocked` parameter is released, so renaming it is a
-   source-breaking change for callers that pass it by name: do it in its own PR with a release note.
-   The HTTP header (`ttl-seconds`) and the gRPC field stay as they are.
+7. **Done: `DequeueLocked`'s `ttlSeconds` is `lockTtlSeconds` in every SDK** (`lock_ttl_seconds` in
+   Python, `LockTTL` in Go), matching the stream dequeue, so it can't be read as the message expiry
+   (`expiryTtlSeconds`). Source-breaking for callers that passed it by name; the HTTP header
+   (`ttl-seconds`) and the gRPC field are unchanged.

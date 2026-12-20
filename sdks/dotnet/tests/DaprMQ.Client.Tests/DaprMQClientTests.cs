@@ -152,7 +152,7 @@ public class DaprMQClientTests
             """{"items":[{"item":{"task":"x"},"priority":0,"lockId":"L1","lockExpiresAt":123.0}],"locked":false}""");
         var client = CreateClient(handler);
 
-        var result = await client.DequeueLockedAsync("q", count: 5, ttlSeconds: 60, leaseId: "lease-1");
+        var result = await client.DequeueLockedAsync("q", count: 5, lockTtlSeconds: 60, leaseId: "lease-1");
 
         Assert.NotNull(result);
         Assert.Single(result!.Items);
