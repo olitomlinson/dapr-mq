@@ -23,12 +23,68 @@ public record EnqueueResult(bool Success, string Message, int ItemsEnqueued, int
 /// <summary>
 /// A locked item. ExpiryAt (Unix seconds) and ExpiryTtlSeconds are the message's expiry, not the lock's;
 /// OriginalExpiryTtlSeconds is set only on items from a dead-letter queue.
+/// A payload over the server's inline delivery cap comes back without Item: ObjectClaimToken is set, with
+/// PayloadSize and ContentType, and <see cref="IDaprMQClient.OpenObjectAsync"/> fetches it.
 /// </summary>
 public record DequeueLockedItemDto(
     JsonElement Item, int Priority, string LockId, double LockExpiresAt,
-    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null);
+    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null,
+    string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null);
 
 public record DequeueLockedResult(IReadOnlyList<DequeueLockedItemDto> Items, bool Locked, string? Message);
+
+/// <summary>A payload read as a stream, from the server or the Binary Store. Dispose it to release the connection.</summary>
+public class PayloadStream : IAsyncDisposable, IDisposable
+{
+    public required Stream Content { get; init; }
+    public required string ContentType { get; init; }
+
+    /// <summary>The payload's size in bytes, when known.</summary>
+    public long? Length { get; init; }
+
+    internal IDisposable? Owner { get; init; }
+
+    public void Dispose()
+    {
+        Content.Dispose();
+        Owner?.Dispose();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Content.DisposeAsync();
+        Owner?.Dispose();
+    }
+
+    internal static PayloadStream FromJson(JsonElement item) => new()
+    {
+        Content = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(item.GetRawText()), writable: false),
+        ContentType = "application/json"
+    };
+}
+
+/// <summary>The item's fields for <see cref="IDaprMQClient.EnqueueStreamAsync"/>.</summary>
+public record EnqueueStreamOptions(int Priority = 1, string? IdempotencyKey = null, string? SessionId = null, int? ExpiryTtlSeconds = null, DateTimeOffset? DeliverAt = null);
+
+/// <summary>
+/// A locked item from <see cref="IDaprMQClient.DequeueStreamAsync"/>, its payload streamed as Content.
+/// Settle it by LockId like any locked item.
+/// </summary>
+public sealed class StreamedItem : PayloadStream
+{
+    public required int Priority { get; init; }
+    public required string LockId { get; init; }
+    public required double LockExpiresAt { get; init; }
+
+    /// <summary>1 on a first delivery, 2 on the first redelivery, and so on.</summary>
+    public required int DeliveryCount { get; init; }
+
+    /// <summary>When the message expires, in Unix seconds.</summary>
+    public double? ExpiryAt { get; init; }
+}
+
+/// <summary>Item is null when the queue is locked (Locked is true).</summary>
+public record DequeueStreamResult(StreamedItem? Item, bool Locked, string? Message);
 
 public record NackResult(bool DeadLettered, int DeliveryCount, string? DlqId);
 
@@ -70,6 +126,14 @@ public record SessionLease(string SessionId, string LeaseId, double LeaseExpires
 /// </summary>
 public sealed class SessionDelivery
 {
+    /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
+    public string? ObjectClaimToken { get; init; }
+    public long? PayloadSize { get; init; }
+    public string? ContentType { get; init; }
+
+    /// <summary>The payload as a stream: fetched by its claim token on first call, or the inline Item.</summary>
+    public Func<CancellationToken, Task<PayloadStream>> OpenPayloadAsync { get; init; } = _ => throw new NotSupportedException();
+
     public required string SessionId { get; init; }
     public required string LockId { get; init; }
     public required JsonElement Item { get; init; }
@@ -143,6 +207,14 @@ public record ConsumeOptions
 /// </summary>
 public sealed class QueueDelivery
 {
+    /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
+    public string? ObjectClaimToken { get; init; }
+    public long? PayloadSize { get; init; }
+    public string? ContentType { get; init; }
+
+    /// <summary>The payload as a stream: fetched by its claim token on first call, or the inline Item.</summary>
+    public Func<CancellationToken, Task<PayloadStream>> OpenPayloadAsync { get; init; } = _ => throw new NotSupportedException();
+
     public required string LockId { get; init; }
     public required JsonElement Item { get; init; }
     public required int Priority { get; init; }

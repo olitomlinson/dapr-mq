@@ -125,3 +125,27 @@ public class DeliveryUnknownException : DaprMQException
     /// <summary>For Enqueue: each item's key, in order (null where the item had none).</summary>
     public IReadOnlyList<string?> IdempotencyKeys { get; }
 }
+
+/// <summary>The payload is larger than the server accepts (HTTP 413).</summary>
+public class PayloadTooLargeException : DaprMQException
+{
+    public PayloadTooLargeException(string message) : base(message, "PAYLOAD_TOO_LARGE") { }
+}
+
+/// <summary>The server's Binary Store is full (HTTP 507).</summary>
+public class ObjectStoreFullException : DaprMQException
+{
+    public ObjectStoreFullException(string message) : base(message, "OBJECT_STORE_FULL") { }
+}
+
+/// <summary>The claim token has expired (HTTP 410).</summary>
+public class ObjectClaimExpiredException : DaprMQException
+{
+    public ObjectClaimExpiredException(string message) : base(message, "OBJECT_CLAIM_EXPIRED") { }
+}
+
+/// <summary>The claim token is valid but the payload has already been deleted (HTTP 404).</summary>
+public class ObjectNotFoundException : DaprMQException
+{
+    public ObjectNotFoundException(string message) : base(message, "OBJECT_NOT_FOUND") { }
+}

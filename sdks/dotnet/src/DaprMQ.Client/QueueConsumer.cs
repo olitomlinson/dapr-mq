@@ -69,7 +69,19 @@ public enum QueueHandlerFailureAction
 /// </summary>
 public record QueueMessageContext(
     string QueueId, string LockId, JsonElement Item, int Priority, int DeliveryCount,
-    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null);
+    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null)
+{
+    /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
+    public string? ObjectClaimToken { get; init; }
+    public long? PayloadSize { get; init; }
+    public string? ContentType { get; init; }
+
+    internal Func<CancellationToken, Task<PayloadStream>>? Opener { get; init; }
+
+    /// <summary>The payload as a stream: fetched by its claim token, or the inline Item. Dispose it.</summary>
+    public Task<PayloadStream> OpenPayloadAsync(CancellationToken ct = default) =>
+        Opener?.Invoke(ct) ?? Task.FromResult(PayloadStream.FromJson(Item));
+}
 
 /// <summary>
 /// Runs a handler over a plain queue's <see cref="IDaprMQClient.ConsumeAsync"/> stream: the handler's
@@ -277,7 +289,13 @@ public sealed class QueueConsumer : IAsyncDisposable
             try
             {
                 await _handler(new QueueMessageContext(_queueId, delivery.LockId, delivery.Item, delivery.Priority, delivery.DeliveryCount,
-                    delivery.ExpiryAt, delivery.ExpiryTtlSeconds, delivery.OriginalExpiryTtlSeconds), ct);
+                    delivery.ExpiryAt, delivery.ExpiryTtlSeconds, delivery.OriginalExpiryTtlSeconds)
+                {
+                    ObjectClaimToken = delivery.ObjectClaimToken,
+                    PayloadSize = delivery.PayloadSize,
+                    ContentType = delivery.ContentType,
+                    Opener = delivery.OpenPayloadAsync
+                }, ct);
             }
             catch (Exception)
             {

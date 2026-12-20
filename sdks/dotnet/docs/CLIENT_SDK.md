@@ -33,9 +33,9 @@ var client = new DaprMQClient(new DaprMQClientOptions
 var client = new DaprMQClient(httpClient, grpcChannel);
 ```
 
-`IDaprMQClient` is REST-backed for every operation except `ConsumeSessionAsync`, which is the one method built on the `ConsumeSession` gRPC streaming RPC - everything else (`Enqueue`, `DequeueLocked`, `Acknowledge`, `AcknowledgeBatch`, `ExtendLock`, `Nack`, `DeadLetter`, `AcceptSession`, `RenewSessionLease`, `ReleaseSession`) is a plain HTTP call under the hood.
+`IDaprMQClient` is REST-backed for every operation except `ConsumeSessionAsync`, which is the one method built on the `ConsumeSession` gRPC streaming RPC - everything else (`Enqueue`, `EnqueueStream`, `DequeueLocked`, `DequeueStream`, `OpenObject`, `Acknowledge`, `AcknowledgeBatch`, `ExtendLock`, `Nack`, `DeadLetter`, `AcceptSession`, `RenewSessionLease`, `ReleaseSession`) is a plain HTTP call under the hood.
 
-Errors map to typed exceptions under `DaprMQ.Client.Exceptions` (`LockNotFoundException`, `LockExpiredException`, `SessionNotFoundException`, `SessionLockedException`, `SessionLeaseExpiredException`, `InvalidLeaseIdException`, `SessionActorUnavailableException`, `NoSessionsAvailableException`, `SessionLostException`, `ValidationException`, `ActorNotFoundException`, `DaprMQUnavailableException`, `DeliveryUnknownException`), all deriving from `DaprMQException`. A `204 No Content` (queue empty / no session available) is not an error - `DequeueLockedAsync`/`AcceptSessionAsync` return `null` instead of throwing.
+Errors map to typed exceptions under `DaprMQ.Client.Exceptions` (`LockNotFoundException`, `LockExpiredException`, `SessionNotFoundException`, `SessionLockedException`, `SessionLeaseExpiredException`, `InvalidLeaseIdException`, `SessionActorUnavailableException`, `NoSessionsAvailableException`, `SessionLostException`, `ValidationException`, `ActorNotFoundException`, `PayloadTooLargeException`, `ObjectStoreFullException`, `ObjectClaimExpiredException`, `ObjectNotFoundException`, `DaprMQUnavailableException`, `DeliveryUnknownException`), all deriving from `DaprMQException`. A `204 No Content` (queue empty / no session available) is not an error - `DequeueLockedAsync`/`AcceptSessionAsync` return `null` instead of throwing.
 
 ## Retries, failures and waiting for a server
 
@@ -98,6 +98,76 @@ await client.CancelScheduledAsync("reminders", result.ScheduleIds![0]);
 ```
 
 **Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass `allowCompetingConsumers: true` so each can hold its own locks concurrently.
+
+## Large payloads
+
+Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
+
+- **Buffered calls** (`DequeueLockedAsync`, `ConsumeAsync`, `ConsumeSessionAsync`, `QueueConsumer`,
+  `SessionQueueConsumer`) return a payload over the server's inline delivery cap (4 MiB by default)
+  without `Item`. `ObjectClaimToken`, `PayloadSize` and `ContentType` are set instead.
+- **Streaming calls** return the payload as a stream, of any content type, up to the server's
+  `DAPRMQ_OBJECT_MAX_BYTES` (1 GiB by default). Neither the SDK nor the server holds it in memory.
+
+```csharp
+// Stream in: any content type. Small JSON is stored inline; anything else goes to the Binary Store.
+await using (var file = File.OpenRead("clip.mp4"))
+{
+    await client.EnqueueStreamAsync("videos", file, "video/mp4", new EnqueueStreamOptions(Priority: 1));
+}
+
+// Stream out: always locked. Read the payload, then settle by LockId.
+var result = await client.DequeueStreamAsync("videos", lockTtlSeconds: 120);
+if (result?.Item is { } item)
+{
+    var lockId = item.LockId;
+    await using (item)
+    await using (var output = File.Create("out.mp4"))
+    {
+        await item.Content.CopyToAsync(output);
+    }
+    await client.AcknowledgeAsync("videos", lockId);
+}
+
+// Buffered dequeue of an item over the cap: fetch it by its claim token.
+var locked = await client.DequeueLockedAsync("orders");
+foreach (var i in locked?.Items ?? [])
+{
+    if (i.ObjectClaimToken != null)
+    {
+        await using var payload = await client.OpenObjectAsync(i.ObjectClaimToken);
+        // payload.Content, payload.ContentType, payload.Length
+    }
+}
+```
+
+The lock on a streamed item starts when `DequeueStreamAsync` returns, before the body is read, so
+reading the payload counts against `lockTtlSeconds` (default 30). For a large payload, pass a longer
+`lockTtlSeconds` or call `ExtendLockAsync` while reading. Settle only after the read succeeds:
+`AcknowledgeAsync`, or `NackAsync`/`DeadLetterAsync` on failure. An unsettled lock expires and the
+item returns to its position with `DeliveryCount` + 1. Disposing the item closes the HTTP response;
+it does not release the lock.
+
+In `Consume` deliveries and consumer handlers, `OpenPayloadAsync()` returns the payload as a stream
+either way: fetched by its token on first call, or the inline `Item`'s JSON. A handler that never
+calls it transfers nothing extra.
+
+```csharp
+await using var consumer = new QueueConsumer(client, "orders", new QueueConsumerOptions(), async (ctx, ct) =>
+{
+    await using var payload = await ctx.OpenPayloadAsync(ct);
+    await ProcessAsync(payload.Content, ct);
+});
+```
+
+- `EnqueueStreamAsync` retries a failure that certainly sent nothing only when the stream can seek
+  back to where it started; a forward-only stream (a network body, a pipe) gets one attempt. It
+  leaves the stream open.
+- A token lasts 24 hours. Fetching it keeps the payload another 24 hours. It doesn't touch the
+  lock, so settle the item as usual.
+- `HttpClient.Timeout` (100 s by default) bounds a whole upload, and a download until its headers.
+  Raise it for large uploads over slow links.
+- If a `DequeueStreamAsync` transfer breaks part-way, the item comes back when its lock expires.
 
 ## Consuming a queue over a stream (`ConsumeAsync`, `QueueConsumer`)
 

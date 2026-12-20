@@ -10,6 +10,22 @@ public interface IDaprMQClient
     /// </summary>
     Task CancelScheduledAsync(string queueId, string scheduleId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Enqueues one item whose payload is <paramref name="content"/>, streamed to the server (up to its
+    /// DAPRMQ_OBJECT_MAX_BYTES, 1 GiB by default) without being buffered. JSON small enough is stored
+    /// inline; anything else goes to the Binary Store. Retried only when the stream can seek back.
+    /// </summary>
+    Task<EnqueueResult> EnqueueStreamAsync(string queueId, Stream content, string contentType, EnqueueStreamOptions? options = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Locks and returns one item with its payload as a stream, however large; null when the queue is
+    /// empty. Dispose the item when done, then settle it by LockId.
+    /// </summary>
+    Task<DequeueStreamResult?> DequeueStreamAsync(string queueId, int lockTtlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default);
+
+    /// <summary>Fetches a payload by the claim token a dequeue or Consume delivery carried. Dispose it.</summary>
+    Task<PayloadStream> OpenObjectAsync(string objectClaimToken, CancellationToken ct = default);
+
     Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int ttlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default);
 
     Task AcknowledgeAsync(string queueId, string lockId, string? leaseId = null, CancellationToken ct = default);

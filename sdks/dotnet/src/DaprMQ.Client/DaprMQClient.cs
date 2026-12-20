@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using DaprMQ.Client.Exceptions;
 using Grpc.Core;
@@ -139,6 +140,178 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         throw await MapGenericErrorAsync(response, ct);
     }
 
+    public async Task<EnqueueResult> EnqueueStreamAsync(string queueId, Stream content, string contentType, EnqueueStreamOptions? options = null, CancellationToken ct = default)
+    {
+        options ??= new EnqueueStreamOptions();
+        var key = options.IdempotencyKey ?? (_retry.AutoIdempotencyKeys ? Guid.NewGuid().ToString("N") : null);
+        // A retry re-sends the body, so only a stream that can seek back to where it started is retried.
+        var start = content.CanSeek ? content.Position : -1;
+
+        HttpRequestMessage Build()
+        {
+            if (start >= 0)
+            {
+                content.Position = start;
+            }
+
+            var body = new SourceStreamContent(content, start >= 0 ? content.Length - start : null);
+            body.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(contentType);
+            var request = new HttpRequestMessage(HttpMethod.Post, Path(queueId, "enqueue-stream")) { Content = body };
+            request.Headers.Add("priority", options.Priority.ToString(CultureInfo.InvariantCulture));
+            if (key != null)
+            {
+                request.Headers.Add("idempotency-key", key);
+            }
+            if (options.SessionId != null)
+            {
+                request.Headers.Add("session-id", options.SessionId);
+            }
+            if (options.ExpiryTtlSeconds is int ttl)
+            {
+                request.Headers.Add("expiry-ttl-seconds", ttl.ToString(CultureInfo.InvariantCulture));
+            }
+            if (options.DeliverAt is DateTimeOffset at)
+            {
+                request.Headers.Add("deliver-at", at.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            }
+            return request;
+        }
+
+        using var response = await SendAsync("EnqueueStream", queueId, Build, unknownIsRetryable: key != null, [key], ct, canRetry: start >= 0);
+        if (!response.IsSuccessStatusCode)
+        {
+            var message = await ReadErrorMessageAsync(response, ct);
+            throw response.StatusCode switch
+            {
+                HttpStatusCode.RequestEntityTooLarge => new PayloadTooLargeException(message),
+                HttpStatusCode.InsufficientStorage => new ObjectStoreFullException(message),
+                HttpStatusCode.BadRequest => new ValidationException(message),
+                _ => new DaprMQException(message)
+            };
+        }
+
+        var result = await ReadRequiredAsync<EnqueueResponseWire>(response, ct);
+        return new EnqueueResult(result.Success, result.Message, result.ItemsEnqueued, result.ItemsDeduplicated, result.ItemsScheduled, result.ScheduleIds);
+    }
+
+    public async Task<DequeueStreamResult?> DequeueStreamAsync(string queueId, int lockTtlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default)
+    {
+        HttpRequestMessage Build()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, Path(queueId, "dequeue-stream"));
+            request.Headers.Add("require-ack", "true");
+            request.Headers.Add("ttl-seconds", lockTtlSeconds.ToString(CultureInfo.InvariantCulture));
+            if (leaseId != null)
+            {
+                request.Headers.Add("lease-id", leaseId);
+            }
+            if (allowCompetingConsumers)
+            {
+                request.Headers.Add("allow-competing-consumers", "true");
+            }
+            return request;
+        }
+
+        // Headers only: the body is the payload, read by the caller as it arrives.
+        var response = await SendAsync("DequeueStream", queueId, Build, unknownIsRetryable: false, null, ct, HttpCompletionOption.ResponseHeadersRead);
+        try
+        {
+            if (response.StatusCode == HttpStatusCode.NoContent)
+            {
+                response.Dispose();
+                return null;
+            }
+
+            if (response.StatusCode == HttpStatusCode.Locked)
+            {
+                var locked = await response.Content.ReadFromJsonAsync<LockedResponseWire>(JsonOptions, ct);
+                response.Dispose();
+                return new DequeueStreamResult(null, true, locked?.Message);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var message = await ReadErrorMessageAsync(response, ct);
+                throw response.StatusCode == HttpStatusCode.Gone
+                    ? new SessionLeaseExpiredException(message)
+                    : new ValidationException(message);
+            }
+
+            var item = new StreamedItem
+            {
+                Content = await response.Content.ReadAsStreamAsync(ct),
+                ContentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
+                Length = response.Content.Headers.ContentLength,
+                Priority = int.Parse(Header(response, "priority") ?? "1", CultureInfo.InvariantCulture),
+                LockId = Header(response, "lock-id") ?? throw new DaprMQException("dequeue-stream returned no lock-id"),
+                LockExpiresAt = double.Parse(Header(response, "lock-expires-at") ?? "0", CultureInfo.InvariantCulture),
+                DeliveryCount = int.Parse(Header(response, "delivery-count") ?? "1", CultureInfo.InvariantCulture),
+                ExpiryAt = Header(response, "expiry-at") is string at ? double.Parse(at, CultureInfo.InvariantCulture) : null,
+                Owner = response
+            };
+            return new DequeueStreamResult(item, false, null);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
+
+    public async Task<PayloadStream> OpenObjectAsync(string objectClaimToken, CancellationToken ct = default)
+    {
+        // A fetch changes nothing on the server, so an unknown outcome is safe to repeat.
+        var response = await SendAsync("OpenObject", string.Empty,
+            () => new HttpRequestMessage(HttpMethod.Get, $"object/{Uri.EscapeDataString(objectClaimToken)}"),
+            unknownIsRetryable: true, null, ct, HttpCompletionOption.ResponseHeadersRead);
+        try
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                var message = await ReadErrorMessageAsync(response, ct);
+                throw response.StatusCode switch
+                {
+                    HttpStatusCode.BadRequest => new ValidationException(message),
+                    HttpStatusCode.Gone => new ObjectClaimExpiredException(message),
+                    HttpStatusCode.NotFound => new ObjectNotFoundException(message),
+                    _ => new DaprMQException(message)
+                };
+            }
+
+            return new PayloadStream
+            {
+                Content = await response.Content.ReadAsStreamAsync(ct),
+                ContentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
+                Length = response.Content.Headers.ContentLength,
+                Owner = response
+            };
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>An item returned by claim token has no JSON: its Item is left undefined.</summary>
+    private static JsonElement ParseItem(string itemJson) =>
+        itemJson.Length == 0 ? default : JsonDocument.Parse(itemJson).RootElement.Clone();
+
+    private static string? NullIfEmpty(string value) => value.Length == 0 ? null : value;
+
+    /// <summary>Opens a delivery's payload: by its claim token when it has one, else its inline JSON.</summary>
+    private Func<CancellationToken, Task<PayloadStream>> OpenPayloadFor(string objectClaimToken, string itemJson) =>
+        objectClaimToken.Length > 0
+            ? ct => OpenObjectAsync(objectClaimToken, ct)
+            : _ => Task.FromResult(new PayloadStream
+            {
+                Content = new MemoryStream(Encoding.UTF8.GetBytes(itemJson), writable: false),
+                ContentType = "application/json"
+            });
+
+    private static string? Header(HttpResponseMessage response, string name) =>
+        response.Headers.TryGetValues(name, out var values) ? values.FirstOrDefault() : null;
+
     public async Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int ttlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default)
     {
         HttpRequestMessage Build()
@@ -186,7 +359,8 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
 
         var result = await ReadRequiredAsync<DequeueLockedResponseWire>(response, ct);
         var items = result.Items
-            .Select(i => new DequeueLockedItemDto(i.Item, i.Priority, i.LockId, i.LockExpiresAt, i.ExpiryAt, i.ExpiryTtlSeconds, i.OriginalExpiryTtlSeconds))
+            .Select(i => new DequeueLockedItemDto(i.Item, i.Priority, i.LockId, i.LockExpiresAt, i.ExpiryAt, i.ExpiryTtlSeconds, i.OriginalExpiryTtlSeconds,
+                i.ObjectClaimToken, i.PayloadSize, i.ContentType))
             .ToList();
         return new DequeueLockedResult(items, result.Locked, result.Message);
     }
@@ -419,7 +593,11 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                         {
                             SessionId = assignedSessionId,
                             LockId = delivered.LockId,
-                            Item = JsonDocument.Parse(delivered.ItemJson).RootElement.Clone(),
+                            Item = ParseItem(delivered.ItemJson),
+                            ObjectClaimToken = NullIfEmpty(delivered.ObjectClaimToken),
+                            PayloadSize = delivered.ObjectClaimToken.Length > 0 ? delivered.PayloadSize : null,
+                            ContentType = NullIfEmpty(delivered.ContentType),
+                            OpenPayloadAsync = OpenPayloadFor(delivered.ObjectClaimToken, delivered.ItemJson),
                             Priority = delivered.Priority,
                             LockExpiresAt = delivered.LockExpiresAt,
                             ExpiryAt = delivered.HasExpiryAt ? delivered.ExpiryAt : null,
@@ -554,7 +732,11 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                         yield return new QueueDelivery
                         {
                             LockId = delivered.LockId,
-                            Item = JsonDocument.Parse(delivered.ItemJson).RootElement.Clone(),
+                            Item = ParseItem(delivered.ItemJson),
+                            ObjectClaimToken = NullIfEmpty(delivered.ObjectClaimToken),
+                            PayloadSize = delivered.ObjectClaimToken.Length > 0 ? delivered.PayloadSize : null,
+                            ContentType = NullIfEmpty(delivered.ContentType),
+                            OpenPayloadAsync = OpenPayloadFor(delivered.ObjectClaimToken, delivered.ItemJson),
                             Priority = delivered.Priority,
                             LockExpiresAt = delivered.LockExpiresAt,
                             DeliveryCount = delivered.DeliveryCount,
@@ -664,9 +846,10 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
     /// </summary>
     private async Task<HttpResponseMessage> SendAsync(
         string operation, string queueId, Func<HttpRequestMessage> build, bool unknownIsRetryable,
-        IReadOnlyList<string?>? idempotencyKeys, CancellationToken ct)
+        IReadOnlyList<string?>? idempotencyKeys, CancellationToken ct,
+        HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead, bool canRetry = true)
     {
-        var retries = _retry.Timeout > TimeSpan.Zero;
+        var retries = canRetry && _retry.Timeout > TimeSpan.Zero;
         var deadline = DateTimeOffset.UtcNow + _retry.Timeout;
         var backoff = _retry.InitialBackoff;
 
@@ -684,7 +867,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
             string reason;
             try
             {
-                var response = await _httpClient.SendAsync(request, ct);
+                var response = await _httpClient.SendAsync(request, completion, ct);
                 var marker = response.Headers.TryGetValues(DeliveryMarkerHeader, out var values) ? values.FirstOrDefault() : null;
                 if (marker is not ("not-delivered" or "unknown"))
                 {
