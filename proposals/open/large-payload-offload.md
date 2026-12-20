@@ -474,3 +474,8 @@ and anything larger is left to client-side claim-check libraries:
    own sidecar, not a limit consumers see. Once offload caps inline items at `DAPRMQ_INLINE_MAX_BYTES`,
    recompute the largest segment save, actor response and delivery from that threshold, the delivery
    cap and the batch budget, and set both limits from the result, possibly back to the defaults.
+7. **Follow-up: rename `ttlSeconds` to `lockTtlSeconds` on `DequeueLocked` in all five SDKs.** The
+   new stream dequeue calls it `lockTtlSeconds`, because a bare `ttlSeconds` reads like the message
+   expiry (`expiryTtlSeconds`). The existing `DequeueLocked` parameter is released, so renaming it is a
+   source-breaking change for callers that pass it by name: do it in its own PR with a release note.
+   The HTTP header (`ttl-seconds`) and the gRPC field stay as they are.

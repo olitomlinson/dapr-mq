@@ -194,13 +194,13 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         return new EnqueueResult(result.Success, result.Message, result.ItemsEnqueued, result.ItemsDeduplicated, result.ItemsScheduled, result.ScheduleIds);
     }
 
-    public async Task<DequeueStreamResult?> DequeueStreamAsync(string queueId, int ttlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default)
+    public async Task<DequeueStreamResult?> DequeueStreamAsync(string queueId, int lockTtlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default)
     {
         HttpRequestMessage Build()
         {
             var request = new HttpRequestMessage(HttpMethod.Post, Path(queueId, "dequeue-stream"));
             request.Headers.Add("require-ack", "true");
-            request.Headers.Add("ttl-seconds", ttlSeconds.ToString(CultureInfo.InvariantCulture));
+            request.Headers.Add("ttl-seconds", lockTtlSeconds.ToString(CultureInfo.InvariantCulture));
             if (leaseId != null)
             {
                 request.Headers.Add("lease-id", leaseId);

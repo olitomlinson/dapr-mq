@@ -130,7 +130,7 @@ public class DaprMQClientStreamingTests
             return Task.FromResult(response);
         });
 
-        var result = await CreateClient(handler).DequeueStreamAsync("q").WaitAsync(TimeSpan.FromSeconds(5));
+        var result = await CreateClient(handler).DequeueStreamAsync("q", lockTtlSeconds: 90).WaitAsync(TimeSpan.FromSeconds(5));
 
         await using var item = result!.Item!;
         Assert.Equal("video/mp4", item.ContentType);
@@ -141,6 +141,7 @@ public class DaprMQClientStreamingTests
         Assert.Equal(9999.25, item.ExpiryAt);
         Assert.Equal(16, await item.Content.ReadAsync(new byte[16]));
         Assert.Equal("true", handler.LastRequest!.Headers.GetValues("require-ack").Single());
+        Assert.Equal("90", handler.LastRequest!.Headers.GetValues("ttl-seconds").Single());
     }
 
     [Fact]

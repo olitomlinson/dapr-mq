@@ -21,7 +21,7 @@ public interface IDaprMQClient
     /// Locks and returns one item with its payload as a stream, however large; null when the queue is
     /// empty. Dispose the item when done, then settle it by LockId.
     /// </summary>
-    Task<DequeueStreamResult?> DequeueStreamAsync(string queueId, int ttlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default);
+    Task<DequeueStreamResult?> DequeueStreamAsync(string queueId, int lockTtlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default);
 
     /// <summary>Fetches a payload by the claim token a dequeue or Consume delivery carried. Dispose it.</summary>
     Task<PayloadStream> OpenObjectAsync(string objectClaimToken, CancellationToken ct = default);

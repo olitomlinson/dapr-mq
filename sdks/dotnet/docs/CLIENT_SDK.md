@@ -117,7 +117,7 @@ await using (var file = File.OpenRead("clip.mp4"))
 }
 
 // Stream out: always locked. Read the payload, then settle by LockId.
-var result = await client.DequeueStreamAsync("videos");
+var result = await client.DequeueStreamAsync("videos", lockTtlSeconds: 120);
 if (result?.Item is { } item)
 {
     var lockId = item.LockId;
@@ -140,6 +140,13 @@ foreach (var i in locked?.Items ?? [])
     }
 }
 ```
+
+The lock on a streamed item starts when `DequeueStreamAsync` returns, before the body is read, so
+reading the payload counts against `lockTtlSeconds` (default 30). For a large payload, pass a longer
+`lockTtlSeconds` or call `ExtendLockAsync` while reading. Settle only after the read succeeds:
+`AcknowledgeAsync`, or `NackAsync`/`DeadLetterAsync` on failure. An unsettled lock expires and the
+item returns to its position with `DeliveryCount` + 1. Disposing the item closes the HTTP response;
+it does not release the lock.
 
 In `Consume` deliveries and consumer handlers, `OpenPayloadAsync()` returns the payload as a stream
 either way: fetched by its token on first call, or the inline `Item`'s JSON. A handler that never
