@@ -52,7 +52,19 @@ public enum SessionHandlerFailureAction
 /// </summary>
 public record SessionMessageContext(
     string QueueId, string SessionId, string LockId, JsonElement Item, int Priority,
-    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null);
+    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null)
+{
+    /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
+    public string? ObjectClaimToken { get; init; }
+    public long? PayloadSize { get; init; }
+    public string? ContentType { get; init; }
+
+    internal Func<CancellationToken, Task<PayloadStream>>? Opener { get; init; }
+
+    /// <summary>The payload as a stream: fetched by its claim token, or the inline Item. Dispose it.</summary>
+    public Task<PayloadStream> OpenPayloadAsync(CancellationToken ct = default) =>
+        Opener?.Invoke(ct) ?? Task.FromResult(PayloadStream.FromJson(Item));
+}
 
 /// <summary>
 /// Manages a pool of `MaxConcurrentSessions` independent slots, each looping over a
@@ -258,7 +270,13 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
     {
         var ct = _handlerCts.Token;
         var context = new SessionMessageContext(_queueId, delivery.SessionId, delivery.LockId, delivery.Item, delivery.Priority,
-            delivery.ExpiryAt, delivery.ExpiryTtlSeconds, delivery.OriginalExpiryTtlSeconds);
+            delivery.ExpiryAt, delivery.ExpiryTtlSeconds, delivery.OriginalExpiryTtlSeconds)
+        {
+            ObjectClaimToken = delivery.ObjectClaimToken,
+            PayloadSize = delivery.PayloadSize,
+            ContentType = delivery.ContentType,
+            Opener = delivery.OpenPayloadAsync
+        };
         try
         {
             await _handler(context, ct);
