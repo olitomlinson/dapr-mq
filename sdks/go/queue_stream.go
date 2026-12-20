@@ -22,6 +22,7 @@ type QueueStream struct {
 	call           pb.DaprMQ_ConsumeClient
 	cancel         context.CancelFunc
 	onSettleFailed func(lockID string, err error)
+	open           func(ctx context.Context, token string) (*PayloadStream, error) // Client.OpenObject
 
 	mu        sync.Mutex // guards sends and closed
 	closed    bool
@@ -41,8 +42,15 @@ type QueueDelivery struct {
 	// a lapsed lock, and so on.
 	DeliveryCount int
 	MessageExpiry
+	// Payload is set, with Item empty, when the payload is too large to deliver inline.
+	Payload
 
 	stream *QueueStream
+}
+
+// OpenPayload opens the payload as a stream: fetched by its claim token, or the inline Item's JSON.
+func (d *QueueDelivery) OpenPayload(ctx context.Context) (*PayloadStream, error) {
+	return d.Payload.openPayload(ctx, d.Item)
 }
 
 // Consume opens a Consume stream on a plain queue. Cancelling ctx ends the stream at once.
@@ -63,7 +71,7 @@ func (c *Client) Consume(ctx context.Context, queueID string, options *ConsumeOp
 		LockTtlSeconds:          int32(wholeSeconds(options.LockTTL, 30)),
 		AllowCompetingConsumers: options.AllowCompetingConsumers,
 	}
-	s := &QueueStream{parent: ctx, call: call, cancel: cancel, onSettleFailed: options.OnSettleFailed}
+	s := &QueueStream{parent: ctx, call: call, cancel: cancel, onSettleFailed: options.OnSettleFailed, open: c.OpenObject}
 	if err := call.Send(&pb.ConsumeRequest{Payload: &pb.ConsumeRequest_Start{Start: start}}); err != nil && !errors.Is(err, io.EOF) {
 		// io.EOF means the stream already ended; Receive reports why.
 		cancel()
@@ -93,9 +101,10 @@ func (s *QueueStream) Receive() (*QueueDelivery, error) {
 		case *pb.ConsumeResponse_Delivered:
 			d := p.Delivered
 			return &QueueDelivery{
-				LockID: d.LockId, Item: json.RawMessage(d.ItemJson), Priority: int(d.Priority),
+				LockID: d.LockId, Item: inlineItem(d.ItemJson), Priority: int(d.Priority),
 				LockExpiresAt: unixSeconds(d.LockExpiresAt), DeliveryCount: int(d.DeliveryCount),
-				MessageExpiry: messageExpiry(d.ExpiryAt, d.ExpiryTtlSeconds, d.OriginalExpiryTtlSeconds), stream: s,
+				MessageExpiry: messageExpiry(d.ExpiryAt, d.ExpiryTtlSeconds, d.OriginalExpiryTtlSeconds),
+				Payload:       payloadOf(d.ObjectClaimToken, d.PayloadSize, d.ContentType, s.open), stream: s,
 			}, nil
 		case *pb.ConsumeResponse_SettleFailed:
 			if s.onSettleFailed != nil {

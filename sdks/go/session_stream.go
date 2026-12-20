@@ -24,6 +24,7 @@ type SessionStream struct {
 	parent context.Context
 	call   pb.DaprMQ_ConsumeSessionClient
 	cancel context.CancelFunc
+	open   func(ctx context.Context, token string) (*PayloadStream, error) // Client.OpenObject
 
 	mu        sync.Mutex // guards sends, closed and sessionID
 	closed    bool
@@ -42,8 +43,15 @@ type SessionDelivery struct {
 	Priority      int
 	LockExpiresAt time.Time
 	MessageExpiry
+	// Payload is set, with Item empty, when the payload is too large to deliver inline.
+	Payload
 
 	stream *SessionStream
+}
+
+// OpenPayload opens the payload as a stream: fetched by its claim token, or the inline Item's JSON.
+func (d *SessionDelivery) OpenPayload(ctx context.Context) (*PayloadStream, error) {
+	return d.Payload.openPayload(ctx, d.Item)
 }
 
 // ConsumeSession opens a ConsumeSession stream: it claims options.SessionID, or any available
@@ -70,7 +78,7 @@ func (c *Client) ConsumeSession(ctx context.Context, queueID string, options *Co
 	if options.SessionID != "" {
 		start.SessionId = &options.SessionID
 	}
-	s := &SessionStream{parent: ctx, call: call, cancel: cancel, sessionID: options.SessionID}
+	s := &SessionStream{parent: ctx, call: call, cancel: cancel, sessionID: options.SessionID, open: c.OpenObject}
 	if err := call.Send(&pb.ConsumeSessionRequest{Payload: &pb.ConsumeSessionRequest_Start{Start: start}}); err != nil && !errors.Is(err, io.EOF) {
 		// io.EOF means the stream already ended; Receive reports why.
 		cancel()
@@ -111,9 +119,10 @@ func (s *SessionStream) Receive() (*SessionDelivery, error) {
 		case *pb.ConsumeSessionResponse_Delivered:
 			d := p.Delivered
 			return &SessionDelivery{
-				SessionID: s.SessionID(), LockID: d.LockId, Item: json.RawMessage(d.ItemJson),
+				SessionID: s.SessionID(), LockID: d.LockId, Item: inlineItem(d.ItemJson),
 				Priority: int(d.Priority), LockExpiresAt: unixSeconds(d.LockExpiresAt),
-				MessageExpiry: messageExpiry(d.ExpiryAt, d.ExpiryTtlSeconds, d.OriginalExpiryTtlSeconds), stream: s,
+				MessageExpiry: messageExpiry(d.ExpiryAt, d.ExpiryTtlSeconds, d.OriginalExpiryTtlSeconds),
+				Payload:       payloadOf(d.ObjectClaimToken, d.PayloadSize, d.ContentType, s.open), stream: s,
 			}, nil
 		case *pb.ConsumeSessionResponse_Error:
 			return nil, s.finish(&Error{Code: Code(p.Error.ErrorCode), Message: p.Error.Message})
