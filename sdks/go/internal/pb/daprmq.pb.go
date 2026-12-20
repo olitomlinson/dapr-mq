@@ -593,8 +593,14 @@ type DequeueSuccess struct {
 	ExpiryAt                 []float64 `protobuf:"fixed64,3,rep,packed,name=expiry_at,json=expiryAt,proto3" json:"expiry_at,omitempty"`
 	ExpiryTtlSeconds         []int32   `protobuf:"varint,4,rep,packed,name=expiry_ttl_seconds,json=expiryTtlSeconds,proto3" json:"expiry_ttl_seconds,omitempty"`
 	OriginalExpiryTtlSeconds []int32   `protobuf:"varint,5,rep,packed,name=original_expiry_ttl_seconds,json=originalExpiryTtlSeconds,proto3" json:"original_expiry_ttl_seconds,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Payloads too large to return inline (parallel arrays): a signed claim token to fetch the payload
+	// with GetObject or GET /object/{token}, its size in bytes and content type. Empty and 0 for an item
+	// whose payload is in item_json; item_json is empty for one that has a token.
+	ObjectClaimToken []string `protobuf:"bytes,6,rep,name=object_claim_token,json=objectClaimToken,proto3" json:"object_claim_token,omitempty"`
+	PayloadSize      []int64  `protobuf:"varint,7,rep,packed,name=payload_size,json=payloadSize,proto3" json:"payload_size,omitempty"`
+	ContentType      []string `protobuf:"bytes,8,rep,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DequeueSuccess) Reset() {
@@ -658,6 +664,27 @@ func (x *DequeueSuccess) GetExpiryTtlSeconds() []int32 {
 func (x *DequeueSuccess) GetOriginalExpiryTtlSeconds() []int32 {
 	if x != nil {
 		return x.OriginalExpiryTtlSeconds
+	}
+	return nil
+}
+
+func (x *DequeueSuccess) GetObjectClaimToken() []string {
+	if x != nil {
+		return x.ObjectClaimToken
+	}
+	return nil
+}
+
+func (x *DequeueSuccess) GetPayloadSize() []int64 {
+	if x != nil {
+		return x.PayloadSize
+	}
+	return nil
+}
+
+func (x *DequeueSuccess) GetContentType() []string {
+	if x != nil {
+		return x.ContentType
 	}
 	return nil
 }
@@ -965,8 +992,14 @@ type DequeueLockedSuccess struct {
 	ExpiryAt                 []float64 `protobuf:"fixed64,5,rep,packed,name=expiry_at,json=expiryAt,proto3" json:"expiry_at,omitempty"`
 	ExpiryTtlSeconds         []int32   `protobuf:"varint,6,rep,packed,name=expiry_ttl_seconds,json=expiryTtlSeconds,proto3" json:"expiry_ttl_seconds,omitempty"`
 	OriginalExpiryTtlSeconds []int32   `protobuf:"varint,7,rep,packed,name=original_expiry_ttl_seconds,json=originalExpiryTtlSeconds,proto3" json:"original_expiry_ttl_seconds,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Payloads too large to return inline (parallel arrays): a signed claim token to fetch the payload
+	// with GetObject or GET /object/{token}, its size in bytes and content type. Empty and 0 for an item
+	// whose payload is in item_json; item_json is empty for one that has a token.
+	ObjectClaimToken []string `protobuf:"bytes,8,rep,name=object_claim_token,json=objectClaimToken,proto3" json:"object_claim_token,omitempty"`
+	PayloadSize      []int64  `protobuf:"varint,9,rep,packed,name=payload_size,json=payloadSize,proto3" json:"payload_size,omitempty"`
+	ContentType      []string `protobuf:"bytes,10,rep,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DequeueLockedSuccess) Reset() {
@@ -1044,6 +1077,27 @@ func (x *DequeueLockedSuccess) GetExpiryTtlSeconds() []int32 {
 func (x *DequeueLockedSuccess) GetOriginalExpiryTtlSeconds() []int32 {
 	if x != nil {
 		return x.OriginalExpiryTtlSeconds
+	}
+	return nil
+}
+
+func (x *DequeueLockedSuccess) GetObjectClaimToken() []string {
+	if x != nil {
+		return x.ObjectClaimToken
+	}
+	return nil
+}
+
+func (x *DequeueLockedSuccess) GetPayloadSize() []int64 {
+	if x != nil {
+		return x.PayloadSize
+	}
+	return nil
+}
+
+func (x *DequeueLockedSuccess) GetContentType() []string {
+	if x != nil {
+		return x.ContentType
 	}
 	return nil
 }
@@ -2858,8 +2912,13 @@ type SessionDelivered struct {
 	ExpiryAt                 *float64 `protobuf:"fixed64,5,opt,name=expiry_at,json=expiryAt,proto3,oneof" json:"expiry_at,omitempty"`
 	ExpiryTtlSeconds         *int32   `protobuf:"varint,6,opt,name=expiry_ttl_seconds,json=expiryTtlSeconds,proto3,oneof" json:"expiry_ttl_seconds,omitempty"`
 	OriginalExpiryTtlSeconds *int32   `protobuf:"varint,7,opt,name=original_expiry_ttl_seconds,json=originalExpiryTtlSeconds,proto3,oneof" json:"original_expiry_ttl_seconds,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// A payload too large to return inline: a signed claim token to fetch it with GetObject or
+	// GET /object/{token}, its size in bytes and content type. item_json is then empty.
+	ObjectClaimToken string `protobuf:"bytes,8,opt,name=object_claim_token,json=objectClaimToken,proto3" json:"object_claim_token,omitempty"`
+	PayloadSize      int64  `protobuf:"varint,9,opt,name=payload_size,json=payloadSize,proto3" json:"payload_size,omitempty"`
+	ContentType      string `protobuf:"bytes,10,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SessionDelivered) Reset() {
@@ -2939,6 +2998,27 @@ func (x *SessionDelivered) GetOriginalExpiryTtlSeconds() int32 {
 		return *x.OriginalExpiryTtlSeconds
 	}
 	return 0
+}
+
+func (x *SessionDelivered) GetObjectClaimToken() string {
+	if x != nil {
+		return x.ObjectClaimToken
+	}
+	return ""
+}
+
+func (x *SessionDelivered) GetPayloadSize() int64 {
+	if x != nil {
+		return x.PayloadSize
+	}
+	return 0
+}
+
+func (x *SessionDelivered) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
 }
 
 // Terminal failure - the claim itself never succeeded.
@@ -3617,8 +3697,13 @@ type ConsumeDelivered struct {
 	ExpiryAt                 *float64 `protobuf:"fixed64,6,opt,name=expiry_at,json=expiryAt,proto3,oneof" json:"expiry_at,omitempty"`
 	ExpiryTtlSeconds         *int32   `protobuf:"varint,7,opt,name=expiry_ttl_seconds,json=expiryTtlSeconds,proto3,oneof" json:"expiry_ttl_seconds,omitempty"`
 	OriginalExpiryTtlSeconds *int32   `protobuf:"varint,8,opt,name=original_expiry_ttl_seconds,json=originalExpiryTtlSeconds,proto3,oneof" json:"original_expiry_ttl_seconds,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// A payload too large to return inline: a signed claim token to fetch it with GetObject or
+	// GET /object/{token}, its size in bytes and content type. item_json is then empty.
+	ObjectClaimToken string `protobuf:"bytes,9,opt,name=object_claim_token,json=objectClaimToken,proto3" json:"object_claim_token,omitempty"`
+	PayloadSize      int64  `protobuf:"varint,10,opt,name=payload_size,json=payloadSize,proto3" json:"payload_size,omitempty"`
+	ContentType      string `protobuf:"bytes,11,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ConsumeDelivered) Reset() {
@@ -3705,6 +3790,27 @@ func (x *ConsumeDelivered) GetOriginalExpiryTtlSeconds() int32 {
 		return *x.OriginalExpiryTtlSeconds
 	}
 	return 0
+}
+
+func (x *ConsumeDelivered) GetObjectClaimToken() string {
+	if x != nil {
+		return x.ObjectClaimToken
+	}
+	return ""
+}
+
+func (x *ConsumeDelivered) GetPayloadSize() int64 {
+	if x != nil {
+		return x.PayloadSize
+	}
+	return 0
+}
+
+func (x *ConsumeDelivered) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
 }
 
 type ConsumeSettleFailed struct {
@@ -3819,6 +3925,111 @@ func (x *ConsumeError) GetMessage() string {
 	return ""
 }
 
+type GetObjectRequest struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	ObjectClaimToken string                 `protobuf:"bytes,1,opt,name=object_claim_token,json=objectClaimToken,proto3" json:"object_claim_token,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *GetObjectRequest) Reset() {
+	*x = GetObjectRequest{}
+	mi := &file_daprmq_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetObjectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetObjectRequest) ProtoMessage() {}
+
+func (x *GetObjectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_daprmq_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetObjectRequest.ProtoReflect.Descriptor instead.
+func (*GetObjectRequest) Descriptor() ([]byte, []int) {
+	return file_daprmq_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *GetObjectRequest) GetObjectClaimToken() string {
+	if x != nil {
+		return x.ObjectClaimToken
+	}
+	return ""
+}
+
+// One piece of a payload. The first chunk also carries the payload's content type and total size.
+type ObjectChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	ContentType   string                 `protobuf:"bytes,2,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	Size          int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ObjectChunk) Reset() {
+	*x = ObjectChunk{}
+	mi := &file_daprmq_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ObjectChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ObjectChunk) ProtoMessage() {}
+
+func (x *ObjectChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_daprmq_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ObjectChunk.ProtoReflect.Descriptor instead.
+func (*ObjectChunk) Descriptor() ([]byte, []int) {
+	return file_daprmq_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *ObjectChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *ObjectChunk) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
+func (x *ObjectChunk) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
 var File_daprmq_proto protoreflect.FileDescriptor
 
 const file_daprmq_proto_rawDesc = "" +
@@ -3861,13 +4072,16 @@ const file_daprmq_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\v2\x16.daprmq.DequeueSuccessH\x00R\asuccess\x12,\n" +
 	"\x05empty\x18\x02 \x01(\v2\x14.daprmq.DequeueEmptyH\x00R\x05empty\x120\n" +
 	"\x06locked\x18\x03 \x01(\v2\x16.daprmq.DequeueBlockedH\x00R\x06lockedB\b\n" +
-	"\x06result\"\xd3\x01\n" +
+	"\x06result\"\xc7\x02\n" +
 	"\x0eDequeueSuccess\x12\x1b\n" +
 	"\titem_json\x18\x01 \x03(\tR\bitemJson\x12\x1a\n" +
 	"\bpriority\x18\x02 \x03(\x05R\bpriority\x12\x1b\n" +
 	"\texpiry_at\x18\x03 \x03(\x01R\bexpiryAt\x12,\n" +
 	"\x12expiry_ttl_seconds\x18\x04 \x03(\x05R\x10expiryTtlSeconds\x12=\n" +
-	"\x1boriginal_expiry_ttl_seconds\x18\x05 \x03(\x05R\x18originalExpiryTtlSeconds\"(\n" +
+	"\x1boriginal_expiry_ttl_seconds\x18\x05 \x03(\x05R\x18originalExpiryTtlSeconds\x12,\n" +
+	"\x12object_claim_token\x18\x06 \x03(\tR\x10objectClaimToken\x12!\n" +
+	"\fpayload_size\x18\a \x03(\x03R\vpayloadSize\x12!\n" +
+	"\fcontent_type\x18\b \x03(\tR\vcontentType\"(\n" +
 	"\fDequeueEmpty\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"R\n" +
 	"\x0eDequeueBlocked\x12\x18\n" +
@@ -3885,7 +4099,7 @@ const file_daprmq_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\v2\x1c.daprmq.DequeueLockedSuccessH\x00R\asuccess\x12,\n" +
 	"\x05empty\x18\x02 \x01(\v2\x14.daprmq.DequeueEmptyH\x00R\x05empty\x120\n" +
 	"\x06locked\x18\x03 \x01(\v2\x16.daprmq.DequeueBlockedH\x00R\x06lockedB\b\n" +
-	"\x06result\"\x9a\x02\n" +
+	"\x06result\"\x8e\x03\n" +
 	"\x14DequeueLockedSuccess\x12\x1b\n" +
 	"\titem_json\x18\x01 \x03(\tR\bitemJson\x12\x1a\n" +
 	"\bpriority\x18\x02 \x03(\x05R\bpriority\x12\x17\n" +
@@ -3893,7 +4107,11 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x0flock_expires_at\x18\x04 \x03(\x01R\rlockExpiresAt\x12\x1b\n" +
 	"\texpiry_at\x18\x05 \x03(\x01R\bexpiryAt\x12,\n" +
 	"\x12expiry_ttl_seconds\x18\x06 \x03(\x05R\x10expiryTtlSeconds\x12=\n" +
-	"\x1boriginal_expiry_ttl_seconds\x18\a \x03(\x05R\x18originalExpiryTtlSeconds\"u\n" +
+	"\x1boriginal_expiry_ttl_seconds\x18\a \x03(\x05R\x18originalExpiryTtlSeconds\x12,\n" +
+	"\x12object_claim_token\x18\b \x03(\tR\x10objectClaimToken\x12!\n" +
+	"\fpayload_size\x18\t \x03(\x03R\vpayloadSize\x12!\n" +
+	"\fcontent_type\x18\n" +
+	" \x03(\tR\vcontentType\"u\n" +
 	"\x12AcknowledgeRequest\x12\x19\n" +
 	"\bqueue_id\x18\x01 \x01(\tR\aqueueId\x12\x17\n" +
 	"\alock_id\x18\x02 \x01(\tR\x06lockId\x12\x1e\n" +
@@ -4017,7 +4235,7 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x0fSessionAssigned\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12(\n" +
-	"\x10lease_expires_at\x18\x02 \x01(\x01R\x0eleaseExpiresAt\"\xea\x02\n" +
+	"\x10lease_expires_at\x18\x02 \x01(\x01R\x0eleaseExpiresAt\"\xde\x03\n" +
 	"\x10SessionDelivered\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\x12\x1b\n" +
 	"\titem_json\x18\x02 \x01(\tR\bitemJson\x12\x1a\n" +
@@ -4025,7 +4243,11 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x0flock_expires_at\x18\x04 \x01(\x01R\rlockExpiresAt\x12 \n" +
 	"\texpiry_at\x18\x05 \x01(\x01H\x00R\bexpiryAt\x88\x01\x01\x121\n" +
 	"\x12expiry_ttl_seconds\x18\x06 \x01(\x05H\x01R\x10expiryTtlSeconds\x88\x01\x01\x12B\n" +
-	"\x1boriginal_expiry_ttl_seconds\x18\a \x01(\x05H\x02R\x18originalExpiryTtlSeconds\x88\x01\x01B\f\n" +
+	"\x1boriginal_expiry_ttl_seconds\x18\a \x01(\x05H\x02R\x18originalExpiryTtlSeconds\x88\x01\x01\x12,\n" +
+	"\x12object_claim_token\x18\b \x01(\tR\x10objectClaimToken\x12!\n" +
+	"\fpayload_size\x18\t \x01(\x03R\vpayloadSize\x12!\n" +
+	"\fcontent_type\x18\n" +
+	" \x01(\tR\vcontentTypeB\f\n" +
 	"\n" +
 	"_expiry_atB\x15\n" +
 	"\x13_expiry_ttl_secondsB\x1e\n" +
@@ -4067,7 +4289,7 @@ const file_daprmq_proto_rawDesc = "" +
 	"\tdelivered\x18\x01 \x01(\v2\x18.daprmq.ConsumeDeliveredH\x00R\tdelivered\x12B\n" +
 	"\rsettle_failed\x18\x02 \x01(\v2\x1b.daprmq.ConsumeSettleFailedH\x00R\fsettleFailed\x12,\n" +
 	"\x05error\x18\x03 \x01(\v2\x14.daprmq.ConsumeErrorH\x00R\x05errorB\t\n" +
-	"\apayload\"\x91\x03\n" +
+	"\apayload\"\x85\x04\n" +
 	"\x10ConsumeDelivered\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\x12\x1b\n" +
 	"\titem_json\x18\x02 \x01(\tR\bitemJson\x12\x1a\n" +
@@ -4076,7 +4298,11 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x0edelivery_count\x18\x05 \x01(\x05R\rdeliveryCount\x12 \n" +
 	"\texpiry_at\x18\x06 \x01(\x01H\x00R\bexpiryAt\x88\x01\x01\x121\n" +
 	"\x12expiry_ttl_seconds\x18\a \x01(\x05H\x01R\x10expiryTtlSeconds\x88\x01\x01\x12B\n" +
-	"\x1boriginal_expiry_ttl_seconds\x18\b \x01(\x05H\x02R\x18originalExpiryTtlSeconds\x88\x01\x01B\f\n" +
+	"\x1boriginal_expiry_ttl_seconds\x18\b \x01(\x05H\x02R\x18originalExpiryTtlSeconds\x88\x01\x01\x12,\n" +
+	"\x12object_claim_token\x18\t \x01(\tR\x10objectClaimToken\x12!\n" +
+	"\fpayload_size\x18\n" +
+	" \x01(\x03R\vpayloadSize\x12!\n" +
+	"\fcontent_type\x18\v \x01(\tR\vcontentTypeB\f\n" +
 	"\n" +
 	"_expiry_atB\x15\n" +
 	"\x13_expiry_ttl_secondsB\x1e\n" +
@@ -4089,10 +4315,16 @@ const file_daprmq_proto_rawDesc = "" +
 	"\fConsumeError\x12\x1d\n" +
 	"\n" +
 	"error_code\x18\x01 \x01(\tR\terrorCode\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage*<\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"@\n" +
+	"\x10GetObjectRequest\x12,\n" +
+	"\x12object_claim_token\x18\x01 \x01(\tR\x10objectClaimToken\"X\n" +
+	"\vObjectChunk\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12!\n" +
+	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\x12\x12\n" +
+	"\x04size\x18\x03 \x01(\x03R\x04size*<\n" +
 	"\x12ConsumeLockRenewal\x12\x13\n" +
 	"\x0fRENEW_DELIVERED\x10\x00\x12\x11\n" +
-	"\rRENEW_STARTED\x10\x012\x8c\b\n" +
+	"\rRENEW_STARTED\x10\x012\xca\b\n" +
 	"\x06DaprMQ\x12:\n" +
 	"\aEnqueue\x12\x16.daprmq.EnqueueRequest\x1a\x17.daprmq.EnqueueResponse\x12:\n" +
 	"\aDequeue\x12\x16.daprmq.DequeueRequest\x1a\x17.daprmq.DequeueResponse\x12L\n" +
@@ -4109,7 +4341,8 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x0eReleaseSession\x12\x1d.daprmq.ReleaseSessionRequest\x1a\x1e.daprmq.ReleaseSessionResponse\x12S\n" +
 	"\x0eConsumeSession\x12\x1d.daprmq.ConsumeSessionRequest\x1a\x1e.daprmq.ConsumeSessionResponse(\x010\x01\x12>\n" +
 	"\aConsume\x12\x16.daprmq.ConsumeRequest\x1a\x17.daprmq.ConsumeResponse(\x010\x01\x12R\n" +
-	"\x0fCancelScheduled\x12\x1e.daprmq.CancelScheduledRequest\x1a\x1f.daprmq.CancelScheduledResponseB+\n" +
+	"\x0fCancelScheduled\x12\x1e.daprmq.CancelScheduledRequest\x1a\x1f.daprmq.CancelScheduledResponse\x12<\n" +
+	"\tGetObject\x12\x18.daprmq.GetObjectRequest\x1a\x13.daprmq.ObjectChunk0\x01B+\n" +
 	"\x0fcom.daprmq.grpcP\x01\xaa\x02\x15DaprMQ.ApiServer.Grpcb\x06proto3"
 
 var (
@@ -4125,7 +4358,7 @@ func file_daprmq_proto_rawDescGZIP() []byte {
 }
 
 var file_daprmq_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_daprmq_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_daprmq_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
 var file_daprmq_proto_goTypes = []any{
 	(ConsumeLockRenewal)(0),           // 0: daprmq.ConsumeLockRenewal
 	(*EnqueueItem)(nil),               // 1: daprmq.EnqueueItem
@@ -4181,10 +4414,12 @@ var file_daprmq_proto_goTypes = []any{
 	(*ConsumeDelivered)(nil),          // 51: daprmq.ConsumeDelivered
 	(*ConsumeSettleFailed)(nil),       // 52: daprmq.ConsumeSettleFailed
 	(*ConsumeError)(nil),              // 53: daprmq.ConsumeError
-	(*timestamppb.Timestamp)(nil),     // 54: google.protobuf.Timestamp
+	(*GetObjectRequest)(nil),          // 54: daprmq.GetObjectRequest
+	(*ObjectChunk)(nil),               // 55: daprmq.ObjectChunk
+	(*timestamppb.Timestamp)(nil),     // 56: google.protobuf.Timestamp
 }
 var file_daprmq_proto_depIdxs = []int32{
-	54, // 0: daprmq.EnqueueItem.deliver_at:type_name -> google.protobuf.Timestamp
+	56, // 0: daprmq.EnqueueItem.deliver_at:type_name -> google.protobuf.Timestamp
 	1,  // 1: daprmq.EnqueueRequest.items:type_name -> daprmq.EnqueueItem
 	8,  // 2: daprmq.DequeueResponse.success:type_name -> daprmq.DequeueSuccess
 	9,  // 3: daprmq.DequeueResponse.empty:type_name -> daprmq.DequeueEmpty
@@ -4227,22 +4462,24 @@ var file_daprmq_proto_depIdxs = []int32{
 	33, // 40: daprmq.DaprMQ.ConsumeSession:input_type -> daprmq.ConsumeSessionRequest
 	44, // 41: daprmq.DaprMQ.Consume:input_type -> daprmq.ConsumeRequest
 	4,  // 42: daprmq.DaprMQ.CancelScheduled:input_type -> daprmq.CancelScheduledRequest
-	3,  // 43: daprmq.DaprMQ.Enqueue:output_type -> daprmq.EnqueueResponse
-	7,  // 44: daprmq.DaprMQ.Dequeue:output_type -> daprmq.DequeueResponse
-	12, // 45: daprmq.DaprMQ.DequeueLocked:output_type -> daprmq.DequeueLockedResponse
-	15, // 46: daprmq.DaprMQ.Acknowledge:output_type -> daprmq.AcknowledgeResponse
-	18, // 47: daprmq.DaprMQ.AcknowledgeBatch:output_type -> daprmq.AcknowledgeBatchResponse
-	20, // 48: daprmq.DaprMQ.Nack:output_type -> daprmq.NackResponse
-	22, // 49: daprmq.DaprMQ.ExtendLock:output_type -> daprmq.ExtendLockResponse
-	24, // 50: daprmq.DaprMQ.DeadLetter:output_type -> daprmq.DeadLetterResponse
-	28, // 51: daprmq.DaprMQ.AcceptSession:output_type -> daprmq.AcceptSessionResponse
-	30, // 52: daprmq.DaprMQ.RenewSessionLease:output_type -> daprmq.RenewSessionLeaseResponse
-	32, // 53: daprmq.DaprMQ.ReleaseSession:output_type -> daprmq.ReleaseSessionResponse
-	38, // 54: daprmq.DaprMQ.ConsumeSession:output_type -> daprmq.ConsumeSessionResponse
-	50, // 55: daprmq.DaprMQ.Consume:output_type -> daprmq.ConsumeResponse
-	5,  // 56: daprmq.DaprMQ.CancelScheduled:output_type -> daprmq.CancelScheduledResponse
-	43, // [43:57] is the sub-list for method output_type
-	29, // [29:43] is the sub-list for method input_type
+	54, // 43: daprmq.DaprMQ.GetObject:input_type -> daprmq.GetObjectRequest
+	3,  // 44: daprmq.DaprMQ.Enqueue:output_type -> daprmq.EnqueueResponse
+	7,  // 45: daprmq.DaprMQ.Dequeue:output_type -> daprmq.DequeueResponse
+	12, // 46: daprmq.DaprMQ.DequeueLocked:output_type -> daprmq.DequeueLockedResponse
+	15, // 47: daprmq.DaprMQ.Acknowledge:output_type -> daprmq.AcknowledgeResponse
+	18, // 48: daprmq.DaprMQ.AcknowledgeBatch:output_type -> daprmq.AcknowledgeBatchResponse
+	20, // 49: daprmq.DaprMQ.Nack:output_type -> daprmq.NackResponse
+	22, // 50: daprmq.DaprMQ.ExtendLock:output_type -> daprmq.ExtendLockResponse
+	24, // 51: daprmq.DaprMQ.DeadLetter:output_type -> daprmq.DeadLetterResponse
+	28, // 52: daprmq.DaprMQ.AcceptSession:output_type -> daprmq.AcceptSessionResponse
+	30, // 53: daprmq.DaprMQ.RenewSessionLease:output_type -> daprmq.RenewSessionLeaseResponse
+	32, // 54: daprmq.DaprMQ.ReleaseSession:output_type -> daprmq.ReleaseSessionResponse
+	38, // 55: daprmq.DaprMQ.ConsumeSession:output_type -> daprmq.ConsumeSessionResponse
+	50, // 56: daprmq.DaprMQ.Consume:output_type -> daprmq.ConsumeResponse
+	5,  // 57: daprmq.DaprMQ.CancelScheduled:output_type -> daprmq.CancelScheduledResponse
+	55, // 58: daprmq.DaprMQ.GetObject:output_type -> daprmq.ObjectChunk
+	44, // [44:59] is the sub-list for method output_type
+	29, // [29:44] is the sub-list for method input_type
 	29, // [29:29] is the sub-list for extension type_name
 	29, // [29:29] is the sub-list for extension extendee
 	0,  // [0:29] is the sub-list for field type_name
@@ -4310,7 +4547,7 @@ func file_daprmq_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_daprmq_proto_rawDesc), len(file_daprmq_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   53,
+			NumMessages:   55,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

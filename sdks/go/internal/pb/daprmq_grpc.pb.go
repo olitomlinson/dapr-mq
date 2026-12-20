@@ -33,6 +33,7 @@ const (
 	DaprMQ_ConsumeSession_FullMethodName    = "/daprmq.DaprMQ/ConsumeSession"
 	DaprMQ_Consume_FullMethodName           = "/daprmq.DaprMQ/Consume"
 	DaprMQ_CancelScheduled_FullMethodName   = "/daprmq.DaprMQ/CancelScheduled"
+	DaprMQ_GetObject_FullMethodName         = "/daprmq.DaprMQ/GetObject"
 )
 
 // DaprMQClient is the client API for DaprMQ service.
@@ -94,6 +95,9 @@ type DaprMQClient interface {
 	// Cancel a scheduled item before it is delivered, by the schedule_id its enqueue returned.
 	// NOT_FOUND once it has been delivered, was already cancelled, or never existed.
 	CancelScheduled(ctx context.Context, in *CancelScheduledRequest, opts ...grpc.CallOption) (*CancelScheduledResponse, error)
+	// Download a payload by the claim token a delivery returned for it, in chunks of at most 64 KiB.
+	// The gRPC equivalent of GET /object/{token}.
+	GetObject(ctx context.Context, in *GetObjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ObjectChunk], error)
 }
 
 type daprMQClient struct {
@@ -250,6 +254,25 @@ func (c *daprMQClient) CancelScheduled(ctx context.Context, in *CancelScheduledR
 	return out, nil
 }
 
+func (c *daprMQClient) GetObject(ctx context.Context, in *GetObjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ObjectChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaprMQ_ServiceDesc.Streams[2], DaprMQ_GetObject_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[GetObjectRequest, ObjectChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaprMQ_GetObjectClient = grpc.ServerStreamingClient[ObjectChunk]
+
 // DaprMQServer is the server API for DaprMQ service.
 // All implementations must embed UnimplementedDaprMQServer
 // for forward compatibility.
@@ -309,6 +332,9 @@ type DaprMQServer interface {
 	// Cancel a scheduled item before it is delivered, by the schedule_id its enqueue returned.
 	// NOT_FOUND once it has been delivered, was already cancelled, or never existed.
 	CancelScheduled(context.Context, *CancelScheduledRequest) (*CancelScheduledResponse, error)
+	// Download a payload by the claim token a delivery returned for it, in chunks of at most 64 KiB.
+	// The gRPC equivalent of GET /object/{token}.
+	GetObject(*GetObjectRequest, grpc.ServerStreamingServer[ObjectChunk]) error
 	mustEmbedUnimplementedDaprMQServer()
 }
 
@@ -360,6 +386,9 @@ func (UnimplementedDaprMQServer) Consume(grpc.BidiStreamingServer[ConsumeRequest
 }
 func (UnimplementedDaprMQServer) CancelScheduled(context.Context, *CancelScheduledRequest) (*CancelScheduledResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelScheduled not implemented")
+}
+func (UnimplementedDaprMQServer) GetObject(*GetObjectRequest, grpc.ServerStreamingServer[ObjectChunk]) error {
+	return status.Error(codes.Unimplemented, "method GetObject not implemented")
 }
 func (UnimplementedDaprMQServer) mustEmbedUnimplementedDaprMQServer() {}
 func (UnimplementedDaprMQServer) testEmbeddedByValue()                {}
@@ -612,6 +641,17 @@ func _DaprMQ_CancelScheduled_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DaprMQ_GetObject_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(GetObjectRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DaprMQServer).GetObject(m, &grpc.GenericServerStream[GetObjectRequest, ObjectChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaprMQ_GetObjectServer = grpc.ServerStreamingServer[ObjectChunk]
+
 // DaprMQ_ServiceDesc is the grpc.ServiceDesc for DaprMQ service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -680,6 +720,11 @@ var DaprMQ_ServiceDesc = grpc.ServiceDesc{
 			Handler:       _DaprMQ_Consume_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "GetObject",
+			Handler:       _DaprMQ_GetObject_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "daprmq.proto",

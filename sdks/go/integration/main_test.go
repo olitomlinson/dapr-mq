@@ -99,12 +99,24 @@ func startStack(ctx context.Context, apiImage string) (stop func(), err error) {
 	}
 	_, thisFile, _, _ := runtime.Caller(0)
 	componentsDir := filepath.Join(filepath.Dir(thisFile), "../../../server/tests/DaprMQ.IntegrationTests/dapr-components")
+	// The Binary Store component (binarystore.azure.blobstorage against Azurite), kept apart from
+	// dapr-components; without it, items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue.
+	blobStoreDir := filepath.Join(filepath.Dir(thisFile), "../../../server/tests/DaprMQ.IntegrationTests/dapr-blobstore")
 
 	if _, err := start("postgres-db", testcontainers.ContainerRequest{
 		Image: "mirror.gcr.io/library/postgres:16.2-alpine",
 		Env:   map[string]string{"POSTGRES_DB": "actor_state", "POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": postgresPassword},
 		WaitingFor: wait.ForExec([]string{"pg_isready", "-U", "postgres", "-d", "actor_state"}).
 			WithStartupTimeout(startupTimeout),
+	}); err != nil {
+		return stop, err
+	}
+	// The sidecar's binarystore component creates its blob container at init.
+	if _, err := start("azurite", testcontainers.ContainerRequest{
+		Image:        "mcr.microsoft.com/azure-storage/azurite:3.37.0",
+		Cmd:          []string{"azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--skipApiVersionCheck", "--loose"},
+		ExposedPorts: []string{"10000/tcp"},
+		WaitingFor:   wait.ForListeningPort("10000/tcp").WithStartupTimeout(startupTimeout),
 	}); err != nil {
 		return stop, err
 	}
@@ -149,10 +161,14 @@ func startStack(ctx context.Context, apiImage string) (stop func(), err error) {
 			"./daprd", "--app-id", "daprmq-api", "--app-channel-address", "api-server", "--app-port", "5000",
 			"--dapr-http-port", "3500", "--dapr-grpc-port", "50001",
 			"--placement-host-address", "dapr-placement:50005", "--scheduler-host-address", "dapr-scheduler:50006",
-			"--resources-path", "/tmp/dapr-components", "--config", "/tmp/dapr-components/config.yml", "--log-level", "info",
+			"--resources-path", "/tmp/dapr-components", "--resources-path", "/tmp/dapr-blobstore",
+			"--config", "/tmp/dapr-components/config.yml",
+			// Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
+			"--max-body-size", "16Mi",
+			"--log-level", "info",
 		},
 		HostConfigModifier: func(hc *container.HostConfig) {
-			hc.Binds = append(hc.Binds, componentsDir+":/tmp/dapr-components:ro")
+			hc.Binds = append(hc.Binds, componentsDir+":/tmp/dapr-components:ro", blobStoreDir+":/tmp/dapr-blobstore:ro")
 		},
 	}); err != nil {
 		return stop, err

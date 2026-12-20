@@ -159,6 +159,9 @@ type DequeueLockedItem struct {
 	LockID        string
 	LockExpiresAt time.Time
 	MessageExpiry
+	// Payload is set, with Item empty, when the payload is too large to deliver inline: read it
+	// with [Client.OpenObject].
+	Payload
 }
 
 // DequeueLockedResult holds the dequeued items. An empty queue has no items and Locked false;

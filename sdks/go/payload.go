@@ -1,0 +1,260 @@
+package daprmq
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+)
+
+// PayloadStream is a payload read as a stream, however large. Close it when done: that releases the
+// HTTP response behind it.
+type PayloadStream struct {
+	Body        io.ReadCloser
+	ContentType string
+	// Length is the payload's length in bytes, or -1 when the server didn't send one.
+	Length int64
+}
+
+// Close closes Body.
+func (p *PayloadStream) Close() error { return p.Body.Close() }
+
+// jsonPayload is an inline JSON item as a stream, so a consumer reads inline and offloaded payloads
+// one way.
+func jsonPayload(item []byte) *PayloadStream {
+	return &PayloadStream{Body: io.NopCloser(bytes.NewReader(item)), ContentType: "application/json", Length: int64(len(item))}
+}
+
+// EnqueueStreamOptions are the options of [Client.EnqueueStream]. They match [EnqueueItem]'s.
+type EnqueueStreamOptions struct {
+	// Priority defaults to PriorityNormal (1).
+	Priority       *int
+	IdempotencyKey string
+	SessionID      string
+	ExpiryTTL      time.Duration
+	DeliverAt      time.Time
+}
+
+// DequeueStreamOptions are the options of [Client.DequeueStream].
+type DequeueStreamOptions struct {
+	// LockTTL is the lock's time to live, in whole seconds (default 30). It starts when DequeueStream
+	// returns, before the payload is read, so reading counts against it.
+	LockTTL                 time.Duration
+	LeaseID                 string
+	AllowCompetingConsumers bool
+}
+
+// StreamedItem is one locked item from [Client.DequeueStream], with its payload as a stream. Read
+// the payload, close the item, then settle it by LockID. Closing does not release the lock.
+type StreamedItem struct {
+	PayloadStream
+	Priority      int
+	LockID        string
+	LockExpiresAt time.Time
+	// DeliveryCount is 1 on a first delivery, 2 on the first redelivery, and so on.
+	DeliveryCount int
+	// ExpiryAt is the message's expiry; zero when it has none.
+	ExpiryAt time.Time
+}
+
+// DequeueStreamResult is the result of [Client.DequeueStream]. Item is nil when the queue is empty
+// or Locked.
+type DequeueStreamResult struct {
+	Item    *StreamedItem
+	Locked  bool
+	Message string
+}
+
+// EnqueueStream streams one item's payload to the queue, up to the server's object limit (1 GiB by
+// default), in any content type. An [io.ReadSeeker] (a *bytes.Reader, an *os.File) is rewound and
+// retried after a failed attempt; any other reader is sent once.
+func (c *Client) EnqueueStream(ctx context.Context, queueID string, content io.Reader, contentType string, options *EnqueueStreamOptions) (EnqueueResult, error) {
+	if options == nil {
+		options = &EnqueueStreamOptions{}
+	}
+	// Fixed before the first attempt, so a retry re-sends the same key.
+	key := options.IdempotencyKey
+	if key == "" && c.retry.AutoIdempotencyKeys {
+		key = newKey()
+	}
+	priority := PriorityNormal
+	if options.Priority != nil {
+		priority = *options.Priority
+	}
+	headers := map[string]string{"priority": strconv.Itoa(priority)}
+	if key != "" {
+		headers["idempotency-key"] = key
+	}
+	if options.SessionID != "" {
+		headers["session-id"] = options.SessionID
+	}
+	if ttl := expiryTTLSeconds(options.ExpiryTTL); ttl != nil {
+		headers["expiry-ttl-seconds"] = strconv.Itoa(*ttl)
+	}
+	if at := deliverAt(options.DeliverAt); at != "" {
+		headers["deliver-at"] = at
+	}
+	var keys []string
+	if key != "" {
+		keys = []string{key}
+	}
+
+	resp, err := c.send(ctx, request{
+		operation: "EnqueueStream", queueID: queueID, path: queuePath(queueID, "enqueue-stream"), headers: headers,
+		content: content, contentType: contentType, unknownIsRetryable: key != "", idempotencyKeys: keys,
+	})
+	if err != nil {
+		return EnqueueResult{}, err
+	}
+	switch {
+	case resp.status == http.StatusRequestEntityTooLarge:
+		return EnqueueResult{}, &Error{Code: CodePayloadTooLarge, Message: errorMessage(resp.status, resp.body), StatusCode: resp.status}
+	case resp.status == http.StatusInsufficientStorage:
+		return EnqueueResult{}, &Error{Code: CodeObjectStoreFull, Message: errorMessage(resp.status, resp.body), StatusCode: resp.status}
+	case !resp.ok():
+		return EnqueueResult{}, genericError(resp)
+	}
+	var result EnqueueResult
+	return result, decode(resp, &result)
+}
+
+// DequeueStream locks one item and returns its payload as a stream, however large. It returns once
+// the headers arrive. Item is nil when the queue is empty or Locked.
+func (c *Client) DequeueStream(ctx context.Context, queueID string, options *DequeueStreamOptions) (DequeueStreamResult, error) {
+	if options == nil {
+		options = &DequeueStreamOptions{}
+	}
+	headers := map[string]string{"require-ack": "true", "ttl-seconds": strconv.Itoa(wholeSeconds(options.LockTTL, 30))}
+	if options.LeaseID != "" {
+		headers["lease-id"] = options.LeaseID
+	}
+	if options.AllowCompetingConsumers {
+		headers["allow-competing-consumers"] = "true"
+	}
+
+	// The body is the payload: returned unread, as it arrives.
+	resp, err := c.send(ctx, request{operation: "DequeueStream", queueID: queueID, path: queuePath(queueID, "dequeue-stream"), headers: headers, stream: true})
+	if err != nil {
+		return DequeueStreamResult{}, err
+	}
+	if !resp.ok() || resp.status == http.StatusNoContent {
+		drainStream(resp)
+	}
+	switch {
+	case resp.status == http.StatusNoContent:
+		return DequeueStreamResult{}, nil
+	case resp.status == http.StatusLocked:
+		return DequeueStreamResult{Locked: true, Message: parseErrorBody(resp.body).Message}, nil
+	case resp.status == http.StatusGone:
+		return DequeueStreamResult{}, &Error{Code: CodeSessionLeaseExpired, Message: errorMessage(resp.status, resp.body), StatusCode: resp.status}
+	case !resp.ok():
+		return DequeueStreamResult{}, &Error{Code: CodeValidation, Message: errorMessage(resp.status, resp.body), StatusCode: resp.status}
+	}
+
+	h := resp.header
+	lockID := h.Get("lock-id")
+	if lockID == "" {
+		resp.stream.Close()
+		return DequeueStreamResult{}, errors.New("daprmq: dequeue-stream returned no lock-id")
+	}
+	item := &StreamedItem{
+		PayloadStream: PayloadStream{Body: resp.stream, ContentType: h.Get("Content-Type"), Length: resp.length},
+		Priority:      headerInt(h, "priority", 0),
+		LockID:        lockID,
+		LockExpiresAt: unixSeconds(headerFloat(h, "lock-expires-at")),
+		DeliveryCount: headerInt(h, "delivery-count", 1),
+	}
+	if at := headerFloat(h, "expiry-at"); at != 0 {
+		item.ExpiryAt = unixSeconds(at)
+	}
+	return DequeueStreamResult{Item: item}, nil
+}
+
+// OpenObject opens the payload behind a claim token from a buffered delivery, as a stream.
+func (c *Client) OpenObject(ctx context.Context, objectClaimToken string) (*PayloadStream, error) {
+	// A read: repeating one whose outcome is unknown is safe.
+	resp, err := c.send(ctx, request{
+		method: http.MethodGet, operation: "OpenObject", path: "/object/" + url.PathEscape(objectClaimToken),
+		stream: true, unknownIsRetryable: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !resp.ok() {
+		drainStream(resp)
+		code := Code("")
+		switch resp.status {
+		case http.StatusBadRequest:
+			code = CodeValidation
+		case http.StatusGone:
+			code = CodeObjectClaimExpired
+		case http.StatusNotFound:
+			code = CodeObjectNotFound
+		}
+		return nil, &Error{Code: code, Message: errorMessage(resp.status, resp.body), StatusCode: resp.status}
+	}
+	return &PayloadStream{Body: resp.stream, ContentType: resp.header.Get("Content-Type"), Length: resp.length}, nil
+}
+
+// Payload is how a buffered delivery carries a payload too large to deliver inline: Item is empty and
+// ObjectClaimToken is set, with the payload's size and content type. Open it with OpenPayload.
+type Payload struct {
+	ObjectClaimToken string
+	PayloadSize      int64
+	ContentType      string
+
+	open func(ctx context.Context, token string) (*PayloadStream, error)
+}
+
+// openPayload opens the payload by its claim token, or returns the inline item's JSON.
+func (p Payload) openPayload(ctx context.Context, item []byte) (*PayloadStream, error) {
+	if p.ObjectClaimToken == "" {
+		return jsonPayload(item), nil
+	}
+	if p.open == nil {
+		return nil, errors.New("daprmq: no client to open the object claim token with")
+	}
+	return p.open(ctx, p.ObjectClaimToken)
+}
+
+// drainStream reads a streamed response's body into resp.body and closes it, for an error or an
+// empty answer.
+func drainStream(resp *response) {
+	if resp.stream != nil {
+		resp.body, _ = io.ReadAll(resp.stream)
+		resp.stream.Close()
+		resp.stream = nil
+	}
+}
+
+func headerInt(h http.Header, name string, def int) int {
+	if v, err := strconv.Atoi(h.Get(name)); err == nil {
+		return v
+	}
+	return def
+}
+
+func headerFloat(h http.Header, name string) float64 {
+	v, _ := strconv.ParseFloat(h.Get(name), 64)
+	return v
+}
+
+// payloadOf is a delivery's Payload: empty unless the item came as a claim token.
+func payloadOf(token string, size int64, contentType string, open func(context.Context, string) (*PayloadStream, error)) Payload {
+	if token == "" {
+		return Payload{}
+	}
+	return Payload{ObjectClaimToken: token, PayloadSize: size, ContentType: contentType, open: open}
+}
+
+// inlineItem is a delivered item's JSON; empty when it came as a claim token.
+func inlineItem(itemJSON string) []byte {
+	if itemJSON == "" {
+		return nil
+	}
+	return []byte(itemJSON)
+}

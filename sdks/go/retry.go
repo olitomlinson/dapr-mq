@@ -49,11 +49,22 @@ type request struct {
 	// unknownIsRetryable: re-sending after an unknown outcome is harmless for this call.
 	unknownIsRetryable bool
 	idempotencyKeys    []string
+
+	// content, when set, is sent as the raw body (in place of body) with contentType. An
+	// io.ReadSeeker is rewound before each attempt; any other reader makes the call single-attempt.
+	content     io.Reader
+	contentType string
+	// stream returns the response body unread, in response.stream, for the caller to close.
+	stream bool
 }
 
 type response struct {
 	status int
 	body   []byte
+	// Set when the request asked for a stream and the call was answered (not a retry marker).
+	stream io.ReadCloser
+	header http.Header
+	length int64
 }
 
 func (r *response) ok() bool { return r.status >= 200 && r.status < 300 }
@@ -73,6 +84,24 @@ func (c *Client) send(ctx context.Context, r request) (*response, error) {
 	}
 
 	retries := c.retry.Timeout > 0
+	var seeker io.ReadSeeker
+	var start int64
+	if r.content != nil {
+		var ok bool
+		if seeker, ok = r.content.(io.ReadSeeker); ok {
+			var err error
+			if start, err = seeker.Seek(0, io.SeekCurrent); err != nil {
+				seeker = nil
+			}
+		}
+		// A reader that can't go back can only be sent once.
+		retries = retries && seeker != nil
+	}
+	// Uploads and streamed downloads run as long as they take: no overall client timeout.
+	httpClient := c.http
+	if r.content != nil || r.stream {
+		httpClient = c.streamHTTP
+	}
 	deadline := time.Now().Add(c.retry.Timeout)
 	backoff := c.retry.InitialBackoff
 
@@ -81,11 +110,24 @@ func (c *Client) send(ctx context.Context, r request) (*response, error) {
 		if method == "" {
 			method = http.MethodPost
 		}
-		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+r.path, bytes.NewReader(payload))
+		var reqBody io.Reader = bytes.NewReader(payload)
+		if r.content != nil {
+			if seeker != nil {
+				if _, err := seeker.Seek(start, io.SeekStart); err != nil {
+					return nil, fmt.Errorf("daprmq: %s: rewind content: %w", r.operation, err)
+				}
+			}
+			// Hide any Seek method so net/http doesn't treat it as more than a reader.
+			reqBody = struct{ io.Reader }{r.content}
+		}
+		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+r.path, reqBody)
 		if err != nil {
 			return nil, err
 		}
-		if payload != nil {
+		switch {
+		case r.content != nil:
+			req.Header.Set("Content-Type", r.contentType)
+		case payload != nil:
 			req.Header.Set("Content-Type", "application/json")
 		}
 		for k, v := range r.headers {
@@ -97,7 +139,12 @@ func (c *Client) send(ctx context.Context, r request) (*response, error) {
 
 		var notDelivered bool
 		var cause error
-		resp, err := c.http.Do(req)
+		resp, err := httpClient.Do(req)
+		if err == nil && r.stream {
+			if marker := resp.Header.Get(deliveryMarkerHeader); marker != markerNotDelivered && marker != markerUnknown {
+				return &response{status: resp.StatusCode, stream: resp.Body, header: resp.Header, length: resp.ContentLength}, nil
+			}
+		}
 		if err == nil {
 			body, readErr := io.ReadAll(resp.Body)
 			resp.Body.Close()

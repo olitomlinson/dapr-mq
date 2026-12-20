@@ -23,6 +23,13 @@ type SessionMessage struct {
 	Item      json.RawMessage
 	Priority  int
 	MessageExpiry
+	// Payload is set, with Item empty, when the payload is too large to deliver inline.
+	Payload
+}
+
+// OpenPayload opens the payload as a stream: fetched by its claim token, or the inline Item's JSON.
+func (m SessionMessage) OpenPayload(ctx context.Context) (*PayloadStream, error) {
+	return m.Payload.openPayload(ctx, m.Item)
 }
 
 // SessionHandlerFailureAction is what a [SessionQueueConsumer] does when its handler returns an error.
@@ -276,7 +283,7 @@ func claimedDespite(err error) bool {
 func (c *SessionQueueConsumer) handle(d *SessionDelivery) (abandon bool) {
 	err := c.handler(c.handlerCtx, SessionMessage{
 		QueueID: c.queueID, SessionID: d.SessionID, LockID: d.LockID, Item: d.Item, Priority: d.Priority,
-		MessageExpiry: d.MessageExpiry,
+		MessageExpiry: d.MessageExpiry, Payload: d.Payload,
 	})
 	if err == nil {
 		_ = d.Ack()

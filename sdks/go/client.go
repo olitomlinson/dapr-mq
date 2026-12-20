@@ -27,12 +27,18 @@ import (
 // SERVING means queue operations can be served end to end.
 const OperationsHealthService = "daprmq.DaprMQ.operations"
 
+// MaxReceiveMessageBytes is the largest gRPC message the client accepts: 16 MiB. gRPC's 4 MB default
+// rejects a Consume delivery of an item at the 4 MiB inline delivery cap once its frame is added.
+// A grpc.MaxCallRecvMsgSize in ClientOptions.GRPCDialOptions overrides it.
+const MaxReceiveMessageBytes = 16 * 1024 * 1024
+
 // Client is a DaprMQ client. Every operation is a REST call except [Client.ConsumeSession] and
 // [Client.WaitForReady], which use gRPC. A Client is safe for concurrent use; share one per
 // process, since its single gRPC connection multiplexes any number of session streams.
 type Client struct {
 	baseURL    string
 	http       *http.Client
+	streamHTTP *http.Client // c.http without an overall timeout, for uploads and streamed downloads
 	ownsHTTP   bool
 	retry      RetryOptions
 	conn       *grpc.ClientConn
@@ -60,8 +66,14 @@ func NewClient(httpBaseURL, grpcAddress string, options *ClientOptions) (*Client
 		c.http = &http.Client{Timeout: 100 * time.Second}
 		c.ownsHTTP = true
 	}
+	streamHTTP := *c.http
+	streamHTTP.Timeout = 0
+	c.streamHTTP = &streamHTTP
 
-	dialOptions := append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, options.GRPCDialOptions...)
+	dialOptions := append([]grpc.DialOption{
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxReceiveMessageBytes)),
+	}, options.GRPCDialOptions...)
 	conn, err := grpc.NewClient(grpcAddress, dialOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("daprmq: %w", err)
@@ -274,6 +286,9 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 			ExpiryAt                 *float64        `json:"expiryAt"`
 			ExpiryTTLSeconds         *int32          `json:"expiryTtlSeconds"`
 			OriginalExpiryTTLSeconds *int32          `json:"originalExpiryTtlSeconds"`
+			ObjectClaimToken         string          `json:"objectClaimToken"`
+			PayloadSize              int64           `json:"payloadSize"`
+			ContentType              string          `json:"contentType"`
 		} `json:"items"`
 		Locked  bool   `json:"locked"`
 		Message string `json:"message"`
@@ -286,6 +301,10 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 		result.Items[i] = DequeueLockedItem{
 			Item: item.Item, Priority: item.Priority, LockID: item.LockID, LockExpiresAt: unixSeconds(item.LockExpiresAt),
 			MessageExpiry: messageExpiry(item.ExpiryAt, item.ExpiryTTLSeconds, item.OriginalExpiryTTLSeconds),
+			Payload:       payloadOf(item.ObjectClaimToken, item.PayloadSize, item.ContentType, c.OpenObject),
+		}
+		if item.ObjectClaimToken != "" || string(item.Item) == "null" {
+			result.Items[i].Item = nil
 		}
 	}
 	return result, nil
