@@ -89,7 +89,10 @@ public final class DaprMQServer implements AutoCloseable {
         }
 
         String schedulerDir = worldWritableDir("daprmq-scheduler-");
-        String componentsDir = componentsDir();
+        String componentsDir = repoDir("server/tests/DaprMQ.IntegrationTests/dapr-components");
+        // The Binary Store component (binarystore.azure.blobstorage against Azurite), kept apart from
+        // dapr-components; without it, items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue.
+        String blobStoreDir = repoDir("server/tests/DaprMQ.IntegrationTests/dapr-blobstore");
         List<GenericContainer<?>> containers = new ArrayList<>();
         Network network = Network.newNetwork();
 
@@ -106,6 +109,11 @@ public final class DaprMQServer implements AutoCloseable {
                     return false;
                 }
             });
+
+            // The sidecars' binarystore component creates its blob container at init.
+            start(containers, container("mcr.microsoft.com/azure-storage/azurite:3.37.0", network, "azurite")
+                    .withCommand("azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--skipApiVersionCheck", "--loose")
+                    .withExposedPorts(10000));
 
             start(containers, container("ghcr.io/dapr/dapr:" + DAPR_VERSION, network, "dapr-placement")
                     .withCommand("./placement", "-port", "50005"));
@@ -142,11 +150,15 @@ public final class DaprMQServer implements AutoCloseable {
                         .withEnv("DAPRMQ_MIN_EXPIRY_TTL_SECONDS", "1");
                 GenericContainer<?> sidecar = container("ghcr.io/dapr/daprd:" + DAPR_VERSION, network, sidecarAlias)
                         .withFileSystemBind(componentsDir, "/tmp/dapr-components", BindMode.READ_ONLY)
+                        .withFileSystemBind(blobStoreDir, "/tmp/dapr-blobstore", BindMode.READ_ONLY)
                         .withCommand(
                                 "./daprd", "--app-id", "daprmq-api", "--app-channel-address", apiAlias, "--app-port", "5000",
                                 "--dapr-http-port", "3500", "--dapr-grpc-port", "50001",
                                 "--placement-host-address", "dapr-placement:50005", "--scheduler-host-address", topology.schedulerHostAddress(),
-                                "--resources-path", "/tmp/dapr-components", "--config", "/tmp/dapr-components/config.yml",
+                                "--resources-path", "/tmp/dapr-components", "--resources-path", "/tmp/dapr-blobstore",
+                                "--config", "/tmp/dapr-components/config.yml",
+                                // Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
+                                "--max-body-size", "16Mi",
                                 "--log-level", "info");
                 if (replica == 0) {
                     // Replica 0 also answers to the historical single-instance aliases.
@@ -265,9 +277,8 @@ public final class DaprMQServer implements AutoCloseable {
         }
     }
 
-    /** Walks up from the working directory to the repo root, which owns the shared dapr-components. */
-    private static String componentsDir() {
-        String relative = "server/tests/DaprMQ.IntegrationTests/dapr-components";
+    /** Walks up from the working directory to the repo root, which owns the shared Dapr components. */
+    private static String repoDir(String relative) {
         for (Path dir = Paths.get("").toAbsolutePath(); dir != null; dir = dir.getParent()) {
             Path candidate = dir.resolve(relative);
             if (Files.isDirectory(candidate)) {
