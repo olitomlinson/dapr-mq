@@ -4,6 +4,7 @@ import com.daprmq.client.errors.DaprMQException;
 import com.daprmq.client.errors.StreamClosedException;
 import com.daprmq.client.internal.Json;
 import com.daprmq.client.types.MessageExpiry;
+import com.daprmq.client.types.PayloadStream;
 import com.daprmq.client.types.QueueDelivery;
 import com.daprmq.grpc.ConsumeAck;
 import com.daprmq.grpc.ConsumeDeadLetter;
@@ -24,6 +25,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 /**
  * Bridges the async {@code Consume} bidi-streaming RPC into a blocking {@link Iterable} of
@@ -47,6 +49,7 @@ public final class QueueStream implements Iterable<QueueDelivery>, AutoCloseable
     private final Object lock = new Object(); // serialises writes: a close can race an ack
     private final StreamObserver<ConsumeRequest> requestObserver;
     private final ConsumeOptions options;
+    private final Function<String, PayloadStream> openObject;
     private volatile boolean closed;
     private volatile boolean ended;
     private volatile boolean drainExpired;
@@ -58,8 +61,18 @@ public final class QueueStream implements Iterable<QueueDelivery>, AutoCloseable
         StreamObserver<ConsumeRequest> start(StreamObserver<ConsumeResponse> responseObserver);
     }
 
+    /** Opens a claim token's payload (DaprMQClient.openObject); the default refuses. */
+    private static final Function<String, PayloadStream> NO_OPENER = token -> {
+        throw new IllegalStateException("No client to open object claim tokens with");
+    };
+
     QueueStream(StreamFactory factory, String queueId, ConsumeOptions options) {
+        this(factory, queueId, options, NO_OPENER);
+    }
+
+    QueueStream(StreamFactory factory, String queueId, ConsumeOptions options, Function<String, PayloadStream> openObject) {
         this.options = options;
+        this.openObject = openObject;
         StreamObserver<ConsumeResponse> responseObserver = new StreamObserver<>() {
             @Override
             public void onNext(ConsumeResponse value) {
@@ -199,7 +212,9 @@ public final class QueueStream implements Iterable<QueueDelivery>, AutoCloseable
                     case DELIVERED -> {
                         ConsumeDelivered delivered = response.getDelivered();
                         String lockId = delivered.getLockId();
-                        JsonNode item = Json.tryParse(delivered.getItemJson());
+                        String itemJson = delivered.getItemJson();
+                        String token = delivered.getObjectClaimToken().isEmpty() ? null : delivered.getObjectClaimToken();
+                        JsonNode item = token == null ? Json.tryParse(itemJson) : null;
                         nextItem = new QueueDelivery(
                                 lockId,
                                 item,
@@ -212,7 +227,11 @@ public final class QueueStream implements Iterable<QueueDelivery>, AutoCloseable
                                 new MessageExpiry(
                                         delivered.hasExpiryAt() ? delivered.getExpiryAt() : null,
                                         delivered.hasExpiryTtlSeconds() ? delivered.getExpiryTtlSeconds() : null,
-                                        delivered.hasOriginalExpiryTtlSeconds() ? delivered.getOriginalExpiryTtlSeconds() : null));
+                                        delivered.hasOriginalExpiryTtlSeconds() ? delivered.getOriginalExpiryTtlSeconds() : null),
+                                token,
+                                token == null ? null : delivered.getPayloadSize(),
+                                delivered.getContentType().isEmpty() ? null : delivered.getContentType(),
+                                token == null ? () -> PayloadStream.fromJson(itemJson) : () -> openObject.apply(token));
                         fetched = true;
                         return;
                     }

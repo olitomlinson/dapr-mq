@@ -7,6 +7,10 @@ import com.daprmq.client.errors.DeliveryUnknownException;
 import com.daprmq.client.errors.InvalidLeaseIdException;
 import com.daprmq.client.errors.LockExpiredException;
 import com.daprmq.client.errors.LockNotFoundException;
+import com.daprmq.client.errors.ObjectClaimExpiredException;
+import com.daprmq.client.errors.ObjectNotFoundException;
+import com.daprmq.client.errors.ObjectStoreFullException;
+import com.daprmq.client.errors.PayloadTooLargeException;
 import com.daprmq.client.errors.ScheduleNotFoundException;
 import com.daprmq.client.errors.SessionActorUnavailableException;
 import com.daprmq.client.errors.SessionLeaseExpiredException;
@@ -17,12 +21,16 @@ import com.daprmq.client.internal.Json;
 import com.daprmq.client.types.AcknowledgeBatchResult;
 import com.daprmq.client.types.DequeueLockedItem;
 import com.daprmq.client.types.DequeueLockedResult;
+import com.daprmq.client.types.DequeueStreamResult;
 import com.daprmq.client.types.EnqueueItem;
 import com.daprmq.client.types.EnqueueResult;
+import com.daprmq.client.types.EnqueueStreamOptions;
 import com.daprmq.client.types.LockAcknowledgeResult;
 import com.daprmq.client.types.MessageExpiry;
 import com.daprmq.client.types.NackResult;
+import com.daprmq.client.types.PayloadStream;
 import com.daprmq.client.types.SessionLease;
+import com.daprmq.client.types.StreamedItem;
 import com.daprmq.grpc.DaprMQGrpc;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.grpc.ManagedChannel;
@@ -38,6 +46,7 @@ import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.URLEncoder;
+import java.io.InputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -52,6 +61,7 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * REST-backed for every operation except {@link #consumeSession}, which is the one method built
@@ -63,6 +73,12 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
     /** The health service {@link #waitForReady()} watches by default: queue operations can be served. */
     public static final String OPERATIONS_HEALTH_SERVICE = "daprmq.DaprMQ.operations";
 
+    /**
+     * The largest gRPC message the SDK's own channel accepts: 16 MiB. gRPC's 4 MB default rejects a
+     * Consume delivery of an item at the 4 MiB inline delivery cap once its frame is added. A channel
+     * you build yourself and pass in needs the same {@code maxInboundMessageSize}.
+     */
+    public static final int MAX_RECEIVE_MESSAGE_BYTES = 16 * 1024 * 1024;
     private static final String DELIVERY_MARKER = "daprmq-delivery";
     private static final String RETRY_TIMEOUT_HEADER = "daprmq-retry-timeout";
     /** Each attempt's own limit: matches the server's per-call safety limit (DELIVERY_ATTEMPT_MAX_SECONDS). */
@@ -115,7 +131,9 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
 
     /** As {@link #create(String, String)}, with retry behaviour. */
     public static DaprMQClient create(String httpBaseUrl, String grpcTarget, RetryOptions retry) {
-        ManagedChannel channel = ManagedChannelBuilder.forTarget(grpcTarget).usePlaintext().build();
+        ManagedChannel channel = ManagedChannelBuilder.forTarget(grpcTarget).usePlaintext()
+                .maxInboundMessageSize(MAX_RECEIVE_MESSAGE_BYTES)
+                .build();
         return new DaprMQClient(httpBaseUrl, HttpClient.newHttpClient(), DaprMQGrpc.newStub(channel), HealthGrpc.newBlockingStub(channel), retry, channel);
     }
 
@@ -188,6 +206,151 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
         throw mapGenericError(response.statusCode(), response.body());
     }
 
+    /** Streams one item's payload to the queue. Not retried: a forward-only stream can't be resent. */
+    public EnqueueResult enqueueStream(String queueId, InputStream content, String contentType) {
+        return enqueueStream(queueId, content, contentType, EnqueueStreamOptions.defaults());
+    }
+
+    public EnqueueResult enqueueStream(String queueId, InputStream content, String contentType, EnqueueStreamOptions options) {
+        return enqueueStream(queueId, () -> content, contentType, options, false);
+    }
+
+    /**
+     * Streams one item's payload to the queue, opening {@code source} once per attempt, so a failed
+     * attempt can be retried from the start (for example {@code () -> Files.newInputStream(path)}).
+     */
+    public EnqueueResult enqueueStream(String queueId, Supplier<InputStream> source, String contentType, EnqueueStreamOptions options) {
+        return enqueueStream(queueId, source, contentType, options, true);
+    }
+
+    private EnqueueResult enqueueStream(String queueId, Supplier<InputStream> source, String contentType,
+                                        EnqueueStreamOptions options, boolean canRetry) {
+        EnqueueStreamOptions o = options == null ? EnqueueStreamOptions.defaults() : options;
+        // Fixed before the first attempt, so a retry re-sends the same key.
+        String key = o.idempotencyKey() != null ? o.idempotencyKey()
+                : retry.autoIdempotencyKeys() ? UUID.randomUUID().toString().replace("-", "") : null;
+        HttpRequest.Builder request = HttpRequest.newBuilder()
+                .uri(URI.create(path(queueId, "enqueue-stream")))
+                .header("content-type", contentType)
+                .header("priority", String.valueOf(o.priority()))
+                // The publisher calls source once per attempt.
+                .POST(HttpRequest.BodyPublishers.ofInputStream(source));
+        if (key != null) {
+            request.header("idempotency-key", key);
+        }
+        if (o.sessionId() != null) {
+            request.header("session-id", o.sessionId());
+        }
+        if (o.expiryTtlSeconds() != null) {
+            request.header("expiry-ttl-seconds", String.valueOf(o.expiryTtlSeconds()));
+        }
+        if (o.deliverAt() != null) {
+            request.header("deliver-at", o.deliverAt().toString());
+        }
+
+        HttpResponse<String> response = send("enqueueStream", queueId, request, key != null,
+                key == null ? null : List.of(key), HttpResponse.BodyHandlers.ofString(), canRetry, null);
+        int status = response.statusCode();
+        if (!isSuccess(status)) {
+            String message = Json.errorMessageFrom(response.body(), status);
+            throw switch (status) {
+                case 413 -> new PayloadTooLargeException(message);
+                case 507 -> new ObjectStoreFullException(message);
+                default -> mapGenericError(status, response.body());
+            };
+        }
+        JsonNode result = Json.requireParsed(response.body(), response.uri().toString());
+        return new EnqueueResult(
+                result.path("success").asBoolean(),
+                result.path("message").asText(),
+                result.path("itemsEnqueued").asInt(),
+                result.path("itemsDeduplicated").asInt(0),
+                result.path("itemsScheduled").asInt(0),
+                scheduleIds(result.path("scheduleIds")));
+    }
+
+    public DequeueStreamResult dequeueStream(String queueId) {
+        return dequeueStream(queueId, 30, null, false);
+    }
+
+    /**
+     * Locks one item and returns its payload as a stream, however large; null when the queue is
+     * empty. The call returns once the headers arrive. The lock starts then, so reading the payload
+     * counts against {@code lockTtlSeconds}. Close the item, then settle it by lock id.
+     */
+    public DequeueStreamResult dequeueStream(String queueId, int lockTtlSeconds, String leaseId, boolean allowCompetingConsumers) {
+        HttpRequest.Builder request = HttpRequest.newBuilder()
+                .uri(URI.create(path(queueId, "dequeue-stream")))
+                .header("require-ack", "true")
+                .header("ttl-seconds", String.valueOf(lockTtlSeconds))
+                .POST(HttpRequest.BodyPublishers.noBody());
+        if (leaseId != null) {
+            request.header("lease-id", leaseId);
+        }
+        if (allowCompetingConsumers) {
+            request.header("allow-competing-consumers", "true");
+        }
+
+        // ofInputStream returns once the headers arrive; the body is the payload, read by the caller.
+        HttpResponse<InputStream> response = send("dequeueStream", queueId, request, false, null,
+                HttpResponse.BodyHandlers.ofInputStream(), true, ATTEMPT_TIMEOUT);
+        int status = response.statusCode();
+        if (status == 204) {
+            bodyText(response.body());
+            return null;
+        }
+        if (status == 423) {
+            JsonNode locked = Json.tryParse(bodyText(response.body()));
+            return new DequeueStreamResult(null, true, locked == null ? null : Json.textOrNull(locked, "message"));
+        }
+        if (!isSuccess(status)) {
+            String message = Json.errorMessageFrom(bodyText(response.body()), status);
+            throw status == 410 ? new SessionLeaseExpiredException(message) : new ValidationException(message);
+        }
+
+        var headers = response.headers();
+        String lockId = headers.firstValue("lock-id").orElse(null);
+        if (lockId == null) {
+            bodyText(response.body());
+            throw new DaprMQException("dequeue-stream returned no lock-id");
+        }
+        return new DequeueStreamResult(new StreamedItem(
+                response.body(),
+                headers.firstValue("content-type").orElse("application/octet-stream"),
+                headers.firstValueAsLong("content-length").isPresent() ? headers.firstValueAsLong("content-length").getAsLong() : null,
+                headers.firstValue("priority").map(Integer::parseInt).orElse(0),
+                lockId,
+                headers.firstValue("lock-expires-at").map(Double::parseDouble).orElse(0d),
+                headers.firstValue("delivery-count").map(Integer::parseInt).orElse(1),
+                headers.firstValue("expiry-at").map(Double::parseDouble).orElse(null)), false, null);
+    }
+
+    /** Opens the payload behind a claim token from a buffered delivery, as a stream. */
+    public PayloadStream openObject(String objectClaimToken) {
+        HttpRequest.Builder request = HttpRequest.newBuilder()
+                .uri(URI.create(httpBaseUrl + "/object/" + encode(objectClaimToken)))
+                .GET();
+        // A read: repeating one whose outcome is unknown is safe.
+        HttpResponse<InputStream> response = send("openObject", null, request, true, null,
+                HttpResponse.BodyHandlers.ofInputStream(), true, ATTEMPT_TIMEOUT);
+        int status = response.statusCode();
+        if (!isSuccess(status)) {
+            String body = bodyText(response.body());
+            String message = Json.errorMessageFrom(body, status);
+            throw switch (status) {
+                case 400 -> new ValidationException(message);
+                case 410 -> new ObjectClaimExpiredException(message);
+                case 404 -> new ObjectNotFoundException(message);
+                default -> mapGenericError(status, body);
+            };
+        }
+        var headers = response.headers();
+        return new PayloadStream(
+                response.body(),
+                headers.firstValue("content-type").orElse("application/octet-stream"),
+                headers.firstValueAsLong("content-length").isPresent() ? headers.firstValueAsLong("content-length").getAsLong() : null);
+    }
+
     public DequeueLockedResult dequeueLocked(String queueId) {
         return dequeueLocked(queueId, 1, 30, null);
     }
@@ -242,7 +405,13 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
                     i.hasNonNull("expiryAt") ? i.get("expiryAt").asDouble() : null,
                     i.hasNonNull("expiryTtlSeconds") ? i.get("expiryTtlSeconds").asInt() : null,
                     i.hasNonNull("originalExpiryTtlSeconds") ? i.get("originalExpiryTtlSeconds").asInt() : null);
-            items.add(new DequeueLockedItem(i.get("item"), i.path("priority").asInt(), i.path("lockId").asText(), i.path("lockExpiresAt").asDouble(), expiry));
+            String token = Json.textOrNull(i, "objectClaimToken");
+            items.add(new DequeueLockedItem(
+                    i.hasNonNull("item") ? i.get("item") : null,
+                    i.path("priority").asInt(), i.path("lockId").asText(), i.path("lockExpiresAt").asDouble(), expiry,
+                    token == null || token.isEmpty() ? null : token,
+                    i.hasNonNull("payloadSize") ? i.get("payloadSize").asLong() : null,
+                    Json.textOrNull(i, "contentType")));
         }
         return new DequeueLockedResult(items, result.path("locked").asBoolean(), Json.textOrNull(result, "message"));
     }
@@ -437,7 +606,7 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
      */
     @Override
     public QueueStream consume(String queueId, ConsumeOptions options) {
-        return new QueueStream(asyncStub::consume, queueId, options);
+        return new QueueStream(asyncStub::consume, queueId, options, this::openObject);
     }
 
     public SessionStream consumeSession(String queueId) {
@@ -452,7 +621,7 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
      */
     @Override
     public SessionStream consumeSession(String queueId, ConsumeSessionOptions options) {
-        return new SessionStream(asyncStub::consumeSession, queueId, options);
+        return new SessionStream(asyncStub::consumeSession, queueId, options, this::openObject);
     }
 
     /**
@@ -570,13 +739,26 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
      */
     private HttpResponse<String> send(String operation, String queueId, HttpRequest.Builder request,
                                       boolean unknownIsRetryable, List<String> idempotencyKeys) {
-        boolean retries = !retry.timeout().isZero() && !retry.timeout().isNegative();
+        return send(operation, queueId, request, unknownIsRetryable, idempotencyKeys, HttpResponse.BodyHandlers.ofString(), true, ATTEMPT_TIMEOUT);
+    }
+
+    /**
+     * {@code canRetry} false sends once (a body that can only be read once); {@code attemptTimeout}
+     * null leaves an attempt unbounded (an upload of any size).
+     */
+    private <T> HttpResponse<T> send(String operation, String queueId, HttpRequest.Builder request,
+                                     boolean unknownIsRetryable, List<String> idempotencyKeys,
+                                     HttpResponse.BodyHandler<T> handler, boolean canRetry, Duration attemptTimeout) {
+        boolean retries = canRetry && !retry.timeout().isZero() && !retry.timeout().isNegative();
         long deadline = System.nanoTime() + retry.timeout().toNanos();
         long backoffNanos = retry.initialBackoff().toNanos();
 
         while (true) {
             long remainingNanos = deadline - System.nanoTime();
-            HttpRequest.Builder attempt = request.copy().timeout(ATTEMPT_TIMEOUT);
+            HttpRequest.Builder attempt = request.copy();
+            if (attemptTimeout != null) {
+                attempt.timeout(attemptTimeout);
+            }
             if (retries) {
                 long ms = Math.max(1, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
                 attempt.setHeader(RETRY_TIMEOUT_HEADER, String.valueOf(ms));
@@ -585,13 +767,13 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
             boolean notDelivered;
             String reason;
             try {
-                HttpResponse<String> response = httpClient.send(attempt.build(), HttpResponse.BodyHandlers.ofString());
+                HttpResponse<T> response = httpClient.send(attempt.build(), handler);
                 String marker = response.headers().firstValue(DELIVERY_MARKER).orElse(null);
                 if (!"not-delivered".equals(marker) && !"unknown".equals(marker)) {
                     return response;
                 }
                 notDelivered = "not-delivered".equals(marker);
-                reason = Json.errorMessageFrom(response.body(), response.statusCode());
+                reason = Json.errorMessageFrom(bodyText(response.body()), response.statusCode());
             } catch (ConnectException | HttpConnectTimeoutException e) {
                 notDelivered = true; // the connection never opened: nothing was sent
                 reason = e.toString();
@@ -617,6 +799,18 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
             sleep(TimeUnit.NANOSECONDS.toMillis(delayNanos));
             backoffNanos = Math.min(backoffNanos * 2, retry.maxBackoff().toNanos());
         }
+    }
+
+    /** The body as text; a streamed body is read to the end and closed. */
+    private static String bodyText(Object body) {
+        if (body instanceof InputStream in) {
+            try (in) {
+                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                return null;
+            }
+        }
+        return (String) body;
     }
 
     private static void sleep(long millis) {
