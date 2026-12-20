@@ -94,7 +94,7 @@ from daprmq_client import EnqueueItem
 
 await client.enqueue("my-queue", [EnqueueItem(item={"task": "send_email"})])
 
-result = await client.dequeue_locked("my-queue", ttl_seconds=60)
+result = await client.dequeue_locked("my-queue", lock_ttl_seconds=60)
 if result is not None:
     for item in result.items:
         # ... process item.item ...

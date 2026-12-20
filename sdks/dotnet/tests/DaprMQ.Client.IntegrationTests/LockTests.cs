@@ -52,14 +52,14 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
 
         await EnqueueSeqAsync(client, queueId, firstSeq: 1, count: 1);
 
-        var first = await client.DequeueLockedAsync(queueId, ttlSeconds: ShortLockTtlSeconds);
+        var first = await client.DequeueLockedAsync(queueId, lockTtlSeconds: ShortLockTtlSeconds);
         var originalLockId = Assert.Single(first!.Items).LockId;
 
         // Never acked - the lock's expiry reminder re-queues the item on its own.
         var redelivered = await PollUntilAsync(
             async () =>
             {
-                var result = await client.DequeueLockedAsync(queueId, ttlSeconds: 30);
+                var result = await client.DequeueLockedAsync(queueId, lockTtlSeconds: 30);
                 return result?.Items.Count > 0 ? result : null;
             },
             because: "the expired lock's item to become available for dequeue again");
@@ -77,7 +77,7 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
 
         await EnqueueSeqAsync(client, queueId, firstSeq: 1, count: 1);
 
-        var first = await client.DequeueLockedAsync(queueId, ttlSeconds: ShortLockTtlSeconds);
+        var first = await client.DequeueLockedAsync(queueId, lockTtlSeconds: ShortLockTtlSeconds);
         var expiredLockId = Assert.Single(first!.Items).LockId;
 
         // Wait for the observable proof that expiry actually ran: the item is back on the queue.
@@ -86,7 +86,7 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         var redelivered = await PollUntilAsync(
             async () =>
             {
-                var result = await client.DequeueLockedAsync(queueId, ttlSeconds: 30);
+                var result = await client.DequeueLockedAsync(queueId, lockTtlSeconds: 30);
                 return result?.Items.Count > 0 ? result : null;
             },
             because: "the expired lock to be reaped and its item re-queued");
@@ -145,7 +145,7 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         await EnqueueSeqAsync(client, queueId, firstSeq: 1, count: 1);
 
         const int originalTtlSeconds = 2;
-        var dequeued = await client.DequeueLockedAsync(queueId, ttlSeconds: originalTtlSeconds);
+        var dequeued = await client.DequeueLockedAsync(queueId, lockTtlSeconds: originalTtlSeconds);
         var item = Assert.Single(dequeued!.Items);
 
         await client.ExtendLockAsync(queueId, item.LockId, additionalTtlSeconds: 60);
@@ -172,13 +172,13 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         await Assert.ThrowsAsync<LockNotFoundException>(
             () => client.ExtendLockAsync(queueId, $"never-issued-{Guid.NewGuid():N}", additionalTtlSeconds: 30));
 
-        var dequeued = await client.DequeueLockedAsync(queueId, ttlSeconds: ShortLockTtlSeconds);
+        var dequeued = await client.DequeueLockedAsync(queueId, lockTtlSeconds: ShortLockTtlSeconds);
         var expiredLockId = Assert.Single(dequeued!.Items).LockId;
 
         var redelivered = await PollUntilAsync(
             async () =>
             {
-                var result = await client.DequeueLockedAsync(queueId, ttlSeconds: 60);
+                var result = await client.DequeueLockedAsync(queueId, lockTtlSeconds: 60);
                 return result?.Items.Count > 0 ? result : null;
             },
             because: "the short-TTL lock to expire and its item to be re-queued");
@@ -210,13 +210,13 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         // Lock only the head item, then let it expire unacked. While that lock is outstanding the
         // queue withholds everything (L-01), so the first non-empty dequeue below is necessarily
         // the post-expiry state of the whole queue - no partial-redelivery window to handle.
-        var dequeued = await client.DequeueLockedAsync(queueId, count: 1, ttlSeconds: ShortLockTtlSeconds);
+        var dequeued = await client.DequeueLockedAsync(queueId, count: 1, lockTtlSeconds: ShortLockTtlSeconds);
         Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).Item));
 
         var afterExpiry = await PollUntilAsync(
             async () =>
             {
-                var result = await client.DequeueLockedAsync(queueId, count: 3, ttlSeconds: 60);
+                var result = await client.DequeueLockedAsync(queueId, count: 3, lockTtlSeconds: 60);
                 return result?.Items.Count > 0 ? result : null;
             },
             because: "the expired lock's item to rejoin the queue alongside its untouched siblings");

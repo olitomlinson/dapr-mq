@@ -70,8 +70,8 @@ public sealed class RecordingDaprMQClient(IDaprMQClient inner, Func<double> cloc
     public Task<PayloadStream> OpenObjectAsync(string objectClaimToken, CancellationToken ct = default) =>
         inner.OpenObjectAsync(objectClaimToken, ct);
 
-    public Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int ttlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default) =>
-        inner.DequeueLockedAsync(queueId, count, ttlSeconds, leaseId, allowCompetingConsumers, ct);
+    public Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int lockTtlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default) =>
+        inner.DequeueLockedAsync(queueId, count, lockTtlSeconds, leaseId, allowCompetingConsumers, ct);
 
     public Task AcknowledgeAsync(string queueId, string lockId, string? leaseId = null, CancellationToken ct = default) =>
         inner.AcknowledgeAsync(queueId, lockId, leaseId, ct);

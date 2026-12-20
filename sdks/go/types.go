@@ -144,8 +144,8 @@ type SubscribeResult struct {
 type DequeueLockedOptions struct {
 	// Count is the most items to return (1-1000). Default 1.
 	Count int
-	// TTL is how long the locks last, in whole seconds (rounded up). Default 30 s.
-	TTL time.Duration
+	// LockTTL is how long the locks last, in whole seconds (rounded up). Default 30 s.
+	LockTTL time.Duration
 	// LeaseID is required on a leased session queue.
 	LeaseID string
 	// AllowCompetingConsumers lets each caller hold its own locks. By default a queue serves one

@@ -77,7 +77,7 @@ only for the server instance itself.
 ```ts
 await client.enqueue("my-queue", [{ item: { task: "send_email" } }]);
 
-const result = await client.dequeueLocked("my-queue", { ttlSeconds: 60 });
+const result = await client.dequeueLocked("my-queue", { lockTtlSeconds: 60 });
 if (result) {
   for (const item of result.items) {
     // ... process item.item ...

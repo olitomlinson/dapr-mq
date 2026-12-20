@@ -57,7 +57,7 @@ class TestDequeueLocked:
             200, {"items": [{"item": {"task": "x"}, "priority": 0, "lockId": "L1", "lockExpiresAt": 123.0}], "locked": False}
         )
 
-        result = await client.dequeue_locked("q", count=5, ttl_seconds=60, lease_id="lease-1")
+        result = await client.dequeue_locked("q", count=5, lock_ttl_seconds=60, lease_id="lease-1")
 
         assert result is not None
         assert len(result.items) == 1

@@ -58,13 +58,13 @@ public class DeadLetterTests(DaprTestFixture fixture) : IntegrationTestBase(fixt
             () => client.DeadLetterAsync(queueId, $"never-issued-{Guid.NewGuid():N}"));
         Assert.Equal("LOCK_NOT_FOUND", unknown.ErrorCode);
 
-        var dequeued = await client.DequeueLockedAsync(queueId, ttlSeconds: 1);
+        var dequeued = await client.DequeueLockedAsync(queueId, lockTtlSeconds: 1);
         var expiredLockId = Assert.Single(dequeued!.Items).LockId;
 
         await PollUntilTrueAsync(
             async () =>
             {
-                var result = await client.DequeueLockedAsync(queueId, ttlSeconds: 60);
+                var result = await client.DequeueLockedAsync(queueId, lockTtlSeconds: 60);
                 return result?.Items.Count > 0;
             },
             because: "the short-TTL lock to expire and its item to be re-queued");

@@ -312,14 +312,14 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
     private static string? Header(HttpResponseMessage response, string name) =>
         response.Headers.TryGetValues(name, out var values) ? values.FirstOrDefault() : null;
 
-    public async Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int ttlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default)
+    public async Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int lockTtlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default)
     {
         HttpRequestMessage Build()
         {
             var request = new HttpRequestMessage(HttpMethod.Post, Path(queueId, "dequeue"));
             request.Headers.Add("require-ack", "true");
             request.Headers.Add("count", count.ToString(CultureInfo.InvariantCulture));
-            request.Headers.Add("ttl-seconds", ttlSeconds.ToString(CultureInfo.InvariantCulture));
+            request.Headers.Add("ttl-seconds", lockTtlSeconds.ToString(CultureInfo.InvariantCulture));
             if (leaseId != null)
             {
                 request.Headers.Add("lease-id", leaseId);

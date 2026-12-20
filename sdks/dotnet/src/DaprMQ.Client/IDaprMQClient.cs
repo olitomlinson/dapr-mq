@@ -26,7 +26,7 @@ public interface IDaprMQClient
     /// <summary>Fetches a payload by the claim token a dequeue or Consume delivery carried. Dispose it.</summary>
     Task<PayloadStream> OpenObjectAsync(string objectClaimToken, CancellationToken ct = default);
 
-    Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int ttlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default);
+    Task<DequeueLockedResult?> DequeueLockedAsync(string queueId, int count = 1, int lockTtlSeconds = 30, string? leaseId = null, bool allowCompetingConsumers = false, CancellationToken ct = default);
 
     Task AcknowledgeAsync(string queueId, string lockId, string? leaseId = null, CancellationToken ct = default);
 

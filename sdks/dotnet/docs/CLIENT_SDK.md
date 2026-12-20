@@ -73,7 +73,7 @@ var client = new DaprMQClient(httpClient, grpcChannel, new DaprMQRetryOptions
 ```csharp
 await client.EnqueueAsync("my-queue", [new EnqueueItemDto(new { task = "send_email" })]);
 
-var result = await client.DequeueLockedAsync("my-queue", ttlSeconds: 60);
+var result = await client.DequeueLockedAsync("my-queue", lockTtlSeconds: 60);
 if (result is not null)
 {
     foreach (var item in result.Items)

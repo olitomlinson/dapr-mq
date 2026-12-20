@@ -251,7 +251,7 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 	headers := map[string]string{
 		"require-ack": "true",
 		"count":       strconv.Itoa(max(options.Count, 1)),
-		"ttl-seconds": strconv.Itoa(wholeSeconds(options.TTL, 30)),
+		"ttl-seconds": strconv.Itoa(wholeSeconds(options.LockTTL, 30)),
 	}
 	if options.LeaseID != "" {
 		headers["lease-id"] = options.LeaseID

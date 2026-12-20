@@ -75,7 +75,7 @@ func TestDequeueLockedSendsOptionsAsHeadersAndReturnsItems(t *testing.T) {
 	}))
 
 	result, err := newTestClient(t, transport, fastRetry).DequeueLocked(bg, "q", &DequeueLockedOptions{
-		Count: 5, TTL: 60 * time.Second, LeaseID: "lease", AllowCompetingConsumers: true,
+		Count: 5, LockTTL: 60 * time.Second, LeaseID: "lease", AllowCompetingConsumers: true,
 	})
 	if err != nil {
 		t.Fatal(err)

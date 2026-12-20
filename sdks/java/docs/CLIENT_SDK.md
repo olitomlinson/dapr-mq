@@ -102,7 +102,7 @@ EnqueueResult result = client.enqueue("reminders", List.of(new EnqueueItem(Map.o
 client.cancelScheduled("reminders", result.scheduleIds().get(0));
 ```
 
-**Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass the `dequeueLocked(queueId, count, ttlSeconds, leaseId, true)` overload so each can hold its own locks concurrently.
+**Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass the `dequeueLocked(queueId, count, lockTtlSeconds, leaseId, true)` overload so each can hold its own locks concurrently.
 
 ## Large payloads
 
