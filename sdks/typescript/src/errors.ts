@@ -141,3 +141,35 @@ export class DeliveryUnknownError extends DaprMQError {
     this.name = "DeliveryUnknownError";
   }
 }
+
+/** The payload is over the server's object limit (`DAPRMQ_OBJECT_MAX_BYTES`, 1 GiB by default). */
+export class PayloadTooLargeError extends DaprMQError {
+  constructor(message: string) {
+    super(message, "PAYLOAD_TOO_LARGE");
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+/** The Binary Store has no room for the payload. */
+export class ObjectStoreFullError extends DaprMQError {
+  constructor(message: string) {
+    super(message, "OBJECT_STORE_FULL");
+    this.name = "ObjectStoreFullError";
+  }
+}
+
+/** The claim token outlived its claim period (24 hours after settlement by default). */
+export class ObjectClaimExpiredError extends DaprMQError {
+  constructor(message: string) {
+    super(message, "OBJECT_CLAIM_EXPIRED");
+    this.name = "ObjectClaimExpiredError";
+  }
+}
+
+/** No payload behind the claim token. */
+export class ObjectNotFoundError extends DaprMQError {
+  constructor(message: string) {
+    super(message, "OBJECT_NOT_FOUND");
+    this.name = "ObjectNotFoundError";
+  }
+}

@@ -34,9 +34,11 @@ client.close();
 
 `DaprMQClient` is REST-backed for every operation except `consumeSession`, which is the one method built on the `ConsumeSession` gRPC streaming RPC - everything else (`enqueue`, `dequeueLocked`, `acknowledge`, `acknowledgeBatch`, `extendLock`, `nack`, `deadLetter`, `acceptSession`, `renewSessionLease`, `releaseSession`) is a plain `fetch` call under the hood.
 
+The gRPC channel accepts messages up to `MAX_RECEIVE_MESSAGE_BYTES` (16 MiB), so a `consume` delivery at the server's inline cap fits.
+
 `grpcAddress` is required unless you pass a pre-built `grpcClient` (e.g. in tests - see `fetch`/`grpcClient` in `DaprMQClientOptions`, both DI/test seams). `client.close()` only tears down the gRPC client if this instance built it; a `grpcClient` you supplied yourself is left alone.
 
-Errors map to typed exceptions exported alongside the client (`LockNotFoundError`, `LockExpiredError`, `SessionNotFoundError`, `SessionLockedError`, `SessionLeaseExpiredError`, `InvalidLeaseIdError`, `SessionActorUnavailableError`, `NoSessionsAvailableError`, `SessionLostError`, `ValidationError`, `ActorNotFoundError`, `DaprMQUnavailableError`, `DeliveryUnknownError`), all deriving from `DaprMQError`. A `204 No Content` (queue empty / no session available) is not an error - `dequeueLocked`/`acceptSession` resolve to `null` instead of throwing.
+Errors map to typed exceptions exported alongside the client (`LockNotFoundError`, `LockExpiredError`, `SessionNotFoundError`, `SessionLockedError`, `SessionLeaseExpiredError`, `InvalidLeaseIdError`, `SessionActorUnavailableError`, `NoSessionsAvailableError`, `SessionLostError`, `ValidationError`, `ActorNotFoundError`, `DaprMQUnavailableError`, `DeliveryUnknownError`, and for large payloads `PayloadTooLargeError`, `ObjectStoreFullError`, `ObjectClaimExpiredError`, `ObjectNotFoundError`), all deriving from `DaprMQError`. A `204 No Content` (queue empty / no session available) is not an error - `dequeueLocked`/`acceptSession` resolve to `null` instead of throwing.
 
 ## Retries, failures and waiting for a server
 
@@ -98,6 +100,52 @@ await client.cancelScheduled("reminders", result.scheduleIds![0]);
 ```
 
 **Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass `{ allowCompetingConsumers: true }` so each can hold its own locks concurrently.
+
+## Large payloads
+
+Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
+
+- **Streaming calls** (`enqueueStream`, `dequeueStream`) carry the payload as bytes, of any content type, up to the server's object limit (1 GiB by default). Neither the SDK nor the server holds it in memory.
+- **Buffered calls** (`dequeueLocked`, `consume`, `consumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver JSON of up to 4 MiB inline in `item`. A larger payload, or one that isn't JSON, arrives with `item` undefined and `objectClaimToken`, `payloadSize` and `contentType` set: open it with `openObject(token)`, or `openPayload()` on the item.
+
+```ts
+import { createReadStream, createWriteStream } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
+// Stream in. Bytes, a Blob, and a function that opens a fresh stream are re-sent after a failed
+// attempt; a stream or async iterable is sent once and never retried.
+await client.enqueueStream("videos", () => createReadStream("clip.mp4"), "video/mp4", { priority: 1 });
+
+// Stream out: always locked. Read the payload, then settle by lockId.
+const result = await client.dequeueStream("videos", { lockTtlSeconds: 120 });
+if (result?.item) {
+  const item = result.item;
+  await pipeline(Readable.fromWeb(item.body), createWriteStream("out.mp4"));
+  await client.acknowledge("videos", item.lockId);
+}
+
+// Buffered dequeue of an item over the cap: fetch it by its claim token.
+for (const i of (await client.dequeueLocked("orders"))?.items ?? []) {
+  if (i.objectClaimToken) {
+    const payload = await client.openObject(i.objectClaimToken);
+    const data = await payload.bytes(); // payload.body, payload.contentType, payload.length
+  }
+}
+```
+
+The lock on a streamed item starts when `dequeueStream` returns, before the body is read, so reading the payload counts against `lockTtlSeconds` (default 30). For a large payload, pass a longer one or call `extendLock` while reading. Settle only after the read succeeds: `acknowledge`, or `nack`/`deadLetter` on failure. An unsettled lock expires and the item returns to its position with its delivery count + 1. A `PayloadStream` is read once, through `body` or `bytes()`/`text()`/`json()`; `close()` releases one you don't read, and does not release the lock. An empty queue returns `null`; a locked one returns `{ locked: true }`.
+
+`QueueDelivery`, `SessionDelivery`, `DequeueLockedItem` and the consumers' contexts have `openPayload(signal?)`, which returns the payload as a `PayloadStream` either way: fetched by its token, or the inline `item`'s JSON. A handler that never calls it transfers nothing extra.
+
+```ts
+new QueueConsumer(client, "orders", {}, async (ctx) => {
+  const payload = await ctx.openPayload();
+  await process(await payload.bytes());
+});
+```
+
+Failures: `PayloadTooLargeError` (over the object limit), `ObjectStoreFullError` (the Binary Store is out of space), `ObjectClaimExpiredError` (the token outlived its claim period, 24 hours after settlement by default), `ObjectNotFoundError`, and `ValidationError` for a malformed token.
 
 ## Consuming a queue over a stream (`consume`, `QueueConsumer`)
 

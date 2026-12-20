@@ -1,4 +1,14 @@
-export { DaprMQClient, OPERATIONS_HEALTH_SERVICE, type DaprMQClientOptions, type RetryOptions } from "./client.js";
+export {
+  DaprMQClient,
+  MAX_RECEIVE_MESSAGE_BYTES,
+  OPERATIONS_HEALTH_SERVICE,
+  type DaprMQClientOptions,
+  type EnqueueStreamContent,
+  type EnqueueStreamOptions,
+  type DequeueStreamOptions,
+  type RetryOptions,
+} from "./client.js";
+export { PayloadStream, StreamedItem, type DequeueStreamResult, type PayloadReference } from "./payload.js";
 export {
   SessionQueueConsumer,
   type SessionQueueConsumerOptions,
@@ -45,4 +55,8 @@ export {
   NoSessionsAvailableError,
   SessionLostError,
   StreamClosedError,
+  PayloadTooLargeError,
+  ObjectStoreFullError,
+  ObjectClaimExpiredError,
+  ObjectNotFoundError,
 } from "./errors.js";

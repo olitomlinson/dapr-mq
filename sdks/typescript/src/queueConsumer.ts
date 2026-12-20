@@ -1,3 +1,4 @@
+import type { PayloadReference } from "./payload.js";
 import type { ConsumeOptions, MessageExpiry, QueueDelivery } from "./types.js";
 
 /** nack returns the message to its original position for redelivery (+1 delivery count). */
@@ -32,7 +33,7 @@ export interface QueueConsumerOptions {
   drainTimeoutMs?: number;
 }
 
-export interface QueueMessageContext extends MessageExpiry {
+export interface QueueMessageContext extends MessageExpiry, PayloadReference {
   queueId: string;
   lockId: string;
   item: unknown;
@@ -232,6 +233,10 @@ export class QueueConsumer {
       expiryAt: delivery.expiryAt,
       expiryTtlSeconds: delivery.expiryTtlSeconds,
       originalExpiryTtlSeconds: delivery.originalExpiryTtlSeconds,
+      objectClaimToken: delivery.objectClaimToken,
+      payloadSize: delivery.payloadSize,
+      contentType: delivery.contentType,
+      openPayload: delivery.openPayload,
     };
     try {
       try {

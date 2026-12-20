@@ -8,6 +8,10 @@ import {
   InvalidLeaseIdError,
   LockExpiredError,
   LockNotFoundError,
+  ObjectClaimExpiredError,
+  ObjectNotFoundError,
+  ObjectStoreFullError,
+  PayloadTooLargeError,
   ScheduleNotFoundError,
   NoSessionsAvailableError,
   SessionActorUnavailableError,
@@ -28,6 +32,7 @@ import {
 } from "./grpc/daprmqGrpcClient.js";
 import { createHealthGrpcClient, type HealthGrpcClient } from "./grpc/healthGrpcClient.js";
 import { AsyncMessageQueue } from "./asyncMessageQueue.js";
+import { PayloadStream, StreamedItem, payloadReference, type DequeueStreamResult } from "./payload.js";
 import type {
   AcknowledgeBatchResult,
   ConsumeOptions,
@@ -54,6 +59,83 @@ import type {
 
 /** The health service `waitForReady` watches by default: queue operations can be served. */
 export const OPERATIONS_HEALTH_SERVICE = "daprmq.DaprMQ.operations";
+
+/**
+ * The largest gRPC message the client's channel accepts: a consume/consumeSession delivery at the
+ * server's inline cap (4 MiB) passes gRPC's 4 MB default once framed.
+ */
+export const MAX_RECEIVE_MESSAGE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * A streamed enqueue's body. Bytes, a Blob, and a function that opens a fresh stream (for example
+ * `() => fs.createReadStream(path)`) are re-sent after a failed attempt; a stream or async iterable
+ * is sent once and never retried.
+ */
+export type EnqueueStreamContent =
+  | Uint8Array
+  | Blob
+  | ReadableStream<Uint8Array>
+  | AsyncIterable<Uint8Array>
+  | (() => ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>);
+
+export interface EnqueueStreamOptions {
+  priority?: number;
+  idempotencyKey?: string;
+  sessionId?: string;
+  expiryTtlSeconds?: number;
+  deliverAt?: Date;
+  signal?: AbortSignal;
+}
+
+export interface DequeueStreamOptions {
+  /** How long the lock lasts, counted from when dequeueStream returns, so reading counts against it. Default 30. */
+  lockTtlSeconds?: number;
+  leaseId?: string;
+  allowCompetingConsumers?: boolean;
+  signal?: AbortSignal;
+}
+
+/** Each attempt's request body, and whether it can be sent again. */
+function streamBody(content: EnqueueStreamContent): { body: () => NonNullable<RequestInit["body"]>; replayable: boolean } {
+  if (content instanceof Uint8Array || content instanceof Blob) {
+    return { body: () => content as NonNullable<RequestInit["body"]>, replayable: true };
+  }
+  if (typeof content === "function") {
+    return { body: () => toReadableStream(content()), replayable: true };
+  }
+  return { body: () => toReadableStream(content), replayable: false };
+}
+
+function toReadableStream(source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+  if (source instanceof ReadableStream) {
+    return source;
+  }
+  const iterator = source[Symbol.asyncIterator]();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { value, done } = await iterator.next();
+      if (done) {
+        controller.close();
+      } else {
+        controller.enqueue(value);
+      }
+    },
+    async cancel(reason) {
+      await iterator.return?.(reason);
+    },
+  });
+}
+
+/** A delivered item; undefined when it came as a claim token. */
+function inlineItem(itemJson: string): unknown {
+  return itemJson ? JSON.parse(itemJson) : undefined;
+}
+
+function headerNumber(headers: Headers, name: string): number | undefined {
+  const value = headers.get(name);
+  const n = value === null || value === "" ? NaN : Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
 
 const DELIVERY_MARKER = "daprmq-delivery";
 const RETRY_TIMEOUT_HEADER = "daprmq-retry-timeout";
@@ -110,6 +192,8 @@ export class DaprMQClient {
   private readonly healthClient?: HealthGrpcClient;
   private readonly ownsHealthClient: boolean;
   private readonly retry: Required<RetryOptions>;
+  /** openObject, bound, for deliveries' openPayload. */
+  private readonly open = (token: string, options?: { signal?: AbortSignal }) => this.openObject(token, options);
 
   constructor(options: DaprMQClientOptions) {
     this.httpBaseUrl = options.httpBaseUrl.replace(/\/+$/, "");
@@ -136,10 +220,9 @@ export class DaprMQClient {
       if (!options.grpcAddress) {
         throw new Error("DaprMQClientOptions.grpcAddress is required unless grpcClient is supplied.");
       }
-      this.grpcClient = createDaprMQGrpcClient(
-        options.grpcAddress,
-        options.grpcCredentials ?? grpc.credentials.createInsecure(),
-      );
+      this.grpcClient = createDaprMQGrpcClient(options.grpcAddress, options.grpcCredentials ?? grpc.credentials.createInsecure(), {
+        "grpc.max_receive_message_length": MAX_RECEIVE_MESSAGE_BYTES,
+      });
       this.ownsGrpcClient = true;
     }
   }
@@ -180,6 +263,140 @@ export class DaprMQClient {
       itemsScheduled: result.itemsScheduled ?? 0,
       scheduleIds: result.scheduleIds ?? undefined,
     };
+  }
+
+  /**
+   * Streams one item's payload to the queue, in any content type, up to the server's object limit
+   * (1 GiB by default), without holding it in memory. See EnqueueStreamContent for which bodies are
+   * retried.
+   */
+  async enqueueStream(
+    queueId: string,
+    content: EnqueueStreamContent,
+    contentType: string,
+    options: EnqueueStreamOptions = {},
+  ): Promise<EnqueueResult> {
+    // Fixed before the first attempt, so a retry re-sends the same key.
+    const key = options.idempotencyKey ?? (this.retry.autoIdempotencyKeys ? randomUUID().replaceAll("-", "") : undefined);
+    const headers: Record<string, string> = { priority: String(options.priority ?? 1) };
+    if (key !== undefined) {
+      headers["idempotency-key"] = key;
+    }
+    if (options.sessionId !== undefined) {
+      headers["session-id"] = options.sessionId;
+    }
+    if (options.expiryTtlSeconds !== undefined) {
+      headers["expiry-ttl-seconds"] = String(options.expiryTtlSeconds);
+    }
+    if (options.deliverAt !== undefined) {
+      headers["deliver-at"] = options.deliverAt.toISOString();
+    }
+
+    const { body, replayable } = streamBody(content);
+    const response = await this.send("enqueueStream", queueId, this.path(queueId, "enqueue-stream"), {
+      headers,
+      signal: options.signal,
+      content: body,
+      contentType,
+      replayable,
+      unknownIsRetryable: key !== undefined,
+      idempotencyKeys: [key],
+    });
+    const text = await this.readBodyText(response);
+    if (response.status === 413) {
+      throw new PayloadTooLargeError(this.errorMessageFrom(text, response.status));
+    }
+    if (response.status === 507) {
+      throw new ObjectStoreFullError(this.errorMessageFrom(text, response.status));
+    }
+    if (!response.ok) {
+      throw this.mapGenericError(response.status, text);
+    }
+    const result = this.requireParsed<EnqueueResponseWire>(text, response.url);
+    return {
+      success: result.success,
+      message: result.message,
+      itemsEnqueued: result.itemsEnqueued,
+      itemsDeduplicated: result.itemsDeduplicated ?? 0,
+      itemsScheduled: result.itemsScheduled ?? 0,
+      scheduleIds: result.scheduleIds ?? undefined,
+    };
+  }
+
+  /**
+   * Locks one item and returns its payload unread, however large: it returns once the headers
+   * arrive. Null when the queue is empty. The lock starts now, so reading counts against
+   * lockTtlSeconds: read the item, then settle by item.lockId.
+   */
+  async dequeueStream(queueId: string, options: DequeueStreamOptions = {}): Promise<DequeueStreamResult | null> {
+    const headers: Record<string, string> = { "require-ack": "true", "ttl-seconds": String(options.lockTtlSeconds ?? 30) };
+    if (options.leaseId != null) {
+      headers["lease-id"] = options.leaseId;
+    }
+    if (options.allowCompetingConsumers) {
+      headers["allow-competing-consumers"] = "true";
+    }
+
+    // The body is the payload: returned unread, as it arrives.
+    const response = await this.send("dequeueStream", queueId, this.path(queueId, "dequeue-stream"), { headers, signal: options.signal });
+    if (response.status === 204) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (response.status === 423) {
+      const text = await this.readBodyText(response);
+      return { locked: true, message: this.tryParseJson<LockedResponseWire>(text)?.message };
+    }
+    if (!response.ok) {
+      const text = await this.readBodyText(response);
+      const message = this.errorMessageFrom(text, response.status);
+      throw response.status === 410 ? new SessionLeaseExpiredError(message) : new ValidationError(message);
+    }
+
+    const h = response.headers;
+    const lockId = h.get("lock-id");
+    if (!lockId || !response.body) {
+      await response.body?.cancel();
+      throw new DaprMQError("dequeue-stream returned no lock-id");
+    }
+    return {
+      locked: false,
+      item: new StreamedItem(
+        response.body,
+        h.get("content-type") ?? undefined,
+        headerNumber(h, "content-length"),
+        lockId,
+        headerNumber(h, "priority") ?? 0,
+        headerNumber(h, "lock-expires-at") ?? 0,
+        headerNumber(h, "delivery-count") ?? 1,
+        headerNumber(h, "expiry-at"),
+      ),
+    };
+  }
+
+  /** Opens the payload behind a claim token from a buffered delivery, as a stream. */
+  async openObject(objectClaimToken: string, options: { signal?: AbortSignal } = {}): Promise<PayloadStream> {
+    // A read: repeating one whose outcome is unknown is safe.
+    const response = await this.send("openObject", "", `${this.httpBaseUrl}/object/${encodeURIComponent(objectClaimToken)}`, {
+      method: "GET",
+      signal: options.signal,
+      unknownIsRetryable: true,
+    });
+    if (!response.ok || !response.body) {
+      const text = await this.readBodyText(response);
+      const message = this.errorMessageFrom(text, response.status);
+      switch (response.status) {
+        case 400:
+          throw new ValidationError(message);
+        case 410:
+          throw new ObjectClaimExpiredError(message);
+        case 404:
+          throw new ObjectNotFoundError(message);
+        default:
+          throw new DaprMQError(message);
+      }
+    }
+    return new PayloadStream(response.body, response.headers.get("content-type") ?? undefined, headerNumber(response.headers, "content-length"));
   }
 
   /**
@@ -249,7 +466,14 @@ export class DaprMQClient {
     const text = await this.readBodyText(response);
     const result = this.requireParsed<DequeueLockedResponseWire>(text, response.url);
     return {
-      items: result.items.map((i) => ({ item: i.item, priority: i.priority, lockId: i.lockId, lockExpiresAt: i.lockExpiresAt, ...expiryOf(i) })),
+      items: result.items.map((i) => ({
+        item: i.item,
+        priority: i.priority,
+        lockId: i.lockId,
+        lockExpiresAt: i.lockExpiresAt,
+        ...expiryOf(i),
+        ...payloadReference(i.item, i, this.open),
+      })),
       locked: result.locked,
       message: result.message,
     };
@@ -525,10 +749,11 @@ export class DaprMQClient {
             yield {
               sessionId: assignedSessionId,
               lockId: delivered.lockId,
-              item: JSON.parse(delivered.itemJson),
+              item: inlineItem(delivered.itemJson),
               priority: delivered.priority,
               lockExpiresAt: delivered.lockExpiresAt,
               ...expiryOf(delivered),
+              ...payloadReference(inlineItem(delivered.itemJson), delivered, this.open),
               ack: () => settle({ ack: { lockId: delivered.lockId } }),
               deadLetter: () => settle({ deadLetter: { lockId: delivered.lockId } }),
               nack: () => settle({ nack: { lockId: delivered.lockId } }),
@@ -634,11 +859,12 @@ export class DaprMQClient {
             const delivered = response.delivered!;
             yield {
               lockId: delivered.lockId,
-              item: JSON.parse(delivered.itemJson),
+              item: inlineItem(delivered.itemJson),
               priority: delivered.priority,
               lockExpiresAt: delivered.lockExpiresAt,
               deliveryCount: delivered.deliveryCount,
               ...expiryOf(delivered),
+              ...payloadReference(inlineItem(delivered.itemJson), delivered, this.open),
               ack: () => settle({ ack: { lockId: delivered.lockId } }),
               nack: () => settle({ nack: { lockId: delivered.lockId } }),
               deadLetter: () => settle({ deadLetter: { lockId: delivered.lockId } }),
@@ -759,11 +985,15 @@ export class DaprMQClient {
       signal?: AbortSignal;
       unknownIsRetryable?: boolean;
       idempotencyKeys?: (string | undefined)[];
+      /** Makes each attempt's body, sent as contentType; one that isn't replayable is sent once. */
+      content?: () => NonNullable<RequestInit["body"]>;
+      contentType?: string;
+      replayable?: boolean;
     },
   ): Promise<Response> {
-    const { body, signal, unknownIsRetryable = false, idempotencyKeys } = options;
+    const { body, signal, unknownIsRetryable = false, idempotencyKeys, content, replayable = true } = options;
     const retry = this.retry;
-    const retries = retry.timeoutMs > 0;
+    const retries = retry.timeoutMs > 0 && replayable;
     const deadline = Date.now() + retry.timeoutMs;
     let backoffMs = retry.initialBackoffMs;
 
@@ -772,6 +1002,9 @@ export class DaprMQClient {
       const headers: Record<string, string> = { ...options.headers };
       if (body !== undefined) {
         headers["content-type"] = "application/json";
+      }
+      if (options.contentType !== undefined) {
+        headers["content-type"] = options.contentType;
       }
       if (retries) {
         headers[RETRY_TIMEOUT_HEADER] = String(Math.max(1, Math.floor(remaining)));
@@ -784,9 +1017,11 @@ export class DaprMQClient {
         const response = await this.fetchImpl(path, {
           method: options.method ?? "POST",
           headers,
-          body: body === undefined ? undefined : JSON.stringify(body),
+          body: content !== undefined ? content() : body === undefined ? undefined : JSON.stringify(body),
           signal,
-        });
+          // Required by Node's fetch for a streamed request body.
+          ...(content !== undefined ? { duplex: "half" } : {}),
+        } as RequestInit);
         const marker = response.headers.get(DELIVERY_MARKER);
         if (marker !== "not-delivered" && marker !== "unknown") {
           return response;

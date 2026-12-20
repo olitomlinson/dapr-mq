@@ -1,4 +1,5 @@
 import type { DaprMQError } from "./errors.js";
+import type { PayloadReference } from "./payload.js";
 
 export interface EnqueueItem {
   item: unknown;
@@ -43,7 +44,8 @@ export interface EnqueueResult {
   scheduleIds?: string[];
 }
 
-export interface DequeueLockedItem extends MessageExpiry {
+export interface DequeueLockedItem extends MessageExpiry, PayloadReference {
+  /** Undefined when the payload came as objectClaimToken. */
   item: unknown;
   priority: number;
   lockId: string;
@@ -102,7 +104,7 @@ export interface SessionLease {
  * applies it when it calls Acknowledge/DeadLetter/Nack on the caller's behalf), so
  * ack/deadLetter/nack are the only way to resolve this item.
  */
-export interface SessionDelivery extends MessageExpiry {
+export interface SessionDelivery extends MessageExpiry, PayloadReference {
   sessionId: string;
   lockId: string;
   item: unknown;
@@ -119,7 +121,7 @@ export interface SessionDelivery extends MessageExpiry {
  * rejected settlement arrives later through `onSettleFailed`; the promises here only cover sending
  * the frame.
  */
-export interface QueueDelivery extends MessageExpiry {
+export interface QueueDelivery extends MessageExpiry, PayloadReference {
   lockId: string;
   item: unknown;
   priority: number;

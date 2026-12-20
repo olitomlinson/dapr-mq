@@ -28,13 +28,20 @@ export interface SessionAssignedMessage {
 }
 
 /** Proto3 optional fields: absent, not 0, when unset. */
+/** Set instead of itemJson when the payload came as a claim token; empty (and 0) otherwise. */
+export interface PayloadTokenFields {
+  objectClaimToken: string;
+  payloadSize: number;
+  contentType: string;
+}
+
 export interface ExpiryFields {
   expiryAt?: number;
   expiryTtlSeconds?: number;
   originalExpiryTtlSeconds?: number;
 }
 
-export interface SessionDeliveredMessage extends ExpiryFields {
+export interface SessionDeliveredMessage extends ExpiryFields, PayloadTokenFields {
   lockId: string;
   itemJson: string;
   priority: number;
@@ -77,7 +84,7 @@ export interface ConsumeRequestMessage {
   deadLetter?: { lockId: string };
 }
 
-export interface ConsumeDeliveredMessage extends ExpiryFields {
+export interface ConsumeDeliveredMessage extends ExpiryFields, PayloadTokenFields {
   lockId: string;
   itemJson: string;
   priority: number;
@@ -99,7 +106,7 @@ export interface DaprMQGrpcClient extends grpc.Client {
 
 interface DaprMQGrpcPackage {
   daprmq: {
-    DaprMQ: new (address: string, credentials: grpc.ChannelCredentials) => DaprMQGrpcClient;
+    DaprMQ: new (address: string, credentials: grpc.ChannelCredentials, options?: grpc.ChannelOptions) => DaprMQGrpcClient;
   };
 }
 
@@ -119,7 +126,7 @@ function loadPackage(): DaprMQGrpcPackage {
   return cachedPackage;
 }
 
-export function createDaprMQGrpcClient(address: string, credentials: grpc.ChannelCredentials): DaprMQGrpcClient {
+export function createDaprMQGrpcClient(address: string, credentials: grpc.ChannelCredentials, options?: grpc.ChannelOptions): DaprMQGrpcClient {
   const { daprmq } = loadPackage();
-  return new daprmq.DaprMQ(address, credentials);
+  return new daprmq.DaprMQ(address, credentials, options);
 }
