@@ -1,7 +1,7 @@
 # Large payloads in the DaprMQ pub/sub component
 
 **Status:** proposed (2026-12-20). Not yet implemented. Builds on
-[large-payload-offload.md](large-payload-offload.md), and needs its phase 5 Go SDK (not yet merged).
+[large-payload-offload.md](large-payload-offload.md), and uses its phase 5 Go SDK (#146).
 Relates to
 [client-sidecar-blob-reads.md](client-sidecar-blob-reads.md).
 
@@ -18,8 +18,9 @@ the runtime's handler.
 
 Since large-payload-offload phase 2b, a delivery whose payload is over
 `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` has no `Item`. It carries a claim token, payload size and content
-type instead. The phase 5 Go SDK is to expose these on `QueueDelivery` and `DequeueLockedItem`, with
-a way to open the payload as a stream (`OpenPayload` below).
+type instead. The phase 5 Go SDK exposes these as an embedded `Payload` (`ObjectClaimToken`,
+`PayloadSize`, `ContentType`) on `QueueDelivery` and `DequeueLockedItem`. A `QueueDelivery` opens
+its payload with `OpenPayload`; a `DequeueLockedItem` is read with `Client.OpenObject(token)`.
 
 The component doesn't know about payloads yet:
 
@@ -51,9 +52,9 @@ Inline items are delivered exactly as today in both modes.
 
 For a delivery with a claim token:
 
-1. If `Payload.Size` is over `maxBufferedPayloadBytes`, dead-letter the message and log it at error
+1. If `PayloadSize` is over `maxBufferedPayloadBytes`, dead-letter the message and log it at error
    level with the queue, lock id and size. Nacking would fail the same way on every redelivery.
-2. Otherwise open the payload with `OpenPayload` and read it, stopping with an error past
+2. Otherwise open the payload (`OpenPayload` in stream mode, `OpenObject` in poll mode) and read it, stopping with an error past
    `maxBufferedPayloadBytes` (the size header is a hint, not a guarantee).
 3. Unwrap the bytes as an `envelope` when they are JSON in that shape (a message published through
    the component and offloaded by the server). Otherwise deliver them as raw `Data` with the
@@ -154,5 +155,6 @@ In components-contrib, `common/component/daprmq`, with the fake stream:
 4. Conformance (`tests/config/pubsub/daprmq`): a publish over `DAPRMQ_INLINE_MAX_BYTES` round-trips
    in `buffer` mode.
 
-In this repo, the phase 5 Go SDK must have integration tests for opening a claim-token payload on both
-`Consume` deliveries and `DequeueLocked` items before the component depends on it.
+In this repo, the Go SDK integration tests already cover reading a claim-token payload from both
+`DequeueLocked` (`OpenObject`) and `Consume` (`OpenPayload`), in
+[large_payload_test.go](../../sdks/go/integration/large_payload_test.go).
