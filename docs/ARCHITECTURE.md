@@ -316,6 +316,35 @@ A null `ExpiryAt` (items planted by tests) never expires.
 - **Lazy, no sweep.** Expired items count towards depth (and so KEDA) until a dequeue reaches them; a queue nobody
   dequeues from keeps them.
 
+## Large payloads
+
+One storage rule, and the consumer's call decides how a payload comes back ([proposal](../proposals/open/large-payload-offload.md),
+[API reference](API_REFERENCE.md#large-payloads)).
+
+- **Storage rule.** A payload is bytes plus a content type. The API server keeps it inline in the segment when it is JSON
+  of at most `DAPRMQ_INLINE_MAX_BYTES` (64 KiB), and otherwise uploads it to the Dapr Binary Store (`blobStore.storeName`)
+  before the actor call. The item then carries a `BlobRef(Key, Size, ContentType)` in `Blob`, beside an empty `ItemJson`.
+  Only the API server sets `Blob`: the API's request types have no such field, so a producer can't forge a reference.
+  Every move (lock, nack, lock expiry, session restore, dead-letter, `ScheduleActor`) carries `Blob` with the item. Any
+  enqueue is capped at `DAPRMQ_OBJECT_MAX_BYTES` (1 GiB).
+- **Delivery rule.** Streaming calls (`dequeue-stream`) return the raw bytes. Buffered calls (`dequeue`, `Dequeue`,
+  `DequeueLocked`, `Consume`, `ConsumeSession`, HTTP sinks) return JSON of at most `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`
+  (4 MiB) inline, read back from the store if it was offloaded. Anything else comes back with no item and a signed claim
+  token, `payloadSize` and `contentType`. A buffered dequeue stops adding items once the response would pass 12 MiB, and
+  always returns at least one.
+- **Claim tokens.** An HMAC-signed JWT (`DAPRMQ_OBJECT_CLAIM_SIGNING_KEY`) carrying the blob reference and queue id,
+  valid for `DAPRMQ_OBJECT_CLAIM_TOKEN_TTL_SECONDS` (24 hours). Any API server pod redeems it with `GET /object/{token}`
+  or gRPC `GetObject`, without an actor call and without checking the lock. It is signed, not encrypted.
+- **Streaming.** `enqueue-stream` and `dequeue-stream` move the payload in chunks between the client and the Binary Store,
+  so API server memory per call depends on the chunk size, not the payload size. The lock on a streamed item starts when
+  the headers are sent, so reading counts against it.
+- **Reaping.** Before uploading, the API server schedules the blob's deletion at the message's expiry plus 24 hours, so
+  a blob whose item never commits is still deleted. Settlement (acknowledge, plain dequeue) reschedules it for
+  `BlobReapConfig`'s delay (24 hours, at least the token lifetime), replacing the first reminder. `BlobReaperActor` holds
+  one reminder per blob.
+- **Topic publish isn't offloaded.** One blob shared by N subscriber queues would be reaped on the first subscriber's
+  settlement, so a published item stays inline.
+
 ## Scheduled delivery
 
 An item with a future `deliverAt` is held outside its queue, in a `ScheduleActor` (one per target: the plain queue,
@@ -701,6 +730,7 @@ metadata:
 - **Memory Optimization**: With offloading enabled (v4.1+), only head, buffer, and tail segments kept in memory
 - **Priority-Based Ordering**: Items are FIFO within each priority level (0 = highest priority)
 - **Lazy Expiry**: Expired messages are removed only when a dequeue reaches them, so they count towards queue depth until then
+- **Topic Publish Stays Inline**: Large payload offload covers queue enqueues only; a published item is stored inline in every subscriber queue
 - **No Transactions**: Enqueue/Dequeue are separate operations
 - **State Store Dependency**: Requires configured Dapr state store
 - **Language**: C# implementation only (.NET 10.0+)
@@ -709,6 +739,7 @@ metadata:
 
 - [design/sessions.md](design/sessions.md) - Session-based ordered sub-queues (SessionCoordinatorActor, leasing, enforcement)
 - [design/scheduled-delivery.md](design/scheduled-delivery.md) - Delayed delivery and cancel (ScheduleActor)
+- [large-payload-offload.md](../proposals/open/large-payload-offload.md) - Large payloads: offload to the Binary Store, claim tokens, streaming
 - [Dapr Actors Documentation](https://docs.dapr.io/developing-applications/building-blocks/actors/)
 - [Virtual Actor Pattern (Orleans)](https://www.microsoft.com/en-us/research/project/orleans-virtual-actors/)
 - [Actor Model (Wikipedia)](https://en.wikipedia.org/wiki/Actor_model)

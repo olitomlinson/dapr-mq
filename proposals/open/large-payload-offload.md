@@ -1,6 +1,6 @@
 # Large payloads: one storage rule, consumer-chosen delivery
 
-**Status:** proposed. Not yet implemented. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
+**Status:** implemented (2026-12-20): phases 1 to 3 in #137 to #141, phase 5 in #144, #145, #146, #148 and #149, phase 6 in the docs PR; phase 4 was dropped. Open questions 2 (topic publish) and 6 (transport limits) and follow-up 7 (`lockTtlSeconds`) remain. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
 
 ## Context
 
