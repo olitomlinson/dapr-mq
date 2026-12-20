@@ -1,4 +1,4 @@
-from .client import OPERATIONS_HEALTH_SERVICE, DaprMQClient
+from .client import MAX_RECEIVE_MESSAGE_BYTES, OPERATIONS_HEALTH_SERVICE, DaprMQClient
 from .errors import (
     ActorNotFoundError,
     DaprMQError,
@@ -7,6 +7,10 @@ from .errors import (
     InvalidLeaseIdError,
     LockExpiredError,
     LockNotFoundError,
+    ObjectClaimExpiredError,
+    ObjectNotFoundError,
+    ObjectStoreFullError,
+    PayloadTooLargeError,
     ScheduleNotFoundError,
     NoSessionsAvailableError,
     SessionActorUnavailableError,
@@ -17,6 +21,7 @@ from .errors import (
     StreamClosedError,
     ValidationError,
 )
+from .payload import DequeueStreamResult, PayloadStream, StreamedItem
 from .queue_consumer import (
     QueueCapableClient,
     QueueConsumer,
@@ -50,6 +55,14 @@ __all__ = [
     "DaprMQClient",
     "OPERATIONS_HEALTH_SERVICE",
     "RetryOptions",
+    "PayloadStream",
+    "StreamedItem",
+    "DequeueStreamResult",
+    "MAX_RECEIVE_MESSAGE_BYTES",
+    "PayloadTooLargeError",
+    "ObjectStoreFullError",
+    "ObjectClaimExpiredError",
+    "ObjectNotFoundError",
     "DaprMQError",
     "DaprMQUnavailableError",
     "DeliveryUnknownError",

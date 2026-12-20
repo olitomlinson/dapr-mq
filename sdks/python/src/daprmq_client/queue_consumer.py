@@ -4,10 +4,11 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Protocol
 
+from .payload import OpenObject, PayloadStream, open_payload
 from .types import QueueDelivery
 
 
@@ -55,6 +56,18 @@ class QueueMessageContext:
     expiry_ttl_seconds: int | None = None
     original_expiry_ttl_seconds: int | None = None
     """On a message from a dead-letter queue, the producer's original time to live."""
+    object_claim_token: str | None = None
+    """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
+    isn't JSON; read it with ``open_payload()``."""
+    payload_size: int | None = None
+    """With ``object_claim_token``: the payload's size in bytes."""
+    content_type: str | None = None
+    """With ``object_claim_token``: the payload's media type."""
+    _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
+
+    async def open_payload(self) -> PayloadStream:
+        """The payload as a stream: fetched by its claim token, or else the inline item's JSON."""
+        return await open_payload(self.item, self.object_claim_token, self._open_object)
 
 
 class QueueCapableClient(Protocol):
@@ -207,6 +220,10 @@ class QueueConsumer:
             expiry_at=delivery.expiry_at,
             expiry_ttl_seconds=delivery.expiry_ttl_seconds,
             original_expiry_ttl_seconds=delivery.original_expiry_ttl_seconds,
+            object_claim_token=delivery.object_claim_token,
+            payload_size=delivery.payload_size,
+            content_type=delivery.content_type,
+            _open_object=delivery._open_object,
         )
         try:
             try:

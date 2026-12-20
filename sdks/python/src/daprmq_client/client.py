@@ -7,10 +7,10 @@ import random
 import time
 import uuid
 from collections.abc import Callable
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterable, AsyncIterator, Iterable
 from datetime import datetime, timezone
 from types import TracebackType
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import quote
 
 import grpc
@@ -28,6 +28,10 @@ from .errors import (
     LockExpiredError,
     LockNotFoundError,
     NoSessionsAvailableError,
+    ObjectClaimExpiredError,
+    ObjectNotFoundError,
+    ObjectStoreFullError,
+    PayloadTooLargeError,
     SessionActorUnavailableError,
     SessionLeaseExpiredError,
     SessionLockedError,
@@ -37,6 +41,7 @@ from .errors import (
     ValidationError,
 )
 from .grpc import daprmq_pb2, daprmq_pb2_grpc
+from .payload import DequeueStreamResult, PayloadStream, StreamedItem
 from .types import AcknowledgeBatchResult, DequeueLockedItem, LockAcknowledgeResult, DequeueLockedResult, EnqueueItem, EnqueueResult, NackResult, QueueDelivery, RetryOptions, SessionDelivery, SessionLease
 
 #: How long a stopping :meth:`DaprMQClient.consume_session` stream waits, after half-closing, for the server
@@ -45,6 +50,12 @@ SESSION_DRAIN_TIMEOUT_SECONDS = 5.0
 
 #: The health service :meth:`DaprMQClient.wait_for_ready` watches by default: queue operations can be served.
 OPERATIONS_HEALTH_SERVICE = "daprmq.DaprMQ.operations"
+
+#: The largest gRPC message the client's channel accepts: a ``consume``/``consume_session`` delivery
+#: at the server's inline cap (4 MiB) passes gRPC's 4 MB default once framed.
+MAX_RECEIVE_MESSAGE_BYTES = 16 * 1024 * 1024
+
+_STREAM_CHUNK_BYTES = 64 * 1024
 
 _DELIVERY_MARKER = "daprmq-delivery"
 _RETRY_TIMEOUT_HEADER = "daprmq-retry-timeout"
@@ -62,6 +73,72 @@ def _expiry(delivered) -> dict:
             delivered.original_expiry_ttl_seconds if delivered.HasField("original_expiry_ttl_seconds") else None
         ),
     }
+
+def _token(message) -> dict:
+    """A delivered frame's claim token, size and content type; all None when the item is inline."""
+    if not message.object_claim_token:
+        return {}
+    return {
+        "object_claim_token": message.object_claim_token,
+        "payload_size": message.payload_size,
+        "content_type": message.content_type,
+    }
+
+
+def _item_json(item_json: str) -> Any:
+    """A delivered item; None when it came as a claim token."""
+    return json.loads(item_json) if item_json else None
+
+
+def _enqueue_result(result: dict[str, Any]) -> EnqueueResult:
+    return EnqueueResult(
+        success=result["success"],
+        message=result["message"],
+        items_enqueued=result["itemsEnqueued"],
+        items_deduplicated=result.get("itemsDeduplicated", 0),
+        items_scheduled=result.get("itemsScheduled", 0),
+        schedule_ids=result.get("scheduleIds"),
+    )
+
+
+def _stream_body(content: Any) -> tuple[Callable[[], Any], bool]:
+    """A factory for each attempt's request body, and whether it can be sent again."""
+    if isinstance(content, (bytes, bytearray, memoryview)):
+        data = bytes(content)
+        return (lambda: data), True
+    if hasattr(content, "read") and hasattr(content, "seek") and getattr(content, "seekable", lambda: True)():
+        start = content.tell()
+
+        async def from_file() -> AsyncIterator[bytes]:
+            content.seek(start)
+            while chunk := await asyncio.to_thread(content.read, _STREAM_CHUNK_BYTES):
+                yield chunk
+
+        return from_file, True
+    if hasattr(content, "__aiter__"):
+        return (lambda: content), False
+    if isinstance(content, Iterable):
+
+        async def from_iterable() -> AsyncIterator[bytes]:
+            for chunk in content:
+                yield chunk
+
+        return from_iterable, False
+    raise TypeError("content must be bytes, a binary file, or an (async) iterable of bytes")
+
+
+async def _drain(response: httpx.Response) -> None:
+    """Reads a streamed response's body and closes it, for an error or an empty answer."""
+    await response.aread()
+    await response.aclose()
+
+
+def _header_int(headers: httpx.Headers, name: str) -> int | None:
+    try:
+        return int(headers[name])
+    except (KeyError, ValueError):
+        return None
+
 
 def _utc_iso(value: datetime) -> str:
     if value.tzinfo is None:
@@ -102,10 +179,11 @@ class DaprMQClient:
         else:
             if not grpc_address:
                 raise ValueError("grpc_address is required unless grpc_stub is supplied.")
+            options = [("grpc.max_receive_message_length", MAX_RECEIVE_MESSAGE_BYTES)]
             self._grpc_channel = (
-                grpc.aio.secure_channel(grpc_address, grpc_credentials)
+                grpc.aio.secure_channel(grpc_address, grpc_credentials, options=options)
                 if grpc_credentials is not None
-                else grpc.aio.insecure_channel(grpc_address)
+                else grpc.aio.insecure_channel(grpc_address, options=options)
             )
             self._grpc_stub = daprmq_pb2_grpc.DaprMQStub(self._grpc_channel)
             self._owns_grpc_channel = True
@@ -140,15 +218,117 @@ class DaprMQClient:
         if not response.is_success:
             raise await self._map_generic_error(response)
 
-        result = self._require_parsed(response)
-        return EnqueueResult(
-            success=result["success"],
-            message=result["message"],
-            items_enqueued=result["itemsEnqueued"],
-            items_deduplicated=result.get("itemsDeduplicated", 0),
-            items_scheduled=result.get("itemsScheduled", 0),
-            schedule_ids=result.get("scheduleIds"),
+        return _enqueue_result(self._require_parsed(response))
+
+    async def enqueue_stream(
+        self,
+        queue_id: str,
+        content: bytes | bytearray | memoryview | BinaryIO | AsyncIterable[bytes] | Iterable[bytes],
+        content_type: str,
+        *,
+        priority: int = 1,
+        idempotency_key: str | None = None,
+        session_id: str | None = None,
+        expiry_ttl_seconds: int | None = None,
+        deliver_at: datetime | None = None,
+    ) -> EnqueueResult:
+        """Streams one item's payload to the queue, in any content type, up to the server's object
+        limit (1 GiB by default), without holding it in memory. Bytes, and a seekable binary file
+        (sent from its current position), are re-sent after a failed attempt; an iterable of chunks
+        is sent once and never retried."""
+        # Fixed before the first attempt, so a retry re-sends the same key.
+        key = idempotency_key or (uuid.uuid4().hex if self._retry.auto_idempotency_keys else None)
+        headers = {"priority": str(priority)}
+        if key is not None:
+            headers["idempotency-key"] = key
+        if session_id is not None:
+            headers["session-id"] = session_id
+        if expiry_ttl_seconds is not None:
+            headers["expiry-ttl-seconds"] = str(expiry_ttl_seconds)
+        if deliver_at is not None:
+            headers["deliver-at"] = _utc_iso(deliver_at)
+
+        body, replayable = _stream_body(content)
+        response = await self._send(
+            "enqueue_stream", queue_id, "POST", self._path(queue_id, "enqueue-stream"), headers=headers,
+            content=body, content_type=content_type, replayable=replayable,
+            unknown_is_retryable=key is not None, idempotency_keys=[key],
+        )  # fmt: skip
+        if response.status_code == 413:
+            raise PayloadTooLargeError(self._error_message_from(response))
+        if response.status_code == 507:
+            raise ObjectStoreFullError(self._error_message_from(response))
+        if not response.is_success:
+            raise await self._map_generic_error(response)
+        return _enqueue_result(self._require_parsed(response))
+
+    async def dequeue_stream(
+        self,
+        queue_id: str,
+        *,
+        lock_ttl_seconds: int = 30,
+        lease_id: str | None = None,
+        allow_competing_consumers: bool = False,
+    ) -> DequeueStreamResult | None:
+        """Locks one item and returns its payload unread, however large: it returns once the headers
+        arrive. None when the queue is empty. The lock starts now, so reading counts against
+        ``lock_ttl_seconds``: read the item, close it, then settle by ``item.lock_id``."""
+        headers = {"require-ack": "true", "ttl-seconds": str(lock_ttl_seconds)}
+        if lease_id is not None:
+            headers["lease-id"] = lease_id
+        if allow_competing_consumers:
+            headers["allow-competing-consumers"] = "true"
+
+        # The body is the payload: returned unread, as it arrives.
+        response = await self._send(
+            "dequeue_stream", queue_id, "POST", self._path(queue_id, "dequeue-stream"), headers=headers, stream=True
         )
+        if response.status_code == 204 or not response.is_success:
+            await _drain(response)
+        if response.status_code == 204:
+            return None
+        if response.status_code == 423:
+            return DequeueStreamResult(item=None, locked=True, message=(self._try_parse_json(response) or {}).get("message"))
+        if not response.is_success:
+            message = self._error_message_from(response)
+            raise SessionLeaseExpiredError(message) if response.status_code == 410 else ValidationError(message)
+
+        h = response.headers
+        lock_id = h.get("lock-id")
+        if not lock_id:
+            await response.aclose()
+            raise DaprMQError("dequeue-stream returned no lock-id")
+        return DequeueStreamResult(
+            item=StreamedItem(
+                response,
+                content_type=h.get("content-type"),
+                length=_header_int(h, "content-length"),
+                lock_id=lock_id,
+                priority=_header_int(h, "priority") or 0,
+                lock_expires_at=float(h.get("lock-expires-at") or 0),
+                delivery_count=_header_int(h, "delivery-count") or 1,
+                expiry_at=float(h["expiry-at"]) if h.get("expiry-at") else None,
+            )
+        )
+
+    async def open_object(self, object_claim_token: str) -> PayloadStream:
+        """Opens the payload behind a claim token from a buffered delivery, as a stream."""
+        # A read: repeating one whose outcome is unknown is safe.
+        response = await self._send(
+            "open_object", "", "GET", f"{self._http_base_url}/object/{quote(object_claim_token, safe='')}",
+            stream=True, unknown_is_retryable=True,
+        )  # fmt: skip
+        if not response.is_success:
+            await _drain(response)
+            message = self._error_message_from(response)
+            if response.status_code == 400:
+                raise ValidationError(message)
+            if response.status_code == 410:
+                raise ObjectClaimExpiredError(message)
+            if response.status_code == 404:
+                raise ObjectNotFoundError(message)
+            raise DaprMQError(message)
+        return PayloadStream(response, response.headers.get("content-type"), _header_int(response.headers, "content-length"))
 
     async def cancel_scheduled(self, queue_id: str, schedule_id: str) -> None:
         """Cancels a scheduled item before it is delivered. Raises :class:`ScheduleNotFoundError` once
@@ -198,13 +378,17 @@ class DaprMQClient:
         result = self._require_parsed(response)
         items = [
             DequeueLockedItem(
-                item=i["item"],
+                item=i.get("item"),
                 priority=i["priority"],
                 lock_id=i["lockId"],
                 lock_expires_at=i["lockExpiresAt"],
                 expiry_at=i.get("expiryAt"),
                 expiry_ttl_seconds=i.get("expiryTtlSeconds"),
                 original_expiry_ttl_seconds=i.get("originalExpiryTtlSeconds"),
+                object_claim_token=i.get("objectClaimToken"),
+                payload_size=i.get("payloadSize"),
+                content_type=i.get("contentType"),
+                _open_object=self.open_object,
             )
             for i in result["items"]
         ]
@@ -448,13 +632,15 @@ class DaprMQClient:
                     yield SessionDelivery(
                         session_id=assigned_session_id,
                         lock_id=lock_id,
-                        item=json.loads(delivered.item_json),
+                        item=_item_json(delivered.item_json),
                         priority=delivered.priority,
                         lock_expires_at=delivered.lock_expires_at,
                         ack=ack,
                         dead_letter=dead_letter,
                         nack=nack,
                         **_expiry(delivered),
+                        **_token(delivered),
+                        _open_object=self.open_object,
                     )
 
                 elif payload == "error":
@@ -578,7 +764,7 @@ class DaprMQClient:
 
                     yield QueueDelivery(
                         lock_id=lock_id,
-                        item=json.loads(delivered.item_json),
+                        item=_item_json(delivered.item_json),
                         priority=delivered.priority,
                         lock_expires_at=delivered.lock_expires_at,
                         delivery_count=delivered.delivery_count,
@@ -586,6 +772,8 @@ class DaprMQClient:
                         nack=nack,
                         dead_letter=dead_letter,
                         **_expiry(delivered),
+                        **_token(delivered),
+                        _open_object=self.open_object,
                     )
 
                 elif payload == "settle_failed":
@@ -686,14 +874,21 @@ class DaprMQClient:
         headers: dict[str, str] | None = None,
         unknown_is_retryable: bool = False,
         idempotency_keys: list[str | None] | None = None,
+        content: Callable[[], Any] | None = None,
+        content_type: str | None = None,
+        replayable: bool = True,
+        stream: bool = False,
     ) -> httpx.Response:
         """One REST call under the retry contract (sdks/testing/RETRIES_AND_READINESS.md):
         not-delivered failures are retried within the retry timeout, unknown outcomes only when
         ``unknown_is_retryable``. Every attempt tells the server how much retry time is left
         (daprmq-retry-timeout); it never cuts a delivered call short, which runs until the caller
-        cancels or the HTTP client's own timeout. Returns any other response for the caller to map."""
+        cancels or the HTTP client's own timeout. Returns any other response for the caller to map.
+
+        ``content`` makes each attempt's body (sent as ``content_type``); one that isn't
+        ``replayable`` is sent once. With ``stream``, the response comes back unread."""
         retry = self._retry
-        retries = retry.timeout > 0
+        retries = retry.timeout > 0 and replayable
         deadline = time.monotonic() + retry.timeout
         backoff = retry.initial_backoff
 
@@ -702,13 +897,20 @@ class DaprMQClient:
             attempt_headers = dict(headers or {})
             if retries:
                 attempt_headers[_RETRY_TIMEOUT_HEADER] = str(max(1, int(remaining * 1000)))
+            if content_type is not None:
+                attempt_headers["content-type"] = content_type
 
             not_delivered: bool
             try:
-                response = await self._http_client.request(method, url, json=json_body, headers=attempt_headers or None)
+                request = self._http_client.build_request(
+                    method, url, json=json_body, content=content() if content is not None else None, headers=attempt_headers or None
+                )
+                response = await self._http_client.send(request, stream=stream)
                 marker = response.headers.get(_DELIVERY_MARKER)
                 if marker not in (_NOT_DELIVERED, _UNKNOWN):
                     return response
+                if stream:
+                    await _drain(response)
                 not_delivered = marker == _NOT_DELIVERED
                 reason = self._error_message_from(response)
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as e:

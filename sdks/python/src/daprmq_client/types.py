@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+
+from .payload import OpenObject, PayloadStream, open_payload
 
 
 @dataclass
@@ -38,6 +40,7 @@ class EnqueueResult:
 @dataclass
 class DequeueLockedItem:
     item: Any
+    """None when the payload came as ``object_claim_token``."""
     priority: int
     lock_id: str
     lock_expires_at: float
@@ -47,6 +50,18 @@ class DequeueLockedItem:
     """The time to live expiry_at was computed from."""
     original_expiry_ttl_seconds: int | None = None
     """On an item from a dead-letter queue, the producer's original time to live; None otherwise."""
+    object_claim_token: str | None = None
+    """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
+    isn't JSON; read it with ``open_payload()``."""
+    payload_size: int | None = None
+    """With ``object_claim_token``: the payload's size in bytes."""
+    content_type: str | None = None
+    """With ``object_claim_token``: the payload's media type."""
+    _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
+
+    async def open_payload(self) -> PayloadStream:
+        """The payload as a stream: fetched by its claim token, or else the inline item's JSON."""
+        return await open_payload(self.item, self.object_claim_token, self._open_object)
 
 
 @dataclass
@@ -123,6 +138,18 @@ class SessionDelivery:
     """The time to live expiry_at was computed from."""
     original_expiry_ttl_seconds: int | None = None
     """On an item from a dead-letter queue, the producer's original time to live; None otherwise."""
+    object_claim_token: str | None = None
+    """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
+    isn't JSON; read it with ``open_payload()``."""
+    payload_size: int | None = None
+    """With ``object_claim_token``: the payload's size in bytes."""
+    content_type: str | None = None
+    """With ``object_claim_token``: the payload's media type."""
+    _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
+
+    async def open_payload(self) -> PayloadStream:
+        """The payload as a stream: fetched by its claim token, or else the inline item's JSON."""
+        return await open_payload(self.item, self.object_claim_token, self._open_object)
 
 
 @dataclass
@@ -147,6 +174,18 @@ class QueueDelivery:
     """The time to live expiry_at was computed from."""
     original_expiry_ttl_seconds: int | None = None
     """On an item from a dead-letter queue, the producer's original time to live; None otherwise."""
+    object_claim_token: str | None = None
+    """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
+    isn't JSON; read it with ``open_payload()``."""
+    payload_size: int | None = None
+    """With ``object_claim_token``: the payload's size in bytes."""
+    content_type: str | None = None
+    """With ``object_claim_token``: the payload's media type."""
+    _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
+
+    async def open_payload(self) -> PayloadStream:
+        """The payload as a stream: fetched by its claim token, or else the inline item's JSON."""
+        return await open_payload(self.item, self.object_claim_token, self._open_object)
 
 
 @dataclass(frozen=True)
