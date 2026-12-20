@@ -405,13 +405,13 @@ kill %1</pre>
         <div class="feature-card glass" role="button" tabindex="0" aria-expanded="false">
           <div class="icon">&#128206;</div>
           <h3>Large Object Support</h3>
-          <p>Enqueue oversized payloads to external object storage (S3, Azure Blob Storage) and dequeue lightweight claim
-            tokens — queue state never
-            carries the bytes.</p>
+          <p>Payloads up to 1 GiB. Large ones go to object storage (S3, Azure Blob Storage) automatically, so queue state
+            never carries the bytes.</p>
           <div class="feature-more">
-            <p>Large payload support is being reworked: payloads over a size threshold will go to object storage
-            automatically, and consumers will choose to receive them inline, as a stream, or as a claim token.</p>
-            <a href="https://github.com/olitomlinson/dapr-mq/blob/main/proposals/open/large-payload-offload.md" target="_blank" rel="noopener">Large payload proposal &rarr;</a>
+            <p>JSON over 64 KiB, and anything that isn't JSON, is stored in a Dapr Binary Store. Stream a payload in or out
+            over HTTP without either side holding it in memory, or dequeue as usual: items over 4 MiB come back as a signed
+            claim token to fetch the payload with. Every SDK does both.</p>
+            <a href="https://github.com/olitomlinson/dapr-mq/blob/main/docs/API_REFERENCE.md#large-payloads" target="_blank" rel="noopener">Large payloads reference &rarr;</a>
           </div>
         </div>
         <div class="feature-card glass" role="button" tabindex="0" aria-expanded="false">
