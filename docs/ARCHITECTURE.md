@@ -506,6 +506,45 @@ topics, and blob payloads resolved from a named message or lock. Browsing loads 
 and never polled. See [proposals/done/admin-console.md](../proposals/done/admin-console.md#2-worker-read-only-admin-endpoints)
 for the routes. The operator serves them to the browser as the admin console ([CONSOLE.md](CONSOLE.md)).
 
+## Client surface
+
+Which operations each transport serves, and which the SDKs wrap. The SDK column shows which SDKs have the
+operation and the transport they call. The five SDKs (.NET, Go, Java, Python, TypeScript) are the supported clients.
+The gRPC service exists for them: calling it directly isn't supported, and the proto can change without notice.
+
+| Operation | HTTP | gRPC (`DaprMQ` service) | SDK |
+|---|---|---|---|
+| Enqueue | `POST /queue/{id}/enqueue` | `Enqueue` | All (HTTP) |
+| Enqueue a streamed payload | `POST /queue/{id}/enqueue-stream` | – | All (HTTP) |
+| Cancel a scheduled queue item | `DELETE /queue/{id}/scheduled/{scheduleId}` | `CancelScheduled` | All (HTTP) |
+| Dequeue (no lock) | `POST /queue/{id}/dequeue` | `Dequeue` | – |
+| Dequeue under a lock | `POST /queue/{id}/dequeue` + `require-ack: true` | `DequeueLocked` | All (HTTP) |
+| Dequeue a streamed payload | `POST /queue/{id}/dequeue-stream` | – | All (HTTP) |
+| Redeem a claim token | `GET /object/{token}` | `GetObject` | All (HTTP) |
+| Acknowledge | `POST /queue/{id}/acknowledge` | `Acknowledge` | All (HTTP) |
+| Acknowledge a batch | `POST /queue/{id}/acknowledge-batch` | `AcknowledgeBatch` | All (HTTP) |
+| Nack | `POST /queue/{id}/nack` | `Nack` | All (HTTP) |
+| Extend a lock | `POST /queue/{id}/extend-lock` | `ExtendLock` | All (HTTP) |
+| Dead-letter | `POST /queue/{id}/deadletter` | `DeadLetter` | All (HTTP) |
+| Consume (managed stream) | – | `Consume` | All (gRPC) |
+| Accept a session | `POST /queue/{id}/sessions/accept` | `AcceptSession` | All (HTTP) |
+| Renew a session lease | `POST /queue/{id}/sessions/{sessionId}/renew` | `RenewSessionLease` | All (HTTP) |
+| Release a session | `POST /queue/{id}/sessions/{sessionId}/release` | `ReleaseSession` | All (HTTP) |
+| Consume a session (managed stream) | – | `ConsumeSession` | All (gRPC) |
+| Register / unregister an HTTP sink | `POST /queue/{id}/sink/http/register`, `.../unregister` | – | – |
+| Publish to a topic | `POST /topic/{id}/publish` | – | Go (HTTP) |
+| Subscribe to a topic | `POST /topic/{id}/subscribers/{subscriberId}` | – | Go (HTTP) |
+| Unsubscribe | `DELETE /topic/{id}/subscribers/{subscriberId}` | – | – |
+| List subscribers | `GET /topic/{id}/subscribers` | – | – |
+| Publish status | `GET /topic/{id}/publish/{publishId}` | – | – |
+| Cancel a scheduled publish | `DELETE /topic/{id}/scheduled/{scheduleId}` | – | – |
+| Subscriber circuit breaker (read / reset) | `GET .../subscribers/{subscriberId}/circuit-breaker`, `POST .../reset-circuit-breaker` | – | – |
+| Readiness | `GET /health/ready`, `GET /health/operations` | `grpc.health.v1.Health` | All (`WaitForReady`, gRPC) |
+
+Every SDK also builds a `QueueConsumer` and a `SessionQueueConsumer` on top of these calls. The `/internal/*` routes
+(admin reads, queue depth, scaling registry) are for the operator and the KEDA scaler. `test-unsafe-unload` is a
+test hook. Neither is part of the client API.
+
 ## Integration Patterns
 
 ### 1. Direct Actor Invocation
