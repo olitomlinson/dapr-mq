@@ -49,9 +49,11 @@ finally:
 
 `DaprMQClient` is REST-backed for every operation except `consume_session`, which is the one method built on the `ConsumeSession` gRPC streaming RPC - everything else (`enqueue`, `dequeue_locked`, `acknowledge`, `acknowledge_batch`, `extend_lock`, `nack`, `dead_letter`, `accept_session`, `renew_session_lease`, `release_session`) is a plain HTTP call under the hood (via `httpx.AsyncClient`).
 
+The gRPC channel accepts messages up to `MAX_RECEIVE_MESSAGE_BYTES` (16 MiB), so a `consume` delivery at the server's inline cap fits.
+
 `grpc_address` is required unless you pass a pre-built `grpc_stub` (e.g. in tests - `http_client`/`grpc_stub` are both DI/test seams). `aclose()` only tears down the `httpx.AsyncClient`/gRPC channel this instance built itself; an `http_client` or `grpc_stub` you supplied yourself is left alone.
 
-Errors map to typed exceptions exported alongside the client (`LockNotFoundError`, `LockExpiredError`, `SessionNotFoundError`, `SessionLockedError`, `SessionLeaseExpiredError`, `InvalidLeaseIdError`, `SessionActorUnavailableError`, `NoSessionsAvailableError`, `SessionLostError`, `ValidationError`, `ActorNotFoundError`, `DaprMQUnavailableError`, `DeliveryUnknownError`), all deriving from `DaprMQError`. A `204 No Content` (queue empty / no session available) is not an error - `dequeue_locked`/`accept_session` return `None` instead of raising.
+Errors map to typed exceptions exported alongside the client (`LockNotFoundError`, `LockExpiredError`, `SessionNotFoundError`, `SessionLockedError`, `SessionLeaseExpiredError`, `InvalidLeaseIdError`, `SessionActorUnavailableError`, `NoSessionsAvailableError`, `SessionLostError`, `ValidationError`, `ActorNotFoundError`, `DaprMQUnavailableError`, `DeliveryUnknownError`, and for large payloads `PayloadTooLargeError`, `ObjectStoreFullError`, `ObjectClaimExpiredError`, `ObjectNotFoundError`), all deriving from `DaprMQError`. A `204 No Content` (queue empty / no session available) is not an error - `dequeue_locked`/`accept_session` return `None` instead of raising.
 
 ## Retries, failures and waiting for a server
 
@@ -113,6 +115,49 @@ await client.cancel_scheduled("reminders", result.schedule_ids[0])
 ```
 
 **Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass `allow_competing_consumers=True` so each can hold its own locks concurrently.
+
+## Large payloads
+
+Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
+
+- **Streaming calls** (`enqueue_stream`, `dequeue_stream`) carry the payload as bytes, of any content type, up to the server's object limit (1 GiB by default). Neither the SDK nor the server holds it in memory.
+- **Buffered calls** (`dequeue_locked`, `consume`, `consume_session`, `QueueConsumer`, `SessionQueueConsumer`) deliver JSON of up to 4 MiB inline in `item`. A larger payload, or one that isn't JSON, arrives with `item` set to `None` and `object_claim_token`, `payload_size` and `content_type` set: open it with `open_object(token)`, or `open_payload()` on the item.
+
+```python
+# Stream in. Bytes, and a seekable binary file (sent from its current position), are re-sent after
+# a failed attempt; an (async) iterable of chunks is sent once and never retried.
+with open("clip.mp4", "rb") as f:
+    await client.enqueue_stream("videos", f, "video/mp4", priority=1)
+
+# Stream out: always locked. Read the payload, close it, then settle by lock_id.
+result = await client.dequeue_stream("videos", lock_ttl_seconds=120)
+if result is not None and result.item is not None:
+    item = result.item
+    async with item:
+        with open("out.mp4", "wb") as out:
+            async for chunk in item.aiter_bytes():
+                out.write(chunk)
+    await client.acknowledge("videos", item.lock_id)
+
+# Buffered dequeue of an item over the cap: fetch it by its claim token.
+locked = await client.dequeue_locked("orders")
+for i in locked.items if locked else []:
+    if i.object_claim_token is not None:
+        async with await client.open_object(i.object_claim_token) as payload:
+            data = await payload.read()  # payload.content_type, payload.length
+```
+
+The lock on a streamed item starts when `dequeue_stream` returns, before the body is read, so reading the payload counts against `lock_ttl_seconds` (default 30). For a large payload, pass a longer one or call `extend_lock` while reading. Settle only after the read succeeds: `acknowledge`, or `nack`/`dead_letter` on failure. An unsettled lock expires and the item returns to its position with its delivery count + 1. Closing the item closes the HTTP response; it does not release the lock. An empty queue returns `None`; a locked one returns a result with `locked=True`.
+
+`QueueDelivery`, `SessionDelivery`, `DequeueLockedItem` and the consumers' contexts have `await open_payload()`, which returns the payload as a `PayloadStream` either way: fetched by its token, or the inline `item`'s JSON. A handler that never calls it transfers nothing extra.
+
+```python
+async def handler(ctx: QueueMessageContext) -> None:
+    async with await ctx.open_payload() as payload:
+        await process(await payload.read())
+```
+
+Failures: `PayloadTooLargeError` (over the object limit), `ObjectStoreFullError` (the Binary Store is out of space), `ObjectClaimExpiredError` (the token outlived its claim period, 24 hours after settlement by default), `ObjectNotFoundError`, and `ValidationError` for a malformed token.
 
 ## Consuming a queue over a stream (`consume`, `QueueConsumer`)
 

@@ -106,6 +106,11 @@ class DaprMQStub:
                 request_serializer=daprmq__pb2.CancelScheduledRequest.SerializeToString,
                 response_deserializer=daprmq__pb2.CancelScheduledResponse.FromString,
                 _registered_method=True)
+        self.GetObject = channel.unary_stream(
+                '/daprmq.DaprMQ/GetObject',
+                request_serializer=daprmq__pb2.GetObjectRequest.SerializeToString,
+                response_deserializer=daprmq__pb2.ObjectChunk.FromString,
+                _registered_method=True)
 
 
 class DaprMQServicer:
@@ -235,6 +240,14 @@ class DaprMQServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetObject(self, request, context):
+        """Download a payload by the claim token a delivery returned for it, in chunks of at most 64 KiB.
+        The gRPC equivalent of GET /object/{token}.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_DaprMQServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -307,6 +320,11 @@ def add_DaprMQServicer_to_server(servicer, server):
                     servicer.CancelScheduled,
                     request_deserializer=daprmq__pb2.CancelScheduledRequest.FromString,
                     response_serializer=daprmq__pb2.CancelScheduledResponse.SerializeToString,
+            ),
+            'GetObject': grpc.unary_stream_rpc_method_handler(
+                    servicer.GetObject,
+                    request_deserializer=daprmq__pb2.GetObjectRequest.FromString,
+                    response_serializer=daprmq__pb2.ObjectChunk.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -689,6 +707,33 @@ class DaprMQ:
             '/daprmq.DaprMQ/CancelScheduled',
             daprmq__pb2.CancelScheduledRequest.SerializeToString,
             daprmq__pb2.CancelScheduledResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetObject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/daprmq.DaprMQ/GetObject',
+            daprmq__pb2.GetObjectRequest.SerializeToString,
+            daprmq__pb2.ObjectChunk.FromString,
             options,
             channel_credentials,
             insecure,

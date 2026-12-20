@@ -1,6 +1,6 @@
 """The throwaway DaprMQ stack the integration tests and the perf harness start with Testcontainers,
 mirroring the .NET fixture in server/tests/DaprMQ.IntegrationTests/Infrastructure/DaprTestEnvironment.cs:
-Postgres, Dapr placement + scheduler, the DaprMQ API server and a daprd sidecar on one private
+Postgres, Azurite (the Binary Store), Dapr placement + scheduler, the DaprMQ API server and a daprd sidecar on one private
 network with dynamic host ports.
 
 `DaprTopology.perf(n)` scales it out as sdks/testing/PERFORMANCE_TESTS.md#scales-and-topology
@@ -31,6 +31,9 @@ API_IMAGE = os.environ.get("DAPRMQ_API_IMAGE", "daprmq-api:test")
 DAPR_VERSION = "1.19.1"
 POSTGRES_PASSWORD = "test_password"
 COMPONENTS_DIR = Path(__file__).resolve().parents[4] / "server" / "tests" / "DaprMQ.IntegrationTests" / "dapr-components"
+# The Binary Store component (binarystore.azure.blobstorage against Azurite), kept apart from
+# dapr-components; without it, items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue.
+BLOBSTORE_DIR = COMPONENTS_DIR.parent / "dapr-blobstore"
 STARTUP_TIMEOUT_SECONDS = 90
 SCHEDULER_PORT = 50006
 LOAD_BALANCER_ALIAS = "api-lb"
@@ -199,6 +202,15 @@ def start_stack(topology: DaprTopology = DaprTopology(), image: str = API_IMAGE)
                 lambda: postgres.exec(["pg_isready", "-U", "postgres", "-d", "actor_state"]).exit_code == 0,
             )
 
+            # The sidecar's binarystore component creates its blob container at init.
+            azurite = start(
+                DockerContainer("mcr.microsoft.com/azure-storage/azurite:3.37.0")
+                .with_network(network)
+                .with_network_aliases("azurite")
+                .with_command("azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --skipApiVersionCheck --loose")
+            )
+            _wait_for("azurite", lambda: azurite.exec(["nc", "-z", "127.0.0.1", "10000"]).exit_code == 0)
+
             start(
                 DockerContainer(f"ghcr.io/dapr/dapr:{DAPR_VERSION}")
                 .with_network(network)
@@ -249,17 +261,21 @@ def start_stack(topology: DaprTopology = DaprTopology(), image: str = API_IMAGE)
                     .with_network(network)
                     .with_network_aliases(*([sidecar_alias, "dapr-sidecar"] if legacy else [sidecar_alias]))
                     .with_volume_mapping(str(COMPONENTS_DIR), "/tmp/dapr-components", "ro")
+                    .with_volume_mapping(str(BLOBSTORE_DIR), "/tmp/dapr-blobstore", "ro")
                     .with_command(
                         f"./daprd --app-id daprmq-api --app-channel-address {api_alias} --app-port 5000 "
                         "--dapr-http-port 3500 --dapr-grpc-port 50001 "
                         f"--placement-host-address dapr-placement:50005 --scheduler-host-address {topology.scheduler_host_address} "
-                        "--resources-path /tmp/dapr-components --config /tmp/dapr-components/config.yml --log-level info"
+                        "--resources-path /tmp/dapr-components --resources-path /tmp/dapr-blobstore "
+                        "--config /tmp/dapr-components/config.yml "
+                        # Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
+                        "--max-body-size 16Mi --log-level info"
                     )
                 )
 
             # Every replica on its own, not just through the load balancer (which answers as soon as one is up).
             for api in apis:
-                url = f"http://localhost:{api.get_exposed_port(5000)}"
+                url = f"http://{api.get_container_host_ip()}:{api.get_exposed_port(5000)}"
                 _wait_for(f"DaprMQ API + sidecar at {url} (queue operations servable)", lambda url=url: _operations_ready(url))
 
             front = apis[0]
@@ -276,12 +292,12 @@ def start_stack(topology: DaprTopology = DaprTopology(), image: str = API_IMAGE)
                     .with_network_aliases(LOAD_BALANCER_ALIAS)
                     .with_volume_mapping(nginx_conf, "/etc/nginx/nginx.conf", "ro")
                 )
-                lb_url = f"http://localhost:{front.get_exposed_port(5000)}"
+                lb_url = f"http://{front.get_container_host_ip()}:{front.get_exposed_port(5000)}"
                 _wait_for("nginx load balancer", lambda: _operations_ready(lb_url))
 
             yield DaprMQServer(
-                http_url=f"http://localhost:{front.get_exposed_port(5000)}",
-                grpc_address=f"localhost:{front.get_exposed_port(5001)}",
+                http_url=f"http://{front.get_container_host_ip()}:{front.get_exposed_port(5000)}",
+                grpc_address=f"{front.get_container_host_ip()}:{front.get_exposed_port(5001)}",
             )
         finally:
             for container in reversed(containers):

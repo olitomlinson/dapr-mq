@@ -100,3 +100,31 @@ class DeliveryUnknownError(DaprMQError):
         self.queue_id = queue_id
         #: For enqueue: each item's key, in order (None where the item had none).
         self.idempotency_keys = idempotency_keys or []
+
+
+class PayloadTooLargeError(DaprMQError):
+    """The payload is over the server's object limit (``DAPRMQ_OBJECT_MAX_BYTES``, 1 GiB by default)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, "PAYLOAD_TOO_LARGE")
+
+
+class ObjectStoreFullError(DaprMQError):
+    """The Binary Store has no room for the payload."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, "OBJECT_STORE_FULL")
+
+
+class ObjectClaimExpiredError(DaprMQError):
+    """The claim token outlived its claim period (24 hours after settlement by default)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, "OBJECT_CLAIM_EXPIRED")
+
+
+class ObjectNotFoundError(DaprMQError):
+    """No payload behind the claim token."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, "OBJECT_NOT_FOUND")
