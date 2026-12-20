@@ -37,9 +37,11 @@ client.close();
 
 `DaprMQClient` is REST-backed for every operation except `consumeSession`, which is the one method built on the `ConsumeSession` gRPC streaming RPC - everything else (`enqueue`, `dequeueLocked`, `acknowledge`, `acknowledgeBatch`, `extendLock`, `nack`, `deadLetter`, `acceptSession`, `renewSessionLease`, `releaseSession`) is a plain HTTP call under the hood.
 
+The channel `create(...)` builds accepts gRPC messages of up to 16 MiB (`DaprMQClient.MAX_RECEIVE_MESSAGE_BYTES`); gRPC's 4 MB default would reject a `consume` delivery of an item at the 4 MiB inline cap. Build your own channel with `.maxInboundMessageSize(DaprMQClient.MAX_RECEIVE_MESSAGE_BYTES)`.
+
 `close()` only shuts down the gRPC channel if `create(...)` built it; a channel you constructed and passed in yourself is left alone. Every method blocks the calling thread (there's no async/`Future` variant) except `consumeSession`, which hands back a lazily-pulled `SessionStream`.
 
-Errors map to typed exceptions under `com.daprmq.client.errors` (`LockNotFoundException`, `LockExpiredException`, `SessionNotFoundException`, `SessionLockedException`, `SessionLeaseExpiredException`, `InvalidLeaseIdException`, `SessionActorUnavailableException`, `NoSessionsAvailableException`, `SessionLostException`, `ValidationException`, `ActorNotFoundException`, `DaprMQUnavailableException`, `DeliveryUnknownException`), all extending `DaprMQException`. A `204 No Content` (queue empty / no session available) is not an error - `dequeueLocked`/`acceptSession` return `null` instead of throwing.
+Errors map to typed exceptions under `com.daprmq.client.errors` (`LockNotFoundException`, `LockExpiredException`, `SessionNotFoundException`, `SessionLockedException`, `SessionLeaseExpiredException`, `InvalidLeaseIdException`, `SessionActorUnavailableException`, `NoSessionsAvailableException`, `SessionLostException`, `ValidationException`, `ActorNotFoundException`, `DaprMQUnavailableException`, `DeliveryUnknownException`, and for large payloads `PayloadTooLargeException`, `ObjectStoreFullException`, `ObjectClaimExpiredException`, `ObjectNotFoundException`), all extending `DaprMQException`. A `204 No Content` (queue empty / no session available) is not an error - `dequeueLocked`/`acceptSession` return `null` instead of throwing.
 
 ## Retries, failures and waiting for a server
 
@@ -101,6 +103,54 @@ client.cancelScheduled("reminders", result.scheduleIds().get(0));
 ```
 
 **Competing consumers.** By default a queue serves one lock at a time - while any item is locked, further locked dequeues come back `locked` (HTTP 423). When several consumers share a queue (e.g. replicas scaled out by KEDA), pass the `dequeueLocked(queueId, count, ttlSeconds, leaseId, true)` overload so each can hold its own locks concurrently.
+
+## Large payloads
+
+Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
+
+- **Streaming calls** (`enqueueStream`, `dequeueStream`) carry the payload as bytes, up to the
+  server's object limit (1 GiB by default), without buffering it in memory. Any content type.
+- **Buffered calls** (`dequeueLocked`, `consume`, `consumeSession`, `QueueConsumer`,
+  `SessionQueueConsumer`) deliver JSON of up to 4 MiB inline in `item`. A larger payload, or one
+  that isn't JSON, arrives with `item` null and an `objectClaimToken`, plus `payloadSize` and
+  `contentType`: open it with `openObject(token)`.
+
+```java
+// Stream in. A Supplier is opened once per attempt, so a failed attempt is retried;
+// a plain InputStream is sent once and never retried.
+client.enqueueStream("videos", () -> Files.newInputStream(path), "video/mp4", EnqueueStreamOptions.defaults());
+
+// Stream out: always locked. Read the payload, close it, then settle by lock id.
+DequeueStreamResult result = client.dequeueStream("videos", 120, null, false);
+if (result != null && result.item() != null) {
+    StreamedItem item = result.item();
+    try (item; OutputStream out = Files.newOutputStream(target)) {
+        item.content().transferTo(out);
+    }
+    client.acknowledge("videos", item.lockId());
+}
+
+// Buffered dequeue of an item over the cap: fetch it by its claim token.
+for (DequeueLockedItem i : client.dequeueLocked("orders").items()) {
+    if (i.objectClaimToken() != null) {
+        try (PayloadStream payload = client.openObject(i.objectClaimToken())) {
+            // payload.content(), payload.contentType(), payload.length()
+        }
+    }
+}
+```
+
+The lock on a streamed item starts when `dequeueStream` returns, before the body is read, so
+reading the payload counts against its lock TTL (`lockTtlSeconds`, default 30). For a large
+payload, pass a longer one or call `extendLock` while reading. Settle only after the read succeeds:
+`acknowledge`, or `nack`/`deadLetter` on failure. An unsettled lock expires and the item returns to
+its position with its delivery count + 1. Closing the item closes the HTTP response; it does not
+release the lock.
+
+Deliveries from `consume`/`consumeSession` and the consumers' handler contexts have
+`openPayload()`, a `Supplier<PayloadStream>`: `delivery.openPayload().get()` returns the payload as
+a stream either way, fetched by its token, or the inline item's JSON. A handler that never opens a
+large payload costs no download.
 
 ## Consuming a queue over a stream (`consume`, `QueueConsumer`)
 

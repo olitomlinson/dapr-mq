@@ -8,6 +8,7 @@ import com.daprmq.client.errors.SessionLostException;
 import com.daprmq.client.errors.SessionNotFoundException;
 import com.daprmq.client.internal.Json;
 import com.daprmq.client.types.MessageExpiry;
+import com.daprmq.client.types.PayloadStream;
 import com.daprmq.client.types.SessionDelivery;
 import com.daprmq.grpc.ConsumeSessionAck;
 import com.daprmq.grpc.ConsumeSessionDeadLetter;
@@ -27,6 +28,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 /**
  * Bridges the async, callback-based {@code ConsumeSession} bidi-streaming RPC into a blocking
@@ -52,6 +54,7 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
     private final BlockingQueue<Object> queue = new LinkedBlockingQueue<>();
     private final Object lock = new Object(); // serialises writes: a close can race an ack
     private final StreamObserver<ConsumeSessionRequest> requestObserver;
+    private final Function<String, PayloadStream> openObject;
     private volatile String assignedSessionId;
     private volatile boolean closed;
     private volatile boolean ended;
@@ -64,7 +67,17 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
         StreamObserver<ConsumeSessionRequest> start(StreamObserver<ConsumeSessionResponse> responseObserver);
     }
 
+    /** Opens a claim token's payload (DaprMQClient.openObject); the default refuses. */
+    private static final Function<String, PayloadStream> NO_OPENER = token -> {
+        throw new IllegalStateException("No client to open object claim tokens with");
+    };
+
     SessionStream(StreamFactory factory, String queueId, ConsumeSessionOptions options) {
+        this(factory, queueId, options, NO_OPENER);
+    }
+
+    SessionStream(StreamFactory factory, String queueId, ConsumeSessionOptions options, Function<String, PayloadStream> openObject) {
+        this.openObject = openObject;
         this.assignedSessionId = options.sessionId() == null ? "" : options.sessionId();
 
         StreamObserver<ConsumeSessionResponse> responseObserver = new StreamObserver<>() {
@@ -222,7 +235,9 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
                     case DELIVERED -> {
                         SessionDelivered delivered = response.getDelivered();
                         String lockId = delivered.getLockId();
-                        JsonNode item = Json.tryParse(delivered.getItemJson());
+                        String itemJson = delivered.getItemJson();
+                        String token = delivered.getObjectClaimToken().isEmpty() ? null : delivered.getObjectClaimToken();
+                        JsonNode item = token == null ? Json.tryParse(itemJson) : null;
                         nextItem = new SessionDelivery(
                                 assignedSessionId,
                                 lockId,
@@ -241,7 +256,11 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
                                 new MessageExpiry(
                                         delivered.hasExpiryAt() ? delivered.getExpiryAt() : null,
                                         delivered.hasExpiryTtlSeconds() ? delivered.getExpiryTtlSeconds() : null,
-                                        delivered.hasOriginalExpiryTtlSeconds() ? delivered.getOriginalExpiryTtlSeconds() : null));
+                                        delivered.hasOriginalExpiryTtlSeconds() ? delivered.getOriginalExpiryTtlSeconds() : null),
+                                token,
+                                token == null ? null : delivered.getPayloadSize(),
+                                delivered.getContentType().isEmpty() ? null : delivered.getContentType(),
+                                token == null ? () -> PayloadStream.fromJson(itemJson) : () -> openObject.apply(token));
                         fetched = true;
                         return;
                     }
