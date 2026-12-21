@@ -23,6 +23,10 @@ still stored inline, and those can add up to 13 MiB at most. For example:
 | 20 items of 1 MiB | 20 MiB | Refused | Accepted: every item goes to the Binary Store |
 | 300 items of 60 KiB | about 18 MiB | Refused | Refused: every item is stored inline, and they total more than 13 MiB. Send two smaller batches |
 
+**Large single items also need memory.** With the chart's default memory limit (`512Mi`), a gateway can run out of memory on a single item
+over about 4 MiB, and the enqueue fails with `500` or `503`. Even at `2Gi`, items close to 28 MiB can fail. For items over a few MiB, use
+`enqueue-stream`, which doesn't hold the payload in memory, or raise `gateway.resources.limits.memory` and test with your own items.
+
 For a single payload over 28 MiB, use `enqueue-stream`.
 
 **You can raise both limits** with `dapr.maxBodySize`, at the cost of memory. `64Mi` allows 61 MiB of inline items and requests of up to
@@ -65,6 +69,9 @@ Skip this step if your pods get their credentials from a cloud identity. See Dap
 
 Save one of these as `binary-store.yaml`. It must be in **the same namespace as DaprMQ**.
 
+**Keep `ignoreErrors: true`.** Running sidecars load a new component as soon as you apply it. Without this line, a mistake such as a wrong
+key stops every DaprMQ pod straight away.
+
 Azure Blob Storage:
 
 ```yaml
@@ -74,6 +81,7 @@ metadata:
   name: my-binary-store
   namespace: daprmq
 spec:
+  ignoreErrors: true
   type: binarystore.azure.blobstorage
   version: v1
   metadata:
@@ -92,6 +100,7 @@ metadata:
   name: my-binary-store
   namespace: daprmq
 spec:
+  ignoreErrors: true
   type: binarystore.aws.s3
   version: v1
   metadata:
@@ -118,6 +127,15 @@ kubectl apply -f binary-store.yaml
 kubectl get components -n daprmq
 ```
 
+If DaprMQ is already running, wait a few seconds, then check that the component loaded:
+
+```bash
+kubectl logs -n daprmq -l app.kubernetes.io/component=gateway -c daprd --tail=-1 | grep my-binary-store
+```
+
+Look for `Component loaded: my-binary-store`. If you see `Failed to init component`, correct the component or secret, restart the pods
+([commands below](#if-something-goes-wrong)) and check again before you go on.
+
 ## 3. Create a signing key
 
 Consumers sometimes get a *claim token* in place of a very large payload. DaprMQ signs these tokens, so it needs a secret key
@@ -131,10 +149,16 @@ Keep this key private: anyone who has it can create tokens that read your stored
 
 ## 4. Connect DaprMQ to the store
 
-Add the name and key to your values file:
+**Start from the values you installed with.** `helm upgrade -f` drops anything you set earlier with `--set`, such as `dapr.stateStoreName`.
+If you don't already keep all your values in a file, save them to one:
+
+```bash
+helm get values daprmq -n daprmq -o yaml > my-values.yaml
+```
+
+Add the name and key to it:
 
 ```yaml
-# my-values.yaml
 blobStore:
   storeName: my-binary-store
   signingKey: "<the key from step 3>"
@@ -147,9 +171,12 @@ kubectl rollout status deployment/daprmq-worker -n daprmq
 kubectl rollout status deployment/daprmq-gateway -n daprmq
 ```
 
+If you installed the published chart, use its `oci://` address and `--version` in place of `./helm`.
+
 Every pod can now read from the store, but normal enqueues don't use it yet.
 
 **Then remove the `inlineMaxBytes` line and run the commands again.** Items over 64 KiB now go to the Binary Store.
+Don't add `--reuse-values` or `--reset-then-reuse-values`: Helm would keep the old `0`, and the store would stay unused.
 
 Two upgrades are needed because pods are replaced one at a time. In a single upgrade, a new pod could store an item that an old pod
 can't read, and the item could be lost. Don't use `enqueue-stream` until the first upgrade has finished, for the same reason.
@@ -188,15 +215,17 @@ Nothing. They stay in the state store and are dequeued as before. Only items enq
 | What you see | Likely cause | What to do |
 |---|---|---|
 | `helm upgrade` fails with `blobStore.signingKey must be set` | No key, or one under 32 characters | Do step 3 |
-| Pods don't start, and the `daprd` log mentions the component | Wrong credentials, or the bucket or container can't be reached | Correct the secret or component, then restart the pods |
-| Enqueuing items over 64 KiB fails with `503`, and smaller ones work | `storeName` doesn't match the component's name, or the component is in another namespace | Compare `kubectl get components -n daprmq` with your values |
-| You changed the component and nothing happened | Sidecars read components when they start | Restart the pods |
+| Pods keep restarting, and the `daprd` log says `Failed to init component` | Wrong credentials, or the bucket or container can't be reached, and the component has no `ignoreErrors: true` | Correct the secret or component, then restart the pods. To get running again first, delete the component and restart the pods. Only do that before step 4 |
+| `helm upgrade` fails with `dapr.stateStoreName is required` | Your values file is missing values you installed with | See the start of step 4 |
+| Enqueuing items over 64 KiB fails with `503`, and smaller ones work | `storeName` doesn't match the component's name, the component is in another namespace, or it failed to load | Compare `kubectl get components -n daprmq` with your values, and look for `Failed to init component` in the `daprd` log |
+| Only items of several MiB fail, with `500` or `503`, and the gateway log says `OutOfMemoryException` | The gateway's memory limit is too low for the item | Use `enqueue-stream`, or raise `gateway.resources.limits.memory` |
+| You changed the secret and nothing happened | Sidecars reload a changed component, but not a changed secret | Restart the pods |
 | `507` on enqueue | The store is full | Free up or add space |
 
 To see the sidecar log and to restart the pods:
 
 ```bash
-kubectl logs -n daprmq -l app.kubernetes.io/component=gateway -c daprd
+kubectl logs -n daprmq -l app.kubernetes.io/component=gateway -c daprd --tail=-1
 kubectl rollout restart deployment/daprmq-worker deployment/daprmq-gateway -n daprmq
 ```
 
