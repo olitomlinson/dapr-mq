@@ -60,14 +60,21 @@ its "retry once consumers have taken the waiting items" advice goes away.
 - **`QueueMetadata.TailBytes`** (nullable) records the tail's size, so an enqueue doesn't measure the whole tail each time.
   When it is missing, the tail is measured once.
 - **`SegmentedQueue.MergeAtHeadAsync`** splits the merged items by both limits. It rewrites the existing head segment only
-  when restored items fall between its items; otherwise they go in new segments in front of it. Without this, restoring items
+  when they fit in it or fall between its items; otherwise they go in new segments in front of it. Without this, restoring items
   in front of a 14 MiB item would rewrite that item too.
+- **An extra save for two very large items.** When competing consumers return items A and then B, B belongs behind A, so A has to
+  move to a lower segment. If A is over `SegmentMaxBytes`, one save might not hold both, so A's copy is saved first. Nothing
+  refers to that copy until the final save, so the turn is still all or nothing.
 - **`SegmentedQueue.OffloadAsync`** (unloading segments from memory) currently skips a segment that doesn't hold exactly 100 items.
   Any segment that isn't the tail is closed, so that check goes.
 - **`ScheduleActor`** uses the same limits. A schedule id contains its segment number, which `NextSegmentAsync` works out
   separately from `AppendAsync`; the two must share one rule.
-- **Topic relay** stops a subscriber's batch at `TurnInlineMaxBytes` as well as at 100 items.
-- **`SaveLimit`** checks the request plus `S`, not the current tail, and refuses any single item over the maximum.
+- **Topic relay** stops a subscriber's batch at `TurnInlineMaxBytes` as well as at 100 items. Scheduled delivery and the
+  expiry sweep stop before passing it; today they stop one item after.
+- **`DequeueLockedResponse`** stops serializing its deprecated `ItemJson`, which sends the first item twice. With a gateway,
+  that halves the largest item a locked dequeue can return.
+- **`SaveLimit`** checks the request plus `S`, not the current tail, and refuses any single item over the maximum. A request
+  over many priorities or delivery times rewrites a tail for each, so those are still measured as well.
 - **`PayloadStoreConfig.Validate`** uses `S` in place of 100 x `InlineMaxBytes`, so raising `blobStore.inlineMaxBytes` no longer
   requires raising `dapr.maxBodySize` as well.
 
