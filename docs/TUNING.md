@@ -76,7 +76,7 @@ count towards the total.
 **Raise it when** your calls are refused with that error and you can't use smaller batches. This is most
 likely with offload turned off, because every item is then inline.
 
-For example, `64Mi` allows requests of up to 61 MiB:
+For example, `64Mi` allows calls of up to 61 MiB, single or batch:
 
 ```bash
 helm upgrade <release> ./helm --reuse-values --set dapr.maxBodySize=64Mi
@@ -113,7 +113,7 @@ times:
 | Dequeue 100 items of 50 KB | 79 ms | **82 ms** | 100 ms |
 | Dequeue 100 items of 10 KB | 25 ms | **17 ms** | 16 ms |
 
-**The cost** of raising it is a smaller largest request, by the same amount. At the default `dapr.maxBodySize`, the
+**The cost** of raising it is that the largest enqueue or publish call shrinks by the same amount. At the default `dapr.maxBodySize`, the
 highest value allowed is 7 MiB (`7340032`).
 
 You can change it at any time. Existing segments stay readable.
@@ -122,7 +122,7 @@ You can change it at any time. Existing segments stay readable.
 
 JSON items up to this size are stored inline. Larger ones go to the Binary Store.
 
-**Set it to `0` when** you don't have a Binary Store. Every item is then stored inline. Items over 13 MiB are refused, and
+**Set it to `0` when** you don't have a Binary Store. Every item is then stored inline. Calls with more than 13 MiB of items in total are refused, and
 `enqueue-stream` and `dequeue-stream` don't work. See
 [Running without a Binary Store](../helm/README.md#running-without-a-binary-store).
 
@@ -310,7 +310,7 @@ See the [API reference](API_REFERENCE.md) for the request options.
 Keep your values in a file, so that upgrades keep them:
 
 ```yaml
-# my-values.yaml: no Binary Store, requests of up to 29 MiB
+# my-values.yaml: no Binary Store, enqueue calls (single or batch) of up to 29 MiB
 dapr:
   stateStoreName: statestore
   maxBodySize: "32Mi"
