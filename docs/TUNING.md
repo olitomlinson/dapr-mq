@@ -10,7 +10,7 @@ change it. It is for anyone who installs and runs DaprMQ with the [Helm chart](.
 | What you see or need | What to do | Default |
 |---|---|---|
 | You have no Binary Store | Set [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) to `0` | `65536` (64 KiB) |
-| `413 PAYLOAD_TOO_LARGE` on enqueue or publish | Send fewer items per request. If you can't, set [`dapr.maxBodySize`](#daprmaxbodysize) to your largest request plus 3 MiB: `32Mi` allows 29 MiB | `16Mi` |
+| `413 PAYLOAD_TOO_LARGE` on enqueue or publish | Send smaller batches: the limit is on all the items in one call together. If you can't, set [`dapr.maxBodySize`](#daprmaxbodysize) to your largest call plus 3 MiB: `32Mi` allows 29 MiB | `16Mi` |
 | Consumers get a claim token and you want the payload itself | Set [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) to the size of your largest JSON item, up to `15728640` (15 MiB). `10485760` returns items of up to 10 MiB. Larger items, and payloads that aren't JSON, always come as a token | `4194304` (4 MiB) |
 | You need to stream payloads over 1 GiB | Set [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) to your largest payload: `5368709120` allows 5 GiB | `1073741824` (1 GiB) |
 | Your state store can't hold a 2 MiB value | Set [`segmentMaxBytes`](#segmentmaxbytes) to about half your store's limit: `524288` (512 KiB) for a 1 MiB limit. See [Match your state store](#match-your-state-store) | `2097152` (2 MiB) |
@@ -54,17 +54,26 @@ be 10 to 20% larger than the text you send.
 
 ### `dapr.maxBodySize`
 
-This sets how much inline data one enqueue or publish request can hold:
+This sets how much inline data one enqueue or publish call can hold, **whether it carries a single item or a batch**. For a
+batch, the limit applies to all its items added together, not to each one:
 
 ```text
-largest request = dapr.maxBodySize - segmentMaxBytes - 1 MiB
+largest call = dapr.maxBodySize - segmentMaxBytes - 1 MiB
 ```
 
-That is 13 MiB by default. It is the total for all inline items in the request, so it is also the limit for a single
-inline item. Items in the Binary Store don't count. A larger request is refused with `413 PAYLOAD_TOO_LARGE`, and nothing is
-stored.
+That is 13 MiB by default. With offload turned off, for example:
 
-**Raise it when** your requests are refused with that error and you can't send fewer items at a time. This is most
+| One call with | Total | Result |
+|---|---|---|
+| 1 item of 10 MiB | 10 MiB | Accepted |
+| 100 items of 100 KiB | about 10 MiB | Accepted |
+| 100 items of 200 KiB | about 20 MiB | Refused: send it as two batches of 50 |
+| 1 item of 15 MiB | 15 MiB | Refused: raise `dapr.maxBodySize`, or use offload |
+
+A call over the limit is refused with `413 PAYLOAD_TOO_LARGE`, and none of its items are stored. Items in the Binary Store don't
+count towards the total.
+
+**Raise it when** your calls are refused with that error and you can't use smaller batches. This is most
 likely with offload turned off, because every item is then inline.
 
 For example, `64Mi` allows requests of up to 61 MiB:
