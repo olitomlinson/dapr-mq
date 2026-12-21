@@ -54,9 +54,9 @@ spec:
         - name: WORKER_APP_ID
           value: "{{ .Release.Name }}-daprmq-worker"
         - name: DEPTH_CACHE_TTL_MS
-          value: {{ .Values.operator.depthCacheTtlMs | quote }}
+          value: {{ .Values.operator.depthCacheTtlMs | int64 | quote }}
         - name: STREAM_POLL_INTERVAL_MS
-          value: {{ .Values.operator.streamPollIntervalMs | quote }}
+          value: {{ .Values.operator.streamPollIntervalMs | int64 | quote }}
         {{- if and .Values.console.enabled (not .Values.console.separateDeployment) }}
         {{- include "daprmq.console.env" . | nindent 8 }}
         {{- end }}
