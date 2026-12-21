@@ -14,8 +14,8 @@ change it. It is for anyone who installs and runs DaprMQ with the [Helm chart](.
 | Consumers get a claim token and you want the payload itself | Set [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) to the size of your largest JSON item, up to `15728640` (15 MiB). `10485760` returns items of up to 10 MiB. Larger items, and payloads that aren't JSON, always come as a token | `4194304` (4 MiB) |
 | You need to stream payloads over 1 GiB | Set [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) to your largest payload: `5368709120` allows 5 GiB | `1073741824` (1 GiB) |
 | Your state store can't hold a 2 MiB value | Set [`segmentMaxBytes`](#segmentmaxbytes) to about half your store's limit: `524288` (512 KiB) for a 1 MiB limit. See [Match your state store](#match-your-state-store) | `2097152` (2 MiB) |
-| Adding or taking single items of about 20 KB to 64 KB is slow | Lower [`segmentMaxBytes`](#segmentmaxbytes) to `1048576` (1 MiB) | `2097152` (2 MiB) |
-| Taking large batches of items over about 20 KB is slow, and your state store has slow round trips | Try [`segmentMaxBytes`](#segmentmaxbytes) at `4194304` (4 MiB), and measure it. It can also make this slower | `2097152` (2 MiB) |
+| Enqueuing or dequeuing single items of about 20 KB to 64 KB is slow | Lower [`segmentMaxBytes`](#segmentmaxbytes) to `1048576` (1 MiB) | `2097152` (2 MiB) |
+| Dequeuing large batches of items over about 20 KB is slow, and your state store has slow round trips | Try [`segmentMaxBytes`](#segmentmaxbytes) at `4194304` (4 MiB), and measure it. It can also make this slower | `2097152` (2 MiB) |
 | Pods restarted with `OOMKilled` | Double the [memory limit](#gateway-and-worker-resources) of the container that was killed: `worker.resources`, `gateway.resources`, or the sidecar's annotation | `512Mi` for workers and gateways. The chart sets none for the sidecar |
 | Workers near their CPU limit, with many busy queues | Add workers: raise [`worker.replicaCount`](#replicas) from `2` to `4`, or turn on [worker autoscaling](#worker-autoscaling) | `2` workers, autoscaling `false` |
 | Gateways near their CPU limit | Raise [`gateway.replicaCount`](#replicas) from `3` to `5` | `3` |
@@ -32,7 +32,7 @@ An item is stored in one of two places:
 - **Inline**, in the Dapr state store with the queue. JSON of up to 64 KiB goes here.
 - **In the Binary Store.** Anything larger goes here, and the queue keeps only a reference. This is called *offload*.
 
-A queue keeps its inline items in groups called *segments*. Adding or removing an item saves its whole segment again.
+A queue keeps its inline items in groups called *segments*. Enqueuing or dequeuing an item saves its whole segment again.
 
 Every save goes through the Dapr sidecar, which refuses anything over `dapr.maxBodySize`. Most of the size values below
 exist to keep saves under that limit.
@@ -88,10 +88,10 @@ reach 100 first, so this value makes no difference to them. A single item larger
 
 **Lower it when:**
 
-- your items are mostly between about 10 KB and 64 KB and are added and taken one at a time. Each operation then saves less.
+- your items are mostly between about 10 KB and 64 KB and are enqueued and dequeued one at a time. Each operation then saves less.
 - your state store limits the size of one value to less than 2 MiB. See [Match your state store](#match-your-state-store).
 
-**Raise it when** consumers take large batches of items over about 20 KB from a state store with slow round trips. A larger
+**Raise it when** consumers dequeue large batches of items over about 20 KB from a state store with slow round trips. A larger
 segment means fewer reads per batch.
 
 These are average times per call from one local test with PostgreSQL. Use them to compare settings, not as expected
@@ -99,10 +99,10 @@ times:
 
 | | 1 MiB | **2 MiB** | 4 MiB |
 |---|---|---|---|
-| Add one 50 KB item | 11 ms | **20 ms** | 36 ms |
-| Take one 50 KB item | 10 ms | **19 ms** | 34 ms |
-| Take 100 items of 50 KB | 79 ms | **82 ms** | 100 ms |
-| Take 100 items of 10 KB | 25 ms | **17 ms** | 16 ms |
+| Enqueue one 50 KB item | 11 ms | **20 ms** | 36 ms |
+| Dequeue one 50 KB item | 10 ms | **19 ms** | 34 ms |
+| Dequeue 100 items of 50 KB | 79 ms | **82 ms** | 100 ms |
+| Dequeue 100 items of 10 KB | 25 ms | **17 ms** | 16 ms |
 
 **The cost** of raising it is a smaller largest request, by the same amount. At the default `dapr.maxBodySize`, the
 highest value allowed is 7 MiB (`7340032`).
@@ -127,7 +127,7 @@ It can't be higher than `blobStore.inlineDeliveryMaxBytes`. Changing it affects 
 
 ### `blobStore.inlineDeliveryMaxBytes`
 
-When a consumer takes a payload from the Binary Store, DaprMQ returns it directly if it is JSON and no larger than this.
+When a consumer dequeues an item whose payload is in the Binary Store, DaprMQ returns it directly if it is JSON and no larger than this.
 Otherwise the consumer gets a *claim token*, and downloads the payload in a second call. This applies to `dequeue`, `Consume`,
 `ConsumeSession` and HTTP sinks.
 
