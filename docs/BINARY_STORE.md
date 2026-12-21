@@ -25,6 +25,9 @@ still stored inline, and those can add up to 13 MiB at most. For example:
 
 For a single payload over 28 MiB, use `enqueue-stream`.
 
+**You can raise both limits** with `dapr.maxBodySize`, at the cost of memory. `64Mi` allows 61 MiB of inline items and requests of up to
+64 MiB. See the [tuning guide](TUNING.md#daprmaxbodysize).
+
 Add one if you send large items often, need to send files or items over 13 MiB, or want to keep large data out of your state store.
 
 ## Before you start
