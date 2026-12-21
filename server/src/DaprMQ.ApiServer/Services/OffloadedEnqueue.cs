@@ -13,7 +13,8 @@ public static class OffloadedEnqueue
     /// enqueued nothing (a NotDelivered failure, or a result <paramref name="unkept"/> says kept nothing)
     /// and for the items <paramref name="unkept"/> names. After a call whose outcome is unknown they are
     /// kept, for the reaper to delete at their expiry. A failure to store a payload is thrown as
-    /// ObjectTooLargeException, ObjectStoreFullException, or a NotDelivered ActorCallException.
+    /// ObjectTooLargeException, ObjectStoreFullException, or a NotDelivered ActorCallException, and
+    /// items too large to save together as RequestTooLargeException.
     /// With <paramref name="shared"/>, for a topic publish, the blobs are offloaded as Shared under
     /// <paramref name="queueId"/>, the topic's owner id.
     /// </summary>
@@ -35,6 +36,12 @@ public static class OffloadedEnqueue
         catch (Exception ex) when (ex is not ObjectTooLargeException and not ObjectStoreFullException)
         {
             throw new ActorCallException(DeliveryOutcome.NotDelivered, ex);
+        }
+
+        if (payloads.CheckRequestSize(stored) is { } tooLarge)
+        {
+            await payloads.DeleteAsync(stored.Select(i => i.Blob));
+            throw new RequestTooLargeException(tooLarge);
         }
 
         TResult result;

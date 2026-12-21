@@ -974,6 +974,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         {
             HttpStatusCode.BadRequest => new ValidationException(message),
             HttpStatusCode.NotFound => new ActorNotFoundException(message),
+            HttpStatusCode.RequestEntityTooLarge => new PayloadTooLargeException(message),
             _ => new DaprMQException(message)
         };
     }

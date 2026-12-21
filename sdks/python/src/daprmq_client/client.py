@@ -961,6 +961,8 @@ class DaprMQClient:
             return ValidationError(message)
         if response.status_code == 404:
             return ActorNotFoundError(message)
+        if response.status_code == 413:
+            return PayloadTooLargeError(message)
         return DaprMQError(message)
 
     @staticmethod

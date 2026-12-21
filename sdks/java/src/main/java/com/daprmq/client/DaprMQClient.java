@@ -827,6 +827,7 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
         return switch (status) {
             case 400 -> new ValidationException(message);
             case 404 -> new ActorNotFoundException(message);
+            case 413 -> new PayloadTooLargeException(message);
             default -> new DaprMQException(message);
         };
     }

@@ -32,8 +32,14 @@ if (!string.IsNullOrEmpty(urls) && urls.Contains(':'))
     }
 }
 
+// The sidecar's dapr.io/max-body-size, which the app can't read for itself: Helm sets both from dapr.maxBodySize.
+var daprMaxBodyBytes = PayloadStoreConfig.ParseSize(builder.Configuration.GetValue("DAPRMQ_DAPR_MAX_BODY_SIZE", "16Mi")!);
+
 builder.WebHost.UseKestrel(options =>
 {
+    // Raising the sidecar's limit past Kestrel's 30 MB default has to raise this one with it.
+    options.Limits.MaxRequestBodySize = Math.Max(options.Limits.MaxRequestBodySize ?? 0, daprMaxBodyBytes);
+
     // HTTP/1.1 endpoint for REST APIs
     options.ListenAnyIP(httpPort, listenOptions =>
     {
@@ -223,12 +229,12 @@ builder.Services.AddSingleton<IObjectStore, DaprBinaryStoreObjectStore>();
 var payloadStoreConfig = new PayloadStoreConfig
 {
     InlineMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_MAX_BYTES", 65536),
+    DaprMaxBodyBytes = daprMaxBodyBytes,
     InlineDeliveryMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_DELIVERY_MAX_BYTES", 4 * 1024 * 1024),
     // The largest payload any enqueue accepts; enqueue-stream raises Kestrel's body limit to this.
     ObjectMaxBytes = builder.Configuration.GetValue("DAPRMQ_OBJECT_MAX_BYTES", 1024L * 1024 * 1024)
 };
-// The sidecar's dapr.io/max-body-size, which the app can't read for itself: Helm sets both from dapr.maxBodySize.
-payloadStoreConfig.Validate(PayloadStoreConfig.ParseSize(builder.Configuration.GetValue("DAPRMQ_DAPR_MAX_BODY_SIZE", "16Mi")!));
+payloadStoreConfig.Validate(daprMaxBodyBytes);
 builder.Services.AddSingleton(payloadStoreConfig);
 builder.Services.AddSingleton<IPayloadStore, PayloadStore>();
 

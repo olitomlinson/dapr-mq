@@ -356,8 +356,13 @@ One storage rule, and the consumer's call decides how a payload comes back ([pro
   | Delivery to a client | 12 MiB batch budget + 1 MiB | 13 MiB |
 
   The API server refuses to start when `DAPRMQ_INLINE_MAX_BYTES` or `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` makes one of these
-  too large. Two cases aren't bounded: an enqueue or publish request whose inline items total more than about 8 MiB can
-  fail and should be split, and with offload off (`DAPRMQ_INLINE_MAX_BYTES=0`) inline items have no size limit.
+  too large. What a caller sends isn't bounded by these, so it is checked: an enqueue, publish or schedule whose inline
+  items, plus the segment they are appended to, can't be saved together is refused before anything is stored (`SaveLimit`),
+  with 413 `PAYLOAD_TOO_LARGE` and a message, also logged, saying why and what to change. With offload off
+  (`DAPRMQ_INLINE_MAX_BYTES=0`) items have no size limit of their own, so large ones reach this sooner, and operations
+  other than an enqueue can too: restoring a lapsed lock into an already large segment, for example. The sidecar refuses
+  those saves and the worker logs the same guidance. See
+  [Running without a Binary Store](../helm/README.md#running-without-a-binary-store).
 - **Topic publish.** A large published payload is uploaded once, under the `topic_{topicId}` prefix, and its
   `BlobRef` is marked `Shared`: every subscriber's copy references the one blob. Settling a copy doesn't reschedule a
   shared blob's deletion, so it is deleted only at the message's expiry plus 24 hours, as scheduled before the upload.
