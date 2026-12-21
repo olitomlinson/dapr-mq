@@ -34,7 +34,7 @@ public partial class PayloadStoreConfig
     /// Inline item bytes, as stored, in one queue segment. It bounds what an enqueue adds to its save by
     /// rewriting the last segment. An item over it gets a segment to itself.
     /// </summary>
-    public int SegmentMaxBytes { get; init; } = 1024 * 1024;
+    public int SegmentMaxBytes { get; init; } = 2 * 1024 * 1024;
 
     /// <summary>
     /// The most one request, and so one item, can hold inline. Saved with a segment and everything besides

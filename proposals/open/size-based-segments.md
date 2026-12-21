@@ -37,8 +37,8 @@ average, to add 64 KiB.
 Close a segment when it reaches 100 items **or** `SegmentMaxBytes` of inline item JSON, measured as stored
 (`ItemJsonConverter.StoredSize`). An item larger than `SegmentMaxBytes` gets a segment to itself.
 
-`SegmentMaxBytes` defaults to 1 MiB (`DAPRMQ_SEGMENT_MAX_BYTES`, Helm `segmentMaxBytes`). Items under about 10 KB still
-reach 100 first, so nothing changes for them. A tail full of 64 KiB items is rewritten at about 0.5 MiB on average, not 3 MiB.
+`SegmentMaxBytes` defaults to 2 MiB (`DAPRMQ_SEGMENT_MAX_BYTES`, Helm `segmentMaxBytes`). Items under about 20 KB still
+reach 100 first, so nothing changes for them. A tail full of 64 KiB items is rewritten at about 1 MiB on average, not 3 MiB.
 
 ### What it guarantees
 
@@ -46,10 +46,10 @@ With a sidecar limit `L`, `S` = `SegmentMaxBytes` and 1 MiB (`E`) for everything
 
 | Save | Largest size | At the defaults |
 |---|---|---|
-| Enqueue | request + `S` + `E` | request up to 14 MiB |
-| Locked dequeue, lapsed locks | 8 MiB moved (`TurnInlineMaxBytes`), or one larger item, + `S` + `E` | 10 MiB, or 14 MiB item + 2 MiB |
+| Enqueue | request + `S` + `E` | request up to 13 MiB |
+| Locked dequeue, lapsed locks | 8 MiB moved (`TurnInlineMaxBytes`), or one larger item, + `S` + `E` | 11 MiB, or 13 MiB item + 3 MiB |
 
-So the largest item is `L - S - E`: 14 MiB at the default limit. Any item up to that size is accepted however full the queue is,
+So the largest item is `L - S - E`: 13 MiB at the default limit. Any item up to that size is accepted however full the queue is,
 and every item accepted can later be locked, restored and dequeued. The 413 no longer depends on the queue's contents, so
 its "retry once consumers have taken the waiting items" advice goes away.
 
@@ -61,7 +61,7 @@ its "retry once consumers have taken the waiting items" advice goes away.
   When it is missing, the tail is measured once.
 - **`SegmentedQueue.MergeAtHeadAsync`** splits the merged items by both limits. It rewrites the existing head segment only
   when they fit in it or fall between its items; otherwise they go in new segments in front of it. Without this, restoring items
-  in front of a 14 MiB item would rewrite that item too.
+  in front of a 13 MiB item would rewrite that item too.
 - **An extra save for two very large items.** When competing consumers return items A and then B, B belongs behind A, so A has to
   move to a lower segment. If A is over `SegmentMaxBytes`, one save might not hold both, so A's copy is saved first. Nothing
   refers to that copy until the final save, so the turn is still all or nothing.
@@ -89,7 +89,7 @@ measured again.
 
 - **An item over the maximum** still needs a higher `dapr.maxBodySize`, or offload.
 - **The SDKs' 16 MiB receive limit** for `Consume` is separate and unchanged.
-- **Large requests.** A request over about 14 MiB is still refused. It could be saved in several commits, but then an
+- **Large requests.** A request over about 13 MiB is still refused. It could be saved in several commits, but then an
   enqueue would no longer be all or nothing.
 
 ## Alternatives considered
@@ -103,9 +103,9 @@ measured again.
 
 ## Open questions
 
-1. **Is 1 MiB the right default?** It should cut write volume for 10 to 64 KiB items at the cost of more keys. Measure with
-   the perf suite at 1, 2 and 4 MiB before choosing.
-   - *Recommendation:* start at 1 MiB.
+1. **Is 2 MiB the right default?** It should cut write volume for 10 to 64 KiB items at the cost of more keys. Measure with
+   the perf suite at 1, 2 and 4 MiB to confirm it.
+   - *Chosen for now:* 2 MiB. At 1 MiB an ordinary 10 KB message would already close segments early.
 2. **Can the default sidecar limit come down?** The 8 MiB `TurnInlineMaxBytes` becomes the largest part of a save. Lowering
    that as well could bring us close to Dapr's own 4 MiB default, with smaller dequeue batches.
    - *Recommendation:* leave it until this has been measured.
@@ -118,6 +118,6 @@ Tests first in each, on a stack with offload turned off as well as the default o
 
 1. **Topic relay byte cap.** 100 published items of 200 KB reach every subscriber.
 2. **Byte-limited segments** in `SegmentedQueue`, for `QueueActor` and `ScheduleActor`. A queue of 1,000 items of 200 KB
-   is enqueued, locked, left to lapse and drained in order. Two 14 MiB items do the same.
+   is enqueued, locked, left to lapse and drained in order. Two 12 MiB items do the same.
 3. **`SaveLimit`, `Validate`, Helm and docs** move to the new maximums.
 4. **Perf run** to settle question 1.

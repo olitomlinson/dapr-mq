@@ -110,7 +110,7 @@ public class OffloadOffSizeRejectionTests(OffloadOffTestFixture fixture)
         var queueId = $"large-{Guid.NewGuid():N}";
         for (int n = 0; n < 3; n++)
         {
-            using var response = await SizeRejection.PostAsync(fixture.ApiClient, $"/queue/{queueId}/enqueue", $"\"{n:D3}{new string('a', 13 * MiB)}\"");
+            using var response = await SizeRejection.PostAsync(fixture.ApiClient, $"/queue/{queueId}/enqueue", $"\"{n:D3}{new string('a', 12 * MiB)}\"");
             Assert.True(response.StatusCode == HttpStatusCode.OK, $"item {n} returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         }
 

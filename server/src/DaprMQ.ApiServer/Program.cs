@@ -230,7 +230,7 @@ var payloadStoreConfig = new PayloadStoreConfig
 {
     InlineMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_MAX_BYTES", 65536),
     DaprMaxBodyBytes = daprMaxBodyBytes,
-    SegmentMaxBytes = builder.Configuration.GetValue("DAPRMQ_SEGMENT_MAX_BYTES", 1024 * 1024),
+    SegmentMaxBytes = builder.Configuration.GetValue("DAPRMQ_SEGMENT_MAX_BYTES", 2 * 1024 * 1024),
     InlineDeliveryMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_DELIVERY_MAX_BYTES", 4 * 1024 * 1024),
     // The largest payload any enqueue accepts; enqueue-stream raises Kestrel's body limit to this.
     ObjectMaxBytes = builder.Configuration.GetValue("DAPRMQ_OBJECT_MAX_BYTES", 1024L * 1024 * 1024)

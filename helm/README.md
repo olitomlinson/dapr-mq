@@ -176,7 +176,7 @@ helm install daprmq-app2 ./helm \
 | `dapr.protocol` | Dapr sidecar protocol (`http` or `grpc`) | `http` |
 | `dapr.logLevel` | Dapr sidecar log level | `info` |
 | `dapr.maxBodySize` | Largest body the gateway and worker sidecars accept, which caps one save. See [Running without a Binary Store](#running-without-a-binary-store) | `16Mi` |
-| `segmentMaxBytes` | Inline item bytes in one queue segment, which closes at this size or at 100 items | `1048576` |
+| `segmentMaxBytes` | Inline item bytes in one queue segment, which closes at this size or at 100 items | `2097152` |
 | `dapr.stateStoreName` | **REQUIRED:** Name of Dapr state store Component | `""` (must be set) |
 | `dapr.skipStateStoreCheck` | Skip the install-time check that `dapr.stateStoreName` is an actor state store Component in the release namespace | `false` |
 
@@ -195,14 +195,14 @@ helm install daprmq-app2 ./helm \
 Set `blobStore.inlineMaxBytes: 0` to keep every payload in the state store. `enqueue-stream` and `dequeue-stream` still need a
 Binary Store.
 
-One request, and so one item, can then hold up to 14 MiB. That is what the Dapr sidecar accepts in one save
-(`dapr.maxBodySize`, default 16Mi) less 2 MiB for what is saved with it. A larger one is refused with
+One request, and so one item, can then hold up to 13 MiB. That is what the Dapr sidecar accepts in one save
+(`dapr.maxBodySize`, default 16Mi) less 3 MiB for what is saved with it. A larger one is refused with
 `413 PAYLOAD_TOO_LARGE`; look for `Refused` in the gateway and worker logs. How much is already queued makes no
 difference.
 
 To raise the limit:
 
-1. Work out the size you need: your largest request, plus 2 MiB. JSON with many quotes takes up to twice its size.
+1. Work out the size you need: your largest request, plus 3 MiB. JSON with many quotes takes up to twice its size.
 2. Set it for the gateway and worker together:
 
    ```bash
