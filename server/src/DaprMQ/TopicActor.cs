@@ -82,6 +82,7 @@ public class TopicActor : Actor, ITopicActor, IRemindable
     private readonly IQueueActorInvoker _queueActorInvoker;
     private readonly IHttpSinkActorInvoker _httpSinkActorInvoker;
     private readonly TopicActorConfig _config;
+    private readonly PayloadStoreConfig _payloadConfig;
     private readonly ICatalogRegistrar _catalogRegistrar;
     private readonly TimeProvider _time;
 
@@ -102,8 +103,10 @@ public class TopicActor : Actor, ITopicActor, IRemindable
         IHttpSinkActorInvoker httpSinkActorInvoker,
         TopicActorConfig config,
         ICatalogRegistrar catalogRegistrar,
-        TimeProvider time) : base(host)
+        TimeProvider time,
+        PayloadStoreConfig? payloadConfig = null) : base(host)
     {
+        _payloadConfig = payloadConfig ?? new PayloadStoreConfig();
         _queueActorInvoker = queueActorInvoker ?? throw new ArgumentNullException(nameof(queueActorInvoker));
         _httpSinkActorInvoker = httpSinkActorInvoker ?? throw new ArgumentNullException(nameof(httpSinkActorInvoker));
         _config = config ?? throw new ArgumentNullException(nameof(config));
@@ -626,6 +629,7 @@ public class TopicActor : Actor, ITopicActor, IRemindable
             long cursor = metadata.DispatchCursors.TryGetValue(subscriberId, out var c) ? c : metadata.NextSequence;
             long advanced = cursor;
             var batch = new List<EnqueueItem>();
+            long inlineBytes = 0;
 
             for (int i = 0; i < _config.RelayBatchSize && advanced < metadata.NextSequence; i++)
             {
@@ -639,12 +643,21 @@ public class TopicActor : Actor, ITopicActor, IRemindable
                 var topicItem = itemResult.Value;
                 var genSet = await ResolveGenerationAsync(topicItem.Generation);
                 bool isMember = genSet != null && genSet.SubscriberIds.Contains(subscriberId);
-                advanced++;
 
                 if (isMember)
                 {
+                    // The sidecar refuses a call over its body limit, on every retry. An item over the cap goes alone.
+                    int size = PayloadStoreConfig.InlineSize(topicItem.Item.ItemJson);
+                    if (batch.Count > 0 && inlineBytes + size > _payloadConfig.TurnInlineMaxBytes)
+                    {
+                        break;
+                    }
+
+                    inlineBytes += size;
                     batch.Add(topicItem.Item);
                 }
+
+                advanced++;
             }
 
             advancedCursors[subscriberId] = advanced;
