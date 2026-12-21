@@ -75,6 +75,9 @@ curl -X POST http://localhost:8002/queue/my-queue/enqueue \
 
 Large items need nothing from the producer: enqueue them like any other.
 
+This section applies to installations with a Binary Store. Without one, the default, every item is stored in the queue's state and returned
+inline, and `enqueue-stream` returns `501`. See [Adding a Binary Store](BINARY_STORE.md).
+
 - **Storage.** An item whose JSON, with its quotes and backslashes escaped, is over `DAPRMQ_INLINE_MAX_BYTES` (default 65536 bytes; `0` turns
   this off) is stored in the Dapr Binary Store instead of in the queue's state.
 - **Delivery.** Every dequeue, `Consume` stream and HTTP sink returns a payload of up to
@@ -138,6 +141,7 @@ curl -X POST http://localhost:8080/queue/my-queue/enqueue-stream \
 |---|---|
 | `400 Bad Request` | An `application/json` body that isn't valid JSON (checked up to the delivery cap), or a bad header |
 | `413 Payload Too Large` | The body is over `DAPRMQ_OBJECT_MAX_BYTES`. A declared `Content-Length` over it is refused before any of the body is read, so send `Expect: 100-continue` to avoid uploading it |
+| `501 Not Implemented` | `BINARY_STORE_NOT_CONFIGURED`: this installation has no Binary Store. Don't retry |
 | `507 Insufficient Storage` | The Binary Store is full |
 
 ```

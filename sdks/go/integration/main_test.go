@@ -100,7 +100,7 @@ func startStack(ctx context.Context, apiImage string) (stop func(), err error) {
 	_, thisFile, _, _ := runtime.Caller(0)
 	componentsDir := filepath.Join(filepath.Dir(thisFile), "../../../server/tests/DaprMQ.IntegrationTests/dapr-components")
 	// The Binary Store component (binarystore.azure.blobstorage against Azurite), kept apart from
-	// dapr-components; without it, items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue.
+	// dapr-components; named to the server with DAPRMQ_BLOB_STORE_NAME.
 	blobStoreDir := filepath.Join(filepath.Dir(thisFile), "../../../server/tests/DaprMQ.IntegrationTests/dapr-blobstore")
 
 	if _, err := start("postgres-db", testcontainers.ContainerRequest{
@@ -143,6 +143,7 @@ func startStack(ctx context.Context, apiImage string) (stop func(), err error) {
 		Env: map[string]string{
 			"ASPNETCORE_URLS":            "http://+:5000",
 			"REGISTER_ACTORS":            "true",
+			"DAPRMQ_BLOB_STORE_NAME":     "daprmq-blobstore",
 			"DAPR_HTTP_ENDPOINT":         "http://dapr-sidecar:3500",
 			"DAPR_GRPC_ENDPOINT":         "http://dapr-sidecar:50001",
 			"Logging__LogLevel__Default": "Warning",

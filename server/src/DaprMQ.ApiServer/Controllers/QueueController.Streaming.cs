@@ -71,7 +71,7 @@ public partial class QueueController
             {
                 return BadRequest(new ApiErrorResponse(ex.Message));
             }
-            catch (Exception ex) when (ex is not ObjectTooLargeException and not ObjectStoreFullException)
+            catch (Exception ex) when (ex is not ObjectTooLargeException and not ObjectStoreFullException and not ObjectStoreNotConfiguredException)
             {
                 throw new ActorCallException(DeliveryOutcome.NotDelivered, ex);
             }
@@ -101,6 +101,11 @@ public partial class QueueController
         catch (Microsoft.AspNetCore.Http.BadHttpRequestException ex) when (ex.StatusCode == 413)
         {
             return PayloadTooLarge();
+        }
+        catch (ObjectStoreNotConfiguredException ex)
+        {
+            _logger.LogWarning("Refused a streamed payload for queue {QueueId}: {Reason}", queueId, ex.Message);
+            return StatusCode(501, new ApiErrorResponse(ex.Message, ErrorCode: ObjectStoreNotConfiguredException.ErrorCode));
         }
         catch (ObjectStoreFullException ex)
         {

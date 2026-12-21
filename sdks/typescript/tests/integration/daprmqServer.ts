@@ -22,7 +22,7 @@ const DAPR_VERSION = "1.19.1";
 const POSTGRES_PASSWORD = "test_password";
 const COMPONENTS_DIR = resolve(import.meta.dirname, "../../../../server/tests/DaprMQ.IntegrationTests/dapr-components");
 // The Binary Store component (binarystore.azure.blobstorage against Azurite), kept apart from
-// dapr-components; without it, items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue.
+// dapr-components; named to the server with DAPRMQ_BLOB_STORE_NAME.
 const BLOBSTORE_DIR = resolve(COMPONENTS_DIR, "../dapr-blobstore");
 const STARTUP_TIMEOUT_MS = 90_000;
 const SCHEDULER_PORT = 50006;
@@ -253,6 +253,7 @@ export async function startDaprMQServer(topology = new DaprTopology(), image = A
         .withEnvironment({
           ASPNETCORE_URLS: "http://+:5000",
           REGISTER_ACTORS: "true",
+          DAPRMQ_BLOB_STORE_NAME: "daprmq-blobstore",
           DAPR_HTTP_ENDPOINT: `http://${sidecarAlias}:3500`,
           DAPR_GRPC_ENDPOINT: `http://${sidecarAlias}:50001`,
           Logging__LogLevel__Default: "Warning",

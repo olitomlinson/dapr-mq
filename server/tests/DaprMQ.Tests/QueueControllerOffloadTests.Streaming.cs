@@ -1,3 +1,4 @@
+using DaprMQ.ApiServer.Models;
 using System.Text;
 using Dapr.Actors;
 using DaprMQ.ApiServer.Controllers;
@@ -87,6 +88,23 @@ public partial class QueueControllerOffloadTests
         var result = await StreamingController([1], "application/json").EnqueueStream("q");
 
         Assert.Equal(status, StatusOf(result));
+        _invoker.VerifyNoOtherCalls();
+    }
+
+    /// <summary>Not a 503: retrying never helps, and the message has to say what does.</summary>
+    [Fact]
+    public async Task EnqueueStream_WithoutABinaryStore_Is501_AndSaysWhatToSet()
+    {
+        _payloads.Setup(p => p.StoreStreamAsync("q", It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ObjectStoreNotConfiguredException());
+
+        var result = await StreamingController([1], "image/png").EnqueueStream("q");
+
+        Assert.Equal(501, StatusOf(result));
+        var error = Assert.IsType<ApiErrorResponse>(Assert.IsType<ObjectResult>(result).Value);
+        Assert.Equal("BINARY_STORE_NOT_CONFIGURED", error.ErrorCode);
+        Assert.Contains("blobStore.storeName", error.Message);
+        Assert.Contains("DAPRMQ_BLOB_STORE_NAME", error.Message);
         _invoker.VerifyNoOtherCalls();
     }
 

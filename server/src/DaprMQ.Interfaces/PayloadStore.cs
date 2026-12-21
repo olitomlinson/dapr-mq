@@ -10,6 +10,9 @@ public partial class PayloadStoreConfig
     /// <summary>Largest JSON kept inline, in bytes as stored (ItemJsonConverter.StoredSize). 0 turns offload off.</summary>
     public int InlineMaxBytes { get; init; } = 65536;
 
+    /// <summary>Whether a Dapr Binary Store is named (DAPRMQ_BLOB_STORE_NAME). Without one InlineMaxBytes is 0, and nothing can be streamed in.</summary>
+    public bool BinaryStoreConfigured { get; init; } = true;
+
     /// <summary>Largest payload a buffered call returns inline; a larger one gets a claim token.</summary>
     public int InlineDeliveryMaxBytes { get; init; } = 4 * 1024 * 1024;
 
@@ -273,6 +276,11 @@ public partial class PayloadStore(
 
     public async Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default)
     {
+        if (!config.BinaryStoreConfigured)
+        {
+            throw new ObjectStoreNotConfiguredException();
+        }
+
         var mediaType = NormalizeContentType(contentType);
         var isJson = mediaType == JsonContentType;
 

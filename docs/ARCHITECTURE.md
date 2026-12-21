@@ -318,6 +318,9 @@ A null `ExpiryAt` (items planted by tests) never expires.
 
 ## Large payloads
 
+The Binary Store is optional: with no `DAPRMQ_BLOB_STORE_NAME`, the default, every payload stays inline and `enqueue-stream` is refused with
+`501` ([adding one](BINARY_STORE.md)). The rest of this section describes a deployment that has one.
+
 One storage rule, and the consumer's call decides how a payload comes back ([proposal](../proposals/open/large-payload-offload.md),
 [API reference](API_REFERENCE.md#large-payloads)).
 

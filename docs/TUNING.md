@@ -9,7 +9,7 @@ change it. It is for anyone who installs and runs DaprMQ with the [Helm chart](.
 
 | What you see or need | What to do | Default |
 |---|---|---|
-| Enqueuing items over 64 KiB fails, because your installation doesn't have a Binary Store | Either deploy a Binary Store, or set [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) to `0` to run without one | `65536` (64 KiB) |
+| You want large items kept out of your state store, or need to send items over 13 MiB | Add a Binary Store and set `blobStore.storeName` to its name. See [Adding a Binary Store](BINARY_STORE.md) | `""` (no Binary Store) |
 | `413 PAYLOAD_TOO_LARGE` on enqueue or publish | Send smaller batches: the limit is on all the items in one call together. If you can't, set [`dapr.maxBodySize`](#daprmaxbodysize) to your largest call plus 3 MiB: `32Mi` allows 29 MiB | `16Mi` |
 | Consumers get a claim token and you want the payload itself | Set [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) to the size of your largest JSON item, up to `15728640` (15 MiB). `10485760` returns items of up to 10 MiB. Larger items, and payloads that aren't JSON, always come as a token | `4194304` (4 MiB) |
 | You need to stream payloads over 1 GiB | Set [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) to your largest payload: `5368709120` allows 5 GiB | `1073741824` (1 GiB) |
@@ -27,10 +27,10 @@ Sizes are in bytes, except `dapr.maxBodySize`. 1 MiB is `1048576`.
 
 ## How sizes work
 
-An item is stored in one of two places:
+By default, every item is stored **inline**: in the Dapr state store, with the queue.
 
-- **Inline**, in the Dapr state store with the queue. JSON of up to 64 KiB goes here.
-- **In the Binary Store.** Anything larger goes here, and the queue keeps only a reference. This is called *offload*.
+If you [add a Binary Store](BINARY_STORE.md), only JSON of up to 64 KiB is stored inline. Anything larger goes to the Binary Store, and
+the queue keeps only a reference. This is called *offload*.
 
 A queue keeps its inline items in groups called *segments*. Enqueuing or dequeuing an item saves its whole segment again.
 
@@ -46,11 +46,13 @@ be 10 to 20% larger than the text you send.
 |---|---|---|
 | `dapr.maxBodySize` | `16Mi` | The largest request or save the sidecars accept |
 | `segmentMaxBytes` | `2097152` (2 MiB) | How much inline data a segment holds |
-| `blobStore.inlineMaxBytes` | `65536` (64 KiB) | The largest JSON item stored inline |
+| `blobStore.storeName` | `""` (none) | The Binary Store to use for large items |
+| `blobStore.inlineMaxBytes` | `65536` (64 KiB) | The largest JSON item stored inline, when there is a Binary Store |
 | `blobStore.inlineDeliveryMaxBytes` | `4194304` (4 MiB) | The largest payload returned directly to a consumer |
 | `blobStore.objectMaxBytes` | `1073741824` (1 GiB) | The largest payload `enqueue-stream` accepts |
 
-`dapr.maxBodySize` takes a Kubernetes size, such as `64Mi`. The others are plain numbers of bytes.
+`dapr.maxBodySize` takes a Kubernetes size, such as `64Mi`. The other sizes are plain numbers of bytes. The `blobStore` values have
+no effect until `blobStore.storeName` is set.
 
 ### `dapr.maxBodySize`
 
@@ -61,20 +63,20 @@ batch, the limit applies to all its items added together, not to each one:
 largest call = dapr.maxBodySize - segmentMaxBytes - 1 MiB
 ```
 
-That is 13 MiB by default. With offload turned off, for example:
+That is 13 MiB by default. Without a Binary Store, for example:
 
 | One call with | Total | Result |
 |---|---|---|
 | 1 item of 10 MiB | 10 MiB | Accepted |
 | 100 items of 100 KiB | about 10 MiB | Accepted |
 | 100 items of 200 KiB | about 20 MiB | Refused: send it as two batches of 50 |
-| 1 item of 15 MiB | 15 MiB | Refused: raise `dapr.maxBodySize`, or use offload |
+| 1 item of 15 MiB | 15 MiB | Refused: raise `dapr.maxBodySize`, or add a Binary Store |
 
 A call over the limit is refused with `413 PAYLOAD_TOO_LARGE`, and none of its items are stored. Items in the Binary Store don't
 count towards the total.
 
 **Raise it when** your calls are refused with that error and you can't use smaller batches. This is most
-likely with offload turned off, because every item is then inline.
+likely without a Binary Store, because every item is then inline.
 
 For example, `64Mi` allows calls of up to 61 MiB, single or batch:
 
@@ -86,7 +88,7 @@ helm upgrade <release> ./helm --reuse-values --set dapr.maxBodySize=64Mi
 [memory limits](#gateway-and-worker-resources) too.
 
 **It doesn't raise** the 16 MiB that the client SDKs accept in one message, so a larger inline item can't be received with
-`Consume`. Use offload for items that size.
+`Consume`. Add a Binary Store for items that size.
 
 **Don't lower it** below 11 MiB with the other values at their defaults, or DaprMQ won't start.
 
@@ -120,11 +122,11 @@ You can change it at any time. Existing segments stay readable.
 
 ### `blobStore.inlineMaxBytes`
 
-JSON items up to this size are stored inline. Larger ones go to the Binary Store.
+JSON items up to this size are stored inline. Larger ones go to the Binary Store. It has no effect without one: every item is then
+stored inline, whatever its size.
 
-**Set it to `0` when** your installation doesn't have a Binary Store and you don't plan to add one. Every item is then stored inline. Calls with more than 13 MiB of items in total are refused, and
-`enqueue-stream` and `dequeue-stream` don't work. See
-[Running without a Binary Store](../helm/README.md#running-without-a-binary-store).
+**Set it to `0` when** you want to stop using your Binary Store. Keep `blobStore.storeName` set, because items already in the store still
+have to be read. See [Turning it off again](BINARY_STORE.md#turning-it-off-again).
 
 **Raise it when** many of your items are a little over 64 KiB and you want to avoid a Binary Store upload and download for each. For
 example, `262144` (256 KiB) keeps items of up to 256 KiB with the queue. The cost is that more data goes through your state
@@ -171,6 +173,7 @@ anything bigger with `enqueue-stream`.
 DaprMQ checks these when it starts. If one is broken, the pods exit and their logs name the setting to change.
 
 - `dapr.maxBodySize` is at least `segmentMaxBytes` + 1 MiB + the larger of 8 MiB and `blobStore.inlineMaxBytes`.
+- If `blobStore.storeName` is set, `blobStore.signingKey` is at least 32 characters.
 - `blobStore.inlineDeliveryMaxBytes` is at least `blobStore.inlineMaxBytes`, and at most 15 MiB.
 
 Set these values through the chart only. It gives the sidecars, gateways and workers the same numbers, and they have to match.
@@ -181,7 +184,7 @@ Some state stores limit the size of a single value or of one transaction. Azure 
 Look up your store's limits, then:
 
 1. Set `segmentMaxBytes` well below the limit for one value. Leave room for each item's other details.
-2. Keep `blobStore.inlineMaxBytes` below it too, and keep offload on. A single item over `segmentMaxBytes` is still
+2. [Add a Binary Store](BINARY_STORE.md), and keep `blobStore.inlineMaxBytes` below the limit too. A single item over `segmentMaxBytes` is still
    stored as one value.
 3. Keep requests and dequeue batches small. DaprMQ saves each one as a single transaction, and one dequeue can move up to
    8 MiB of inline items. That figure can't be changed.
@@ -277,6 +280,8 @@ capacity to spare. **Turn on `separateDeployment` when** heavy use of the consol
 
 ## Binary Store clean-up
 
+These apply only if you have [added a Binary Store](BINARY_STORE.md).
+
 | Value | Default | Controls |
 |---|---|---|
 | `blobStore.reap.backstopSeconds` | `86400` (24 hours) | When a stored payload is deleted after its item is finished with |
@@ -314,8 +319,6 @@ Keep your values in a file, so that upgrades keep them:
 dapr:
   stateStoreName: statestore
   maxBodySize: "32Mi"
-blobStore:
-  inlineMaxBytes: 0
 worker:
   resources:
     requests: { cpu: 250m, memory: 512Mi }

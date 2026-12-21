@@ -6,7 +6,7 @@ namespace DaprMQ.ApiServer.Services;
 public class ObjectStoreConfig
 {
     /// <summary>
-    /// Name of the Dapr Binary Store component (DAPRMQ_BLOB_STORE_NAME). A deployment-wide key prefix,
+    /// Name of the Dapr Binary Store component (DAPRMQ_BLOB_STORE_NAME), or empty for none. A deployment-wide key prefix,
     /// if wanted, is set with the component's own <c>prefix</c> metadata.
     /// </summary>
     public required string StoreName { get; init; }

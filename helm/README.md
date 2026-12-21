@@ -192,10 +192,19 @@ For when to change the size, limit and capacity values, see the [tuning guide](.
 - The DaprMQ application **always exposes both ports** (8080 for HTTP, 8081 for gRPC) on all nodes
 - Health checks always use port 8080 (HTTP) regardless of the protocol setting
 
+### Large payloads (optional Binary Store)
+
+The chart doesn't install or assume a Binary Store. To add one, now or later, follow
+[Adding a Binary Store](../docs/BINARY_STORE.md).
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `blobStore.storeName` | Name of your Dapr Binary Store Component. Empty means there is none | `""` |
+| `blobStore.signingKey` | Key that signs claim tokens, at least 32 characters. Required with `storeName` | `""` |
+
 ### Running without a Binary Store
 
-Set `blobStore.inlineMaxBytes: 0` to keep every payload in the state store. `enqueue-stream` and `dequeue-stream` still need a
-Binary Store.
+This is the default. Every payload is kept in the state store, and `enqueue-stream` is refused with `501`.
 
 One request, and so one item, can then hold up to 13 MiB. That is what the Dapr sidecar accepts in one save
 (`dapr.maxBodySize`, default 16Mi) less 3 MiB for what is saved with it. A larger one is refused with

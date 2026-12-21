@@ -247,6 +247,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for optimization strategies.
 - **[Quick Start Guide](docs/QUICKSTART.md)** - Get running in minutes
 - **[API Reference](docs/API_REFERENCE.md)** - Complete method documentation
 - **[Architecture](docs/ARCHITECTURE.md)** - How it works under the hood
+- **[Adding a Binary Store](docs/BINARY_STORE.md)** - How to add object storage for large payloads to a Helm installation
 - **[Tuning guide](docs/TUNING.md)** - Helm values for limits, sizes and capacity, and when to change them
 - **[Client SDKs](docs/CLIENT_SDK.md)** - .NET, TypeScript, Python, Java and Go clients (`sdks/`), incl. the managed `SessionQueueConsumer`
 - **[Examples](examples/)** - Code samples and patterns
