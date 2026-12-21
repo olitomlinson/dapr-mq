@@ -7,21 +7,21 @@ change it. It is for anyone who installs and runs DaprMQ with the [Helm chart](.
 
 ## Find your problem
 
-| What you see or need | Default | What to do |
+| What you see or need | What to do | Default |
 |---|---|---|
-| You have no Binary Store | `65536` (64 KiB) | Set [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) to `0` |
-| `413 PAYLOAD_TOO_LARGE` on enqueue or publish | `16Mi` | Send fewer items per request. If you can't, set [`dapr.maxBodySize`](#daprmaxbodysize) to your largest request plus 3 MiB: `32Mi` allows 29 MiB |
-| Consumers get a claim token and you want the payload itself | `4194304` (4 MiB) | Set [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) to the size of your largest JSON item, up to `15728640` (15 MiB). `10485760` returns items of up to 10 MiB. Larger items, and payloads that aren't JSON, always come as a token |
-| You need to stream payloads over 1 GiB | `1073741824` (1 GiB) | Set [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) to your largest payload: `5368709120` allows 5 GiB |
-| Your state store can't hold a 2 MiB value | `2097152` (2 MiB) | Set [`segmentMaxBytes`](#segmentmaxbytes) to about half your store's limit: `524288` (512 KiB) for a 1 MiB limit. See [Match your state store](#match-your-state-store) |
-| Adding or taking single items of about 20 KB to 64 KB is slow | `2097152` (2 MiB) | Lower [`segmentMaxBytes`](#segmentmaxbytes) to `1048576` (1 MiB) |
-| Taking large batches of items over about 20 KB is slow, and your state store has slow round trips | `2097152` (2 MiB) | Try [`segmentMaxBytes`](#segmentmaxbytes) at `4194304` (4 MiB), and measure it. It can also make this slower |
-| Pods restarted with `OOMKilled` | `512Mi` for workers and gateways. The chart sets none for the sidecar | Double the [memory limit](#gateway-and-worker-resources) of the container that was killed: `worker.resources`, `gateway.resources`, or the sidecar's annotation |
-| Workers near their CPU limit, with many busy queues | `2` workers, autoscaling `false` | Add workers: raise [`worker.replicaCount`](#replicas) from `2` to `4`, or turn on [worker autoscaling](#worker-autoscaling) |
-| Gateways near their CPU limit | `3` | Raise [`gateway.replicaCount`](#replicas) from `3` to `5` |
-| One busy queue is slow, but the workers are not busy | None | No setting helps. Use batches, or [split the work](#scaling-wont-help-one-queue) across queues or sessions |
-| The first consumer is slow to start from zero | `1000` for both | Set [`operator.streamPollIntervalMs` and `operator.depthCacheTtlMs`](#consumer-autoscaling) to `250` |
-| Too few consumers run | None: you set it on the trigger | Lower `targetValue` on your [KEDA trigger](#consumer-autoscaling). Halving it doubles the consumers |
+| You have no Binary Store | Set [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) to `0` | `65536` (64 KiB) |
+| `413 PAYLOAD_TOO_LARGE` on enqueue or publish | Send fewer items per request. If you can't, set [`dapr.maxBodySize`](#daprmaxbodysize) to your largest request plus 3 MiB: `32Mi` allows 29 MiB | `16Mi` |
+| Consumers get a claim token and you want the payload itself | Set [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) to the size of your largest JSON item, up to `15728640` (15 MiB). `10485760` returns items of up to 10 MiB. Larger items, and payloads that aren't JSON, always come as a token | `4194304` (4 MiB) |
+| You need to stream payloads over 1 GiB | Set [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) to your largest payload: `5368709120` allows 5 GiB | `1073741824` (1 GiB) |
+| Your state store can't hold a 2 MiB value | Set [`segmentMaxBytes`](#segmentmaxbytes) to about half your store's limit: `524288` (512 KiB) for a 1 MiB limit. See [Match your state store](#match-your-state-store) | `2097152` (2 MiB) |
+| Adding or taking single items of about 20 KB to 64 KB is slow | Lower [`segmentMaxBytes`](#segmentmaxbytes) to `1048576` (1 MiB) | `2097152` (2 MiB) |
+| Taking large batches of items over about 20 KB is slow, and your state store has slow round trips | Try [`segmentMaxBytes`](#segmentmaxbytes) at `4194304` (4 MiB), and measure it. It can also make this slower | `2097152` (2 MiB) |
+| Pods restarted with `OOMKilled` | Double the [memory limit](#gateway-and-worker-resources) of the container that was killed: `worker.resources`, `gateway.resources`, or the sidecar's annotation | `512Mi` for workers and gateways. The chart sets none for the sidecar |
+| Workers near their CPU limit, with many busy queues | Add workers: raise [`worker.replicaCount`](#replicas) from `2` to `4`, or turn on [worker autoscaling](#worker-autoscaling) | `2` workers, autoscaling `false` |
+| Gateways near their CPU limit | Raise [`gateway.replicaCount`](#replicas) from `3` to `5` | `3` |
+| One busy queue is slow, but the workers are not busy | No setting helps. Use batches, or [split the work](#scaling-wont-help-one-queue) across queues or sessions | None |
+| The first consumer is slow to start from zero | Set [`operator.streamPollIntervalMs` and `operator.depthCacheTtlMs`](#consumer-autoscaling) to `250` | `1000` for both |
+| Too few consumers run | Lower `targetValue` on your [KEDA trigger](#consumer-autoscaling). Halving it doubles the consumers | None: you set it on the trigger |
 
 Sizes are in bytes, except `dapr.maxBodySize`. 1 MiB is `1048576`.
 
