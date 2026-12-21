@@ -342,6 +342,22 @@ One storage rule, and the consumer's call decides how a payload comes back ([pro
   a blob whose item never commits is still deleted. Settlement (acknowledge, plain dequeue) reschedules it for
   `BlobReapConfig`'s delay (24 hours, at least the token lifetime), replacing the first reminder. `BlobReaperActor` holds
   one reminder per blob.
+- **Transport limits.** Everything an actor saves or returns crosses a sidecar, which accepts bodies up to
+  `dapr.io/max-body-size` (Helm `dapr.maxBodySize`, 16 MiB), and the SDKs receive up to 16 MiB. Sizes are measured as
+  stored: `ItemJson` is a JSON string inside actor state, so its quotes are escaped (`ItemJsonConverter` writes only the
+  escaping JSON needs). One save or call moves at most `TurnInlineMaxBytes` (8 MiB) of inline items, whether dequeued,
+  locked, restored from lapsed locks, dead-lettered or delivered from a schedule. Restoring more lapsed locks than that
+  takes several saves in the same turn, newest items first so that each batch goes in front of the last.
+
+  | Largest | Made of | Size |
+  |---|---|---|
+  | Save | one full segment (100 × 64 KiB) + 8 MiB moved + 1 MiB for other fields | 15.25 MiB |
+  | Actor response | 8 MiB of inline items + 1 MiB | 9 MiB |
+  | Delivery to a client | 12 MiB batch budget + 1 MiB | 13 MiB |
+
+  The API server refuses to start when `DAPRMQ_INLINE_MAX_BYTES` or `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` makes one of these
+  too large. Two cases aren't bounded: an enqueue or publish request whose inline items total more than about 8 MiB can
+  fail and should be split, and with offload off (`DAPRMQ_INLINE_MAX_BYTES=0`) inline items have no size limit.
 - **Topic publish.** A large published payload is uploaded once, under the `topic_{topicId}` prefix, and its
   `BlobRef` is marked `Shared`: every subscriber's copy references the one blob. Settling a copy doesn't reschedule a
   shared blob's deletion, so it is deleted only at the message's expiry plus 24 hours, as scheduled before the upload.

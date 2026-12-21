@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 namespace DaprMQ.Interfaces;
 
 /// <summary>
@@ -19,6 +20,7 @@ public record EnqueueItem
     /// <summary>
     /// The item to enqueue (as JSON string).
     /// </summary>
+    [JsonConverter(typeof(ItemJsonConverter))]
     public string ItemJson { get; init; } = string.Empty;
 
     /// <summary>
@@ -285,6 +287,7 @@ public record DequeueItem
     /// <summary>
     /// The item (as JSON string).
     /// </summary>
+    [JsonConverter(typeof(ItemJsonConverter))]
     public required string ItemJson { get; init; }
 
     /// <summary>
@@ -367,6 +370,7 @@ public record DequeueLockedItem
     /// <summary>
     /// The item (as JSON string).
     /// </summary>
+    [JsonConverter(typeof(ItemJsonConverter))]
     public required string ItemJson { get; init; }
 
     /// <summary>

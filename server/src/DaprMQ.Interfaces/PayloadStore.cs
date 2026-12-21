@@ -5,9 +5,9 @@ using Microsoft.Extensions.Logging;
 namespace DaprMQ.Interfaces;
 
 /// <summary>Storage rule of large-payload-offload.md: JSON over InlineMaxBytes goes to the Binary Store.</summary>
-public class PayloadStoreConfig
+public partial class PayloadStoreConfig
 {
-    /// <summary>Largest JSON, in UTF-8 bytes, kept inline. 0 turns offload off.</summary>
+    /// <summary>Largest JSON kept inline, in bytes as stored (ItemJsonConverter.StoredSize). 0 turns offload off.</summary>
     public int InlineMaxBytes { get; init; } = 65536;
 
     /// <summary>Largest payload a buffered call returns inline; a larger one gets a claim token.</summary>
@@ -18,6 +18,74 @@ public class PayloadStoreConfig
     /// under the 16 MiB sidecar and SDK limits. It always returns at least one item.
     /// </summary>
     public int BatchBudgetBytes { get; init; } = 12 * 1024 * 1024;
+
+    /// <summary>
+    /// Inline item bytes, as stored, that one save or actor call moves: returned or locked by a dequeue, restored
+    /// from lapsed locks, dead-lettered on expiry, or delivered from a schedule. A turn's save can also
+    /// rewrite one full segment, so this plus SegmentItems x InlineMaxBytes must fit the sidecar's body
+    /// limit (see Validate). At least one item always moves.
+    /// </summary>
+    public int TurnInlineMaxBytes { get; init; } = 8 * 1024 * 1024;
+
+    /// <summary>Items in one queue segment.</summary>
+    public const int SegmentItems = 100;
+
+    /// <summary>Room for everything besides payloads in one save or response: up to 1,000 items' own fields, and metadata.</summary>
+    public const int EnvelopeBytes = 1024 * 1024;
+
+    /// <summary>What every SDK accepts in one gRPC message (MaxReceiveMessageBytes).</summary>
+    public const long SdkReceiveMaxBytes = 16L * 1024 * 1024;
+
+    /// <summary>An item's bytes against TurnInlineMaxBytes. An offloaded item's are not in the actor.</summary>
+    public static int InlineSize(string itemJson) => itemJson.Length == 0 ? 0 : ItemJsonConverter.StoredSize(itemJson);
+
+    /// <summary>
+    /// Throws unless the largest save, actor response and delivery these settings allow fit the sidecar's
+    /// body limit and the SDKs' receive limit. With offload off (InlineMaxBytes 0) inline items have no
+    /// size limit, so nothing bounds a segment and only the other rules are checked.
+    /// </summary>
+    public void Validate(long daprMaxBodyBytes)
+    {
+        if (InlineDeliveryMaxBytes < InlineMaxBytes)
+        {
+            throw new InvalidOperationException(
+                "DAPRMQ_INLINE_DELIVERY_MAX_BYTES must be at least DAPRMQ_INLINE_MAX_BYTES: a payload stored inline is always returned inline.");
+        }
+
+        var largestSave = (long)SegmentItems * InlineMaxBytes + TurnInlineMaxBytes + EnvelopeBytes;
+        if (largestSave > daprMaxBodyBytes)
+        {
+            throw new InvalidOperationException(
+                $"DAPRMQ_INLINE_MAX_BYTES ({InlineMaxBytes}) allows an actor to save {largestSave} bytes at once, over the sidecar's " +
+                $"limit of {daprMaxBodyBytes} (DAPRMQ_DAPR_MAX_BODY_SIZE, which must match dapr.io/max-body-size). Lower the first or raise both others.");
+        }
+
+        var largestDelivery = (long)Math.Max(InlineDeliveryMaxBytes, BatchBudgetBytes) + EnvelopeBytes;
+        if (largestDelivery > SdkReceiveMaxBytes)
+        {
+            throw new InvalidOperationException(
+                $"DAPRMQ_INLINE_DELIVERY_MAX_BYTES ({InlineDeliveryMaxBytes}) allows a delivery of {largestDelivery} bytes, over the {SdkReceiveMaxBytes} the SDKs receive.");
+        }
+    }
+
+    /// <summary>Reads a byte count written as a Kubernetes quantity, the form dapr.io/max-body-size takes: 16Mi, 16M or 16777216.</summary>
+    public static long ParseSize(string value)
+    {
+        var match = SizePattern().Match(value);
+        if (!match.Success || !long.TryParse(match.Groups[1].Value, out var number))
+        {
+            throw new InvalidOperationException($"'{value}' is not a size such as 16Mi");
+        }
+        return checked(number * match.Groups[2].Value switch
+        {
+            "Ki" => 1L << 10, "Mi" => 1L << 20, "Gi" => 1L << 30,
+            "k" => 1_000L, "M" => 1_000_000L, "G" => 1_000_000_000L,
+            _ => 1L
+        });
+    }
+
+    [GeneratedRegex("^([0-9]+)(Ki|Mi|Gi|k|M|G)?$")]
+    private static partial Regex SizePattern();
 
     /// <summary>Largest payload any enqueue accepts, in bytes.</summary>
     public long ObjectMaxBytes { get; init; } = 1024L * 1024 * 1024;
@@ -135,7 +203,7 @@ public partial class PayloadStore(
         }
 
         var large = Enumerable.Range(0, result.Count)
-            .Where(i => result[i].Blob == null && Encoding.UTF8.GetByteCount(result[i].ItemJson) > config.InlineMaxBytes)
+            .Where(i => result[i].Blob == null && ItemJsonConverter.StoredSize(result[i].ItemJson) > config.InlineMaxBytes)
             .ToList();
         if (large.Count == 0)
         {
@@ -198,9 +266,12 @@ public partial class PayloadStore(
             {
                 throw new InvalidPayloadException("The body is not valid JSON", ex);
             }
-            if (config.InlineMaxBytes > 0 && prefixLength <= config.InlineMaxBytes)
+            // Escaping only adds bytes, so a payload already over the limit needn't be measured.
+            if (config.InlineMaxBytes > 0 && prefixLength <= config.InlineMaxBytes
+                && Encoding.UTF8.GetString(prefix, 0, prefixLength) is var json
+                && ItemJsonConverter.StoredSize(json) <= config.InlineMaxBytes)
             {
-                return new StoredPayload(Encoding.UTF8.GetString(prefix, 0, prefixLength), null);
+                return new StoredPayload(json, null);
             }
         }
 

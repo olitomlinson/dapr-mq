@@ -18,7 +18,8 @@ public partial class ScheduleActor
     }
 
     /// <summary>
-    /// Forwards up to 1,000 entries from fully passed seconds, oldest first, in one call to the target.
+    /// Forwards up to 1,000 entries and TurnInlineMaxBytes of inline payloads from fully passed seconds,
+    /// oldest first, in one call to the target.
     /// On success they are popped; on failure nothing is removed and the reminder backs off. A reminder
     /// that fires early delivers nothing and just re-arms, which keeps "no sooner than".
     /// </summary>
@@ -36,13 +37,20 @@ public partial class ScheduleActor
         double now = Now;
         var read = new List<(long Second, QueueMetadata Range, IReadOnlyList<ScheduledItem> Entries)>();
         int total = 0;
+        long inlineBytes = 0;
         await foreach (var (second, range) in SecondsAsync())
         {
-            if (second + 1 > now || total >= MaxEntriesPerDelivery)
+            if (second + 1 > now || total >= MaxEntriesPerDelivery || inlineBytes >= _payloadConfig.TurnInlineMaxBytes)
             {
                 break;
             }
-            var entries = await List(second).PeekHeadAsync(range, MaxEntriesPerDelivery - total);
+            var entries = (await List(second).PeekHeadAsync(range, MaxEntriesPerDelivery - total))
+                .TakeWhile(e =>
+                {
+                    bool fits = inlineBytes < _payloadConfig.TurnInlineMaxBytes;
+                    inlineBytes += fits ? PayloadStoreConfig.InlineSize(e.Item?.ItemJson ?? string.Empty) : 0;
+                    return fits;
+                }).ToList();
             read.Add((second, range, entries));
             total += entries.Count;
         }

@@ -227,11 +227,8 @@ var payloadStoreConfig = new PayloadStoreConfig
     // The largest payload any enqueue accepts; enqueue-stream raises Kestrel's body limit to this.
     ObjectMaxBytes = builder.Configuration.GetValue("DAPRMQ_OBJECT_MAX_BYTES", 1024L * 1024 * 1024)
 };
-if (payloadStoreConfig.InlineDeliveryMaxBytes < payloadStoreConfig.InlineMaxBytes)
-{
-    throw new InvalidOperationException(
-        "DAPRMQ_INLINE_DELIVERY_MAX_BYTES must be at least DAPRMQ_INLINE_MAX_BYTES: a payload stored inline is always returned inline.");
-}
+// The sidecar's dapr.io/max-body-size, which the app can't read for itself: Helm sets both from dapr.maxBodySize.
+payloadStoreConfig.Validate(PayloadStoreConfig.ParseSize(builder.Configuration.GetValue("DAPRMQ_DAPR_MAX_BODY_SIZE", "16Mi")!));
 builder.Services.AddSingleton(payloadStoreConfig);
 builder.Services.AddSingleton<IPayloadStore, PayloadStore>();
 

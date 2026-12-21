@@ -44,7 +44,7 @@ public class PayloadStoreTests
     [Fact]
     public async Task Offload_AtTheLimit_StaysInline()
     {
-        var result = await Create().OffloadAsync("q", [Item(Limit)]);
+        var result = await Create().OffloadAsync("q", [new EnqueueItem { ItemJson = new string('1', Limit) }]);
 
         Assert.Null(result[0].Blob);
         Assert.Equal(Limit, result[0].ItemJson.Length);
@@ -313,5 +313,15 @@ public class PayloadStoreTests
         var stored = await Create().StoreStreamAsync("q", Bytes((int)ObjectCap), "application/octet-stream", null);
 
         Assert.Equal(ObjectCap, stored.Blob!.Size);
+    }
+
+    [Fact]
+    public async Task Offload_MeasuresTheSizeAsStored()
+    {
+        // Under the limit as sent, over it once its quotes are escaped inside the actor's state.
+        var json = "[" + string.Join(",", Enumerable.Repeat("\"a\"", 24)) + "]"; // 97 bytes
+
+        Assert.NotNull((await Create().OffloadAsync("q", [new EnqueueItem { ItemJson = json }]))[0].Blob);
+        Assert.NotNull((await Create().StoreStreamAsync("q", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), "application/json", null)).Blob);
     }
 }
