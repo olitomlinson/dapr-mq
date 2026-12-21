@@ -12,11 +12,18 @@ This guide is for the operator who runs the [Helm chart](../helm/README.md).
 |---|---|---|
 | Items over 64 KiB | Stored in the state store with the queue | Stored in the Binary Store. The queue keeps a reference |
 | Largest single item in a normal enqueue (buffered) | 13 MiB | About 28 MiB |
-| Largest batch in a normal enqueue (buffered), all items added together | 13 MiB | About 28 MiB, of which items of 64 KiB or less can make up 13 MiB |
+| Largest batch in a normal enqueue (buffered), all items added together | 13 MiB | About 28 MiB, if most of it is items over 64 KiB (see below) |
 | `enqueue-stream` (streamed, one item) | Refused with `501 BINARY_STORE_NOT_CONFIGURED` | Any content type, up to 1 GiB |
 
-For example, one call with 20 items of 1 MiB is refused without a Binary Store, and accepted with one. For anything over 28 MiB, use
-`enqueue-stream`.
+**Batches with a Binary Store have two limits.** The whole batch can be up to about 28 MiB. Within it, the items of 64 KiB or less are
+still stored inline, and those can add up to 13 MiB at most. For example:
+
+| One batch of | Total | Without a Binary Store | With one |
+|---|---|---|---|
+| 20 items of 1 MiB | 20 MiB | Refused | Accepted: every item goes to the Binary Store |
+| 300 items of 60 KiB | about 18 MiB | Refused | Refused: every item is stored inline, and they total more than 13 MiB. Send two smaller batches |
+
+For a single payload over 28 MiB, use `enqueue-stream`.
 
 Add one if you send large items often, need to send files or items over 13 MiB, or want to keep large data out of your state store.
 
