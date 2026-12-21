@@ -9,7 +9,7 @@ change it. It is for anyone who installs and runs DaprMQ with the [Helm chart](.
 
 | What you see or need | What to do | Default |
 |---|---|---|
-| You have no Binary Store | Set [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) to `0` | `65536` (64 KiB) |
+| Enqueuing items over 64 KiB fails, because your installation doesn't have a Binary Store | Either deploy a Binary Store, or set [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) to `0` to run without one | `65536` (64 KiB) |
 | `413 PAYLOAD_TOO_LARGE` on enqueue or publish | Send smaller batches: the limit is on all the items in one call together. If you can't, set [`dapr.maxBodySize`](#daprmaxbodysize) to your largest call plus 3 MiB: `32Mi` allows 29 MiB | `16Mi` |
 | Consumers get a claim token and you want the payload itself | Set [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) to the size of your largest JSON item, up to `15728640` (15 MiB). `10485760` returns items of up to 10 MiB. Larger items, and payloads that aren't JSON, always come as a token | `4194304` (4 MiB) |
 | You need to stream payloads over 1 GiB | Set [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) to your largest payload: `5368709120` allows 5 GiB | `1073741824` (1 GiB) |
@@ -122,7 +122,7 @@ You can change it at any time. Existing segments stay readable.
 
 JSON items up to this size are stored inline. Larger ones go to the Binary Store.
 
-**Set it to `0` when** you don't have a Binary Store. Every item is then stored inline. Calls with more than 13 MiB of items in total are refused, and
+**Set it to `0` when** your installation doesn't have a Binary Store and you don't plan to add one. Every item is then stored inline. Calls with more than 13 MiB of items in total are refused, and
 `enqueue-stream` and `dequeue-stream` don't work. See
 [Running without a Binary Store](../helm/README.md#running-without-a-binary-store).
 
