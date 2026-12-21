@@ -371,4 +371,22 @@ public class QueueActorBlobTests
         Assert.True((await actor.Dequeue(new DequeueRequest())).ExpiredMore);
         Assert.Single((await actor.Dequeue(new DequeueRequest())).Items);
     }
+
+    [Fact]
+    public async Task Enqueue_TailTooLargeToRewrite_IsRefusedAndStagesNothing()
+    {
+        var state = CreateMockStateManager();
+        var actor = await CreateActorAsync(state);
+        await EnqueueAsync(actor, Inline(12 * 1024 * 1024));
+        state.Invocations.Clear();
+
+        var result = await actor.Enqueue(new EnqueueRequest { Items = [Inline(5 * 1024 * 1024)] });
+
+        Assert.False(result.Success);
+        Assert.Equal("PAYLOAD_TOO_LARGE", result.ErrorCode);
+        Assert.Contains("dapr.maxBodySize", result.ErrorMessage);
+        state.Verify(m => m.SetStateAsync(It.IsAny<string>(), It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+        state.Verify(m => m.SaveStateAsync(It.IsAny<CancellationToken>()), Times.Never);
+        Assert.True((await actor.Enqueue(new EnqueueRequest { Items = [Inline(1024)] })).Success);
+    }
 }

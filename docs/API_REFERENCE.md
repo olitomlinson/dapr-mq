@@ -102,7 +102,15 @@ Large items need nothing from the producer: enqueue them like any other.
 
 Enqueue can return two extra statuses for a large item: `413` when it is larger than the call
 accepts (`enqueue-stream`: `DAPRMQ_OBJECT_MAX_BYTES`, default 1 GiB) or the Binary Store refuses an
-object that big, and `507` when the store is full (gRPC: `RESOURCE_EXHAUSTED` for both). An item's JSON is never
+object that big, and `507` when the store is full (gRPC: `RESOURCE_EXHAUSTED` for both).
+
+A request can also be refused with `413` and `errorCode: "PAYLOAD_TOO_LARGE"` because its items can't be
+saved together, or together with those already at the end of the queue (by default 16 MiB in all, not counting
+items stored in the Binary Store). Nothing is stored. The `message` gives the sizes and the ways to fix it:
+send fewer items per request, retry once consumers have taken the waiting items, or have the operator
+[raise the limit](../helm/README.md#running-without-a-binary-store).
+
+An item's JSON is never
 interpreted as a reference to stored data, whatever fields it has
 ([large-payload-offload.md](../proposals/open/large-payload-offload.md)).
 

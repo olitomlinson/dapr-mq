@@ -122,7 +122,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
             if (!result.Success)
             {
-                DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+                DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.ErrorMessage);
                 throw new RpcException(new Status(StatusCode.Internal, result.ErrorMessage ?? "Failed to enqueue items"));
             }
 
@@ -142,6 +142,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         {
             _logger.LogWarning(ex, $"Error enqueuing items to queue {request.QueueId}");
             throw DeliveryFailures.ToRpcException(ex);
+        }
+        catch (ActorModels.RequestTooLargeException ex)
+        {
+            _logger.LogWarning("Refused an enqueue to queue {QueueId}: {Reason}", request.QueueId, ex.Message);
+            throw new RpcException(new Status(StatusCode.ResourceExhausted, ex.Message));
         }
         catch (ActorModels.ObjectTooLargeException ex)
         {
@@ -180,7 +185,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
         if (!result.Success)
         {
-            DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+            DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.ErrorMessage);
             throw new RpcException(new Status(StatusCode.InvalidArgument, result.ErrorMessage ?? "Failed to schedule items"));
         }
 
@@ -250,7 +255,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
             if (!result.Success)
             {
-                DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+                DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.ErrorMessage);
                 throw new RpcException(new Status(
                     result.ErrorCode == "SCHEDULE_NOT_FOUND" ? StatusCode.NotFound : StatusCode.Internal,
                     result.ErrorMessage ?? "Failed to cancel"));
@@ -294,7 +299,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             } while (result.ExpiredMore);
 
             // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
-            DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.Message);
+            DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.Message);
 
             if (result.ErrorCode != null)
             {
@@ -407,7 +412,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             } while (result.ExpiredMore);
 
             // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
-            DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.Message);
+            DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.Message);
 
             if (result.ErrorCode != null)
             {

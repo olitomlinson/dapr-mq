@@ -1331,10 +1331,21 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     await StateManager.TryGetStateAsync<IdempotencyMarker>($"idem_{key}");
                 }
             }
+            var rewritten = new List<string>(); // items already in the tails this batch appends to
             foreach (var priority in request.Items.Select(i => i.Priority).Distinct())
             {
                 int tail = metadata.Queues.TryGetValue(priority, out var queueMeta) ? queueMeta.TailSegment : 0;
-                await StateManager.TryGetStateAsync<Queue<QueueSegmentItem>>($"queue_{priority}_seg_{tail}");
+                var segment = await StateManager.TryGetStateAsync<Queue<QueueSegmentItem>>($"queue_{priority}_seg_{tail}");
+                if (segment.HasValue && segment.Value.Count < MaxSegmentSize)
+                {
+                    rewritten.AddRange(segment.Value.Select(i => i.ItemJson));
+                }
+            }
+
+            if (SaveLimit.CheckAppend(_payloadConfig, request.Items, rewritten) is { } tooLarge)
+            {
+                Logger.LogWarning("Refused an enqueue of {Count} item(s) to {ActorId}: {Reason}", request.Items.Count, Id.GetId(), tooLarge);
+                return new EnqueueResponse { Success = false, ItemsEnqueued = 0, ErrorCode = SaveLimit.ErrorCode, ErrorMessage = tooLarge };
             }
 
             // Before anything is staged: a session the coordinator may not know about must have a
@@ -1805,7 +1816,15 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// </summary>
     private async Task SaveStateAndReapAsync()
     {
-        await StateManager.SaveStateAsync();
+        try
+        {
+            await StateManager.SaveStateAsync();
+        }
+        catch (Exception ex) when (SaveLimit.DescribeRefusedSave(_payloadConfig, ex) is { } refused)
+        {
+            Logger.LogError(ex, "{ActorId}: {Refused}", Id.GetId(), refused);
+            throw;
+        }
         if (_blobsToReap.Count == 0)
         {
             return;

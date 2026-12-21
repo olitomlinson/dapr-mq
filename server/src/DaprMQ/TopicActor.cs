@@ -685,6 +685,7 @@ public class TopicActor : Actor, ITopicActor, IRemindable
             else
             {
                 // Leave the cursor untouched for retry on a later tick.
+                Logger.LogWarning("Relay from {ActorId} to subscriber {SubscriberId} failed: {Error}", Id.GetId(), subscriberId, enqueueTasks[subscriberId].Result.ErrorMessage);
                 await RecordFailureAsync(subscriberId, now);
             }
         }

@@ -74,7 +74,7 @@ public class TopicController : ControllerBase
 
                 if (!scheduled.Success)
                 {
-                    DeliveryFailures.ThrowIfUnavailable(scheduled.ErrorCode, scheduled.ErrorMessage);
+                    DeliveryFailures.ThrowIfNotPerformed(scheduled.ErrorCode, scheduled.ErrorMessage);
                     return BadRequest(new ApiErrorResponse(scheduled.ErrorMessage ?? "Failed to schedule"));
                 }
 
@@ -101,6 +101,11 @@ public class TopicController : ControllerBase
         {
             _logger.LogWarning(ex, $"Error publishing to topic {topicId}");
             return new DeliveryFailureResult(ex);
+        }
+        catch (RequestTooLargeException ex)
+        {
+            _logger.LogWarning("Refused a publish to topic {TopicId}: {Reason}", topicId, ex.Message);
+            return StatusCode(413, new ApiErrorResponse(ex.Message, ErrorCode: SaveLimit.ErrorCode));
         }
         catch (ObjectTooLargeException ex)
         {

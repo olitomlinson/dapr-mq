@@ -171,3 +171,13 @@ func TestOpenPayloadReadsInlineJSONOrFetchesByToken(t *testing.T) {
 		t.Fatalf("token: opened %q, %v", opened, err)
 	}
 }
+
+func TestEnqueueMapsTooLargeWithTheServersAdvice(t *testing.T) {
+	transport := newSequence(respond(413, map[string]any{"message": "raise dapr.maxBodySize"}, nil))
+	_, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q", []EnqueueItem{{Item: 1}}, nil)
+
+	var e *Error
+	if !errors.As(err, &e) || e.Code != CodePayloadTooLarge || !strings.Contains(e.Message, "raise dapr.maxBodySize") {
+		t.Fatalf("got %v", err)
+	}
+}

@@ -27,6 +27,9 @@ public partial class PayloadStoreConfig
     /// </summary>
     public int TurnInlineMaxBytes { get; init; } = 8 * 1024 * 1024;
 
+    /// <summary>The largest body the sidecar accepts (dapr.io/max-body-size), so the most one actor turn can save.</summary>
+    public long DaprMaxBodyBytes { get; init; } = 16L * 1024 * 1024;
+
     /// <summary>Items in one queue segment.</summary>
     public const int SegmentItems = 100;
 
@@ -143,6 +146,9 @@ public interface IPayloadStore
     /// </summary>
     Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default);
 
+    /// <summary>Why these items can't be saved in one go, and what to change, or null if they can (SaveLimit).</summary>
+    string? CheckRequestSize(IReadOnlyList<EnqueueItem> items);
+
     /// <summary>Largest payload any enqueue accepts, in bytes.</summary>
     long ObjectMaxBytes { get; }
 
@@ -241,6 +247,8 @@ public partial class PayloadStore(
         }
         return result;
     }
+
+    public string? CheckRequestSize(IReadOnlyList<EnqueueItem> items) => SaveLimit.CheckRequest(config, items);
 
     public long ObjectMaxBytes => config.ObjectMaxBytes;
 

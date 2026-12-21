@@ -592,6 +592,8 @@ func genericError(resp *response) error {
 		code = CodeValidation
 	case http.StatusNotFound:
 		code = CodeNotFound
+	case http.StatusRequestEntityTooLarge:
+		code = CodePayloadTooLarge
 	}
 	return &Error{Code: code, Message: errorMessage(resp.status, resp.body), StatusCode: resp.status}
 }

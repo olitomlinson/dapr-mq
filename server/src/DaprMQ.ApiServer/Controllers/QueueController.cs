@@ -156,6 +156,11 @@ public partial class QueueController : ControllerBase
             _logger.LogWarning(ex, $"Error enqueuing items to queue {queueId}");
             return new DeliveryFailureResult(ex);
         }
+        catch (RequestTooLargeException ex)
+        {
+            _logger.LogWarning("Refused an enqueue to queue {QueueId}: {Reason}", queueId, ex.Message);
+            return StatusCode(413, new ApiErrorResponse(ex.Message, ErrorCode: SaveLimit.ErrorCode));
+        }
         catch (ObjectTooLargeException ex)
         {
             _logger.LogWarning(ex, "A payload for queue {QueueId} is larger than the object store accepts", queueId);
@@ -187,7 +192,7 @@ public partial class QueueController : ControllerBase
 
         if (!result.Success)
         {
-            DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+            DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.ErrorMessage);
             return BadRequest(new ApiErrorResponse(result.ErrorMessage ?? "Failed to enqueue items"));
         }
 
@@ -213,7 +218,7 @@ public partial class QueueController : ControllerBase
 
         if (!result.Success)
         {
-            DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+            DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.ErrorMessage);
             return BadRequest(new ApiErrorResponse(result.ErrorMessage ?? "Failed to schedule items"));
         }
 
@@ -271,7 +276,7 @@ public partial class QueueController : ControllerBase
             return new OkObjectResult(new ApiCancelScheduledResponse(true));
         }
 
-        DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.ErrorMessage);
+        DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.ErrorMessage);
         return result.ErrorCode == "SCHEDULE_NOT_FOUND"
             ? new NotFoundObjectResult(new ApiErrorResponse(result.ErrorMessage ?? "Scheduled item not found", ErrorCode: result.ErrorCode))
             : new ObjectResult(new ApiErrorResponse(result.ErrorMessage ?? "Failed to cancel", ErrorCode: result.ErrorCode)) { StatusCode = 500 };
@@ -436,7 +441,7 @@ public partial class QueueController : ControllerBase
         } while (result.ExpiredMore);
 
         // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
-        DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.Message);
+        DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.Message);
 
         // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired lease-id).
         if (result.ErrorCode == "SESSION_LEASE_EXPIRED")
@@ -481,7 +486,7 @@ public partial class QueueController : ControllerBase
         } while (result.ExpiredMore);
 
         // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
-        DeliveryFailures.ThrowIfUnavailable(result.ErrorCode, result.Message);
+        DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.Message);
 
         // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired lease-id).
         if (result.ErrorCode == "SESSION_LEASE_EXPIRED")

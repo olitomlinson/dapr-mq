@@ -136,6 +136,14 @@ class DaprMQClientTest {
     }
 
     @Test
+    void enqueueThrowsPayloadTooLargeWithTheServersAdviceOn413() {
+        server.respondWith(413, "{\"message\":\"raise dapr.maxBodySize\",\"success\":false,\"errorCode\":\"PAYLOAD_TOO_LARGE\"}");
+
+        var ex = assertThrows(com.daprmq.client.errors.PayloadTooLargeException.class, () -> client.enqueue("q", List.of(new EnqueueItem(1))));
+        assertEquals("raise dapr.maxBodySize", ex.getMessage());
+    }
+
+    @Test
     void cancelScheduledThrowsScheduleNotFoundOn404() {
         server.respondWith(404, "{\"message\":\"Scheduled item not found\",\"success\":false,\"errorCode\":\"SCHEDULE_NOT_FOUND\"}");
 

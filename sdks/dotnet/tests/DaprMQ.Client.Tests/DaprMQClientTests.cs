@@ -114,6 +114,17 @@ public class DaprMQClientTests
     }
 
     [Fact]
+    public async Task EnqueueAsync_413_ThrowsPayloadTooLargeExceptionWithTheServersAdvice()
+    {
+        var client = CreateClient(new FakeHttpMessageHandler(HttpStatusCode.RequestEntityTooLarge,
+            """{"message":"raise dapr.maxBodySize","success":false,"errorCode":"PAYLOAD_TOO_LARGE"}"""));
+
+        var ex = await Assert.ThrowsAsync<PayloadTooLargeException>(() => client.EnqueueAsync("q", [new EnqueueItemDto(new { })]));
+
+        Assert.Equal("raise dapr.maxBodySize", ex.Message);
+    }
+
+    [Fact]
     public async Task CancelScheduledAsync_404_ThrowsScheduleNotFoundException()
     {
         var handler = new FakeHttpMessageHandler(HttpStatusCode.NotFound,
