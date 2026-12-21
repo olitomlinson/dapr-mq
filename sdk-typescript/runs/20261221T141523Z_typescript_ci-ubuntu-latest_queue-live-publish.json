@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261221T141523Z_typescript_ci-ubuntu-latest_queue-live-publish",
+  "timestampUtc": "2026-12-21T14:15:23.976Z",
+  "sdk": {
+    "name": "typescript",
+    "version": "0.0.0-alpha.0",
+    "runtime": "Node 22.24.0"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "c7cfd4801dcc9cdc1d853c2b71bca1bbeeb478b6",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux 7.0.0-1024-azure",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 1,
+    "schedulerReplicas": 3,
+    "loadBalancer": false,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "pr",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-live-publish",
+    "key": "queue:50@10ms/active100+pub200ms~100ms",
+    "params": {
+      "messages": 50,
+      "settleMs": 10,
+      "maxActiveMessages": 100,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 200,
+      "publishJitterMs": 100,
+      "tailEvery": 0,
+      "tailMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 12.709428671000001,
+    "wallClockSeconds": 13.116997022000024,
+    "messagesPerSecond": 3.8118480865810405,
+    "idealSeconds": 9.81,
+    "efficiency": 0.7478845945872001,
+    "timeToFirstMessageSeconds": 0.20597381000002496,
+    "peakConcurrentHandlers": 3,
+    "deliveryLatencyMs": {
+      "count": 50,
+      "mean": 168.44,
+      "p50": 119,
+      "p95": 402,
+      "p99": 502,
+      "max": 502
+    },
+    "messagesHandled": 50,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 0
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        2,
+        5,
+        4,
+        4,
+        3,
+        5,
+        3,
+        5,
+        3,
+        3,
+        5,
+        3,
+        4,
+        1
+      ],
+      "busyHandlers": [
+        0.02,
+        0.05,
+        0.041,
+        0.041,
+        0.031,
+        0.051,
+        0.03,
+        0.051,
+        0.031,
+        0.031,
+        0.051,
+        0.031,
+        0.041,
+        0.01
+      ]
+    }
+  }
+}
