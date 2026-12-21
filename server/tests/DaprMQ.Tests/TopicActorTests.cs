@@ -84,7 +84,8 @@ public class TopicActorTests
         string actorId = "test-topic",
         Mock<IHttpSinkActorInvoker>? mockHttpSinkActorInvoker = null,
         ICatalogRegistrar? catalogRegistrar = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        PayloadStoreConfig? payloadConfig = null)
     {
         bool timerManagerProvided = mockTimerManager != null;
         mockTimerManager ??= new Mock<ActorTimerManager>();
@@ -103,7 +104,7 @@ public class TopicActorTests
         config ??= new TopicActorConfig();
 
         var actorHost = ActorHost.CreateForTest<TopicActor>(testOptions);
-        var actor = new TopicActor(actorHost, mockQueueActorInvoker.Object, mockHttpSinkActorInvoker.Object, config, catalogRegistrar ?? Mock.Of<ICatalogRegistrar>(), time ?? TimeProvider.System);
+        var actor = new TopicActor(actorHost, mockQueueActorInvoker.Object, mockHttpSinkActorInvoker.Object, config, catalogRegistrar ?? Mock.Of<ICatalogRegistrar>(), time ?? TimeProvider.System, payloadConfig);
 
         typeof(Actor).GetProperty("StateManager")?.SetValue(actor, mockStateManager.Object);
 
@@ -504,6 +505,33 @@ public class TopicActorTests
             Assert.Equal(1_800_003_600, e.Item.ExpiryAt);
             Assert.Equal(3600, e.Item.ExpiryTtlSeconds);
         });
+    }
+
+    [Theory]
+    [InlineData(new[] { 40, 40, 40 }, new[] { 2, 1 })] // stops before the item that would pass 100 bytes
+    [InlineData(new[] { 50, 50, 10 }, new[] { 2, 1 })] // exactly 100 fits
+    [InlineData(new[] { 10, 300, 10 }, new[] { 1, 1, 1 })] // an item over the cap goes alone, not never
+    public async Task RelayTick_StopsABatchAtTheByteCap_AndSendsTheRestNextTick(int[] sizes, int[] expectedBatches)
+    {
+        var mockInvoker = new Mock<IQueueActorInvoker>();
+        var sent = new List<List<EnqueueItem>>();
+        mockInvoker.Setup(i => i.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
+                It.IsAny<ActorId>(), ActorMethodNames.Enqueue, It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((ActorId _, string _, EnqueueRequest r, CancellationToken _) => sent.Add(r.Items))
+            .ReturnsAsync(new EnqueueResponse { Success = true });
+        var actor = await CreateActorAsync(CreateMockStateManager([]), mockInvoker,
+            payloadConfig: new PayloadStoreConfig { TurnInlineMaxBytes = 100 });
+        await actor.Subscribe(new SubscribeRequest { SubscriberId = "a" });
+        var items = sizes.Select((size, i) => new EnqueueItem { ItemJson = new string((char)('1' + i), size) }).ToList();
+        await actor.Publish(new PublishRequest { Items = items });
+
+        for (int tick = 0; tick <= expectedBatches.Length; tick++)
+        {
+            await actor.ReceiveReminderAsync("relay", [], TimeSpan.Zero, TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Equal(expectedBatches, sent.Select(b => b.Count));
+        Assert.Equal(items.Select(i => i.ItemJson), sent.SelectMany(b => b).Select(i => i.ItemJson));
     }
 
     [Fact]

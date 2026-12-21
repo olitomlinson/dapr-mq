@@ -669,7 +669,9 @@ every published item.
 subscriber's next batch and enqueues them concurrently via `Task.WhenAll`, so one slow or
 unreachable subscriber cannot delay delivery to any other. A per-subscriber circuit breaker
 (exponential backoff, then blacklist after a sustained failure streak) keeps a permanently-broken
-subscriber from consuming relay resources; recovery is manual only, via `ResetCircuitBreaker`.
+subscriber from consuming relay resources; recovery is manual only, via `ResetCircuitBreaker`. A batch
+stops at 100 items or `TurnInlineMaxBytes` (8 MiB) of inline items, so one call stays under the sidecar's body
+limit; the rest goes on the next tick.
 
 **Cleanup**: a `reap-items` reminder deletes items once every subscriber's cursor has passed them;
 a per-generation `reap-generation-{id}` reminder deletes a superseded subscriber-set snapshot after
