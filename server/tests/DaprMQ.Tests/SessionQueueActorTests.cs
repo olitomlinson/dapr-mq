@@ -151,7 +151,9 @@ public class SessionQueueActorTests
             catalogRegistrar ?? Mock.Of<ICatalogRegistrar>(),
             reporter ?? Mock.Of<ISessionActivityReporter>(),
             sessionDirectoryConfig ?? new SessionDirectoryConfig(),
-            new ExpiryConfig());
+            new ExpiryConfig(),
+            // Room to set up, in one enqueue, more than one save may move.
+            new PayloadStoreConfig { DaprMaxBodyBytes = 64 * 1024 * 1024 });
 
         var stateManagerProperty = typeof(Actor).GetProperty("StateManager");
         stateManagerProperty?.SetValue(actor, mockStateManager.Object);

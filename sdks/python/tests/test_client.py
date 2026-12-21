@@ -11,6 +11,7 @@ from daprmq_client import (
     LockExpiredError,
     LockAcknowledgeResult,
     LockNotFoundError,
+    PayloadTooLargeError,
     NackResult,
     SessionActorUnavailableError,
     SessionLeaseExpiredError,
@@ -280,3 +281,10 @@ class TestConstructor:
     def test_requires_grpc_address_unless_grpc_stub_is_supplied(self) -> None:
         with pytest.raises(ValueError, match="grpc_address"):
             DaprMQClient(http_base_url="http://localhost:5000")
+
+
+async def test_enqueue_413_raises_payload_too_large_with_the_servers_advice() -> None:
+    client, _ = make_client(413, {"success": False, "message": "raise dapr.maxBodySize", "errorCode": "PAYLOAD_TOO_LARGE"})
+
+    with pytest.raises(PayloadTooLargeError, match="raise dapr.maxBodySize"):
+        await client.enqueue("q", [EnqueueItem(item={})])

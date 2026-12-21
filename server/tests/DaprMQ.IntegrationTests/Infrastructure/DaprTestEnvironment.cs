@@ -368,7 +368,7 @@ public class DaprTestEnvironment : IAsyncLifetime
             .. (withBlobStore ? new[] { "--resources-path", "/tmp/dapr-blobstore" } : []),
             "--config", "/tmp/dapr-components/config.yml",
             // As Helm sets it (dapr.maxBodySize): Dapr's 4Mi default rejects a QueueActor's segment save.
-            "--max-body-size", "16Mi",
+            "--max-body-size", extraApiServerEnvironment?.GetValueOrDefault("DAPRMQ_DAPR_MAX_BODY_SIZE") ?? "16Mi",
             "--log-level", "info",
         ];
         var daprSidecarBuilder = new ContainerBuilder()

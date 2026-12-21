@@ -24,6 +24,8 @@ public sealed class PassThroughPayloadStore : IPayloadStore
     public Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("No Binary Store is configured");
 
+    public string? CheckRequestSize(IReadOnlyList<EnqueueItem> items) => null;
+
     public long ObjectMaxBytes => 0;
 
     public Task<Stream> OpenAsync(BlobRef blob, CancellationToken cancellationToken = default) =>

@@ -104,6 +104,23 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
         // current second rather than one that may already have been delivered.
         var seconds = request.Items.Select(i => (long)Math.Floor(Math.Max(i.DeliverAt ?? now, now))).ToList();
 
+        // The segments this batch is appended to are rewritten with it.
+        var rewritten = new List<string>();
+        foreach (long second in seconds.Distinct())
+        {
+            if ((await HourMapAsync(second / 3600))?.GetValueOrDefault(second) is { } range
+                && await StateManager.TryGetStateAsync<Queue<ScheduledItem>>(List(second).SegmentKey(range.TailSegment)) is { HasValue: true } tail
+                && tail.Value.Count < SegmentSize)
+            {
+                rewritten.AddRange(tail.Value.Where(e => e.Item != null).Select(e => e.Item!.ItemJson));
+            }
+        }
+        if (SaveLimit.CheckAppend(_payloadConfig, request.Items.Select(i => i.Item).ToList(), rewritten) is { } tooLarge)
+        {
+            Logger.LogWarning("Refused to schedule {Count} item(s) on {ActorId}: {Reason}", request.Items.Count, Id.GetId(), tooLarge);
+            return ScheduleError(SaveLimit.ErrorCode, tooLarge);
+        }
+
         // Armed before anything is staged (Dapr saves whatever a method staged, even on an error return)
         // and before the save, so every committed item has a durable trigger. A reminder for a commit
         // that then fails just fires and finds nothing.

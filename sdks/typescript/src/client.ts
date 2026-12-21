@@ -1097,6 +1097,8 @@ export class DaprMQClient {
         return new ValidationError(message);
       case 404:
         return new ActorNotFoundError(message);
+      case 413:
+        return new PayloadTooLargeError(message);
       default:
         return new DaprMQError(message);
     }

@@ -88,6 +88,11 @@ public partial class QueueController
             _logger.LogWarning(ex, "Error stream-enqueuing to queue {QueueId}", queueId);
             return new DeliveryFailureResult(ex);
         }
+        catch (RequestTooLargeException ex)
+        {
+            _logger.LogWarning("Refused an enqueue to queue {QueueId}: {Reason}", queueId, ex.Message);
+            return StatusCode(413, new ApiErrorResponse(ex.Message, ErrorCode: SaveLimit.ErrorCode));
+        }
         catch (ObjectTooLargeException ex)
         {
             _logger.LogWarning(ex, "A streamed payload for queue {QueueId} is too large", queueId);

@@ -219,4 +219,19 @@ public partial class ScheduleActorTests
         Assert.Equal([3, 2], _enqueued.Select(r => r.Items.Count));
         Assert.Equal(["0", "1", "2", "3", "4"], Delivered.Select(d => d[..1]));
     }
+
+    [Fact]
+    public async Task Schedule_SegmentTooLargeToRewrite_IsRefusedAndSavesNothing()
+    {
+        var actor = await CreateActorAsync();
+        string Big(int mib) => $"\"{new string('a', mib * 1024 * 1024)}\"";
+        Assert.True((await actor.Schedule(Request(Item("", T0 + 5, itemJson: Big(12))))).Success);
+        var saves = _saves;
+
+        var result = await actor.Schedule(Request(Item("", T0 + 5, itemJson: Big(5))));
+
+        Assert.Equal((false, "PAYLOAD_TOO_LARGE"), (result.Success, result.ErrorCode));
+        Assert.Equal(saves, _saves);
+        Assert.True((await actor.Schedule(Request(Item("", T0 + 500, itemJson: Big(5))))).Success);
+    }
 }

@@ -6,6 +6,7 @@ import {
   InvalidLeaseIdError,
   LockExpiredError,
   LockNotFoundError,
+  PayloadTooLargeError,
   SessionActorUnavailableError,
   SessionLeaseExpiredError,
   SessionLockedError,
@@ -331,5 +332,13 @@ describe("DaprMQClient constructor", () => {
       grpcCredentials: grpc.credentials.createInsecure(),
     });
     client.close();
+  });
+
+  it("enqueue throws PayloadTooLargeError with the server's advice on 413", async () => {
+    const fake = fakeFetch(413, { message: "raise dapr.maxBodySize", success: false, errorCode: "PAYLOAD_TOO_LARGE" });
+    const error = await createClient(fake.fetch).enqueue("q", [{ item: {} }]).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PayloadTooLargeError);
+    expect((error as Error).message).toBe("raise dapr.maxBodySize");
   });
 });

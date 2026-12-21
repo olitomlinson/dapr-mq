@@ -123,4 +123,16 @@ public class TopicControllerOffloadTests
 
         Assert.Equal(status, StatusOf(await Controller().Publish("t", OneItem())));
     }
+
+    [Fact]
+    public async Task Publish_TooLargeToSave_Returns413WithTheReason()
+    {
+        _payloads.Setup(p => p.CheckRequestSize(It.IsAny<IReadOnlyList<EnqueueItem>>())).Returns("raise the limit");
+
+        var result = Assert.IsType<ObjectResult>(await Controller().Publish("t", OneItem()));
+
+        var error = Assert.IsType<ApiErrorResponse>(result.Value);
+        Assert.Equal((413, "raise the limit", "PAYLOAD_TOO_LARGE"), (result.StatusCode, error.Message, error.ErrorCode));
+        Assert.Null(_published);
+    }
 }

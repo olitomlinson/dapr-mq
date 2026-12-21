@@ -141,6 +141,10 @@ public partial class ScheduleActor
 
             var enqueued = await _queueInvoker.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
                 new ActorId(actorId[ScheduleActorIds.QueuePrefix.Length..]), nameof(IQueueActor.Enqueue), new EnqueueRequest { Items = items });
+            if (!enqueued.Success)
+            {
+                Logger.LogWarning("ScheduleActor {ActorId} delivery was refused: {Error}", Id.GetId(), enqueued.ErrorMessage);
+            }
             return enqueued.Success;
         }
         catch (Exception ex)
