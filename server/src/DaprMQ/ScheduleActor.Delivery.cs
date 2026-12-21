@@ -38,19 +38,25 @@ public partial class ScheduleActor
         var read = new List<(long Second, QueueMetadata Range, IReadOnlyList<ScheduledItem> Entries)>();
         int total = 0;
         long inlineBytes = 0;
+        bool full = false;
         await foreach (var (second, range) in SecondsAsync())
         {
-            if (second + 1 > now || total >= MaxEntriesPerDelivery || inlineBytes >= _payloadConfig.TurnInlineMaxBytes)
+            if (second + 1 > now || total >= MaxEntriesPerDelivery || full)
             {
                 break;
             }
             var entries = (await List(second).PeekHeadAsync(range, MaxEntriesPerDelivery - total))
                 .TakeWhile(e =>
                 {
-                    bool fits = inlineBytes < _payloadConfig.TurnInlineMaxBytes;
-                    inlineBytes += fits ? PayloadStoreConfig.InlineSize(e.Item?.ItemJson ?? string.Empty) : 0;
-                    return fits;
+                    int size = PayloadStoreConfig.InlineSize(e.Item?.ItemJson ?? string.Empty);
+                    full = inlineBytes > 0 && inlineBytes + size > _payloadConfig.TurnInlineMaxBytes;
+                    inlineBytes += full ? 0 : size;
+                    return !full;
                 }).ToList();
+            if (entries.Count == 0)
+            {
+                break;
+            }
             read.Add((second, range, entries));
             total += entries.Count;
         }

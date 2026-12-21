@@ -66,7 +66,9 @@ spec:
         - name: DAPRMQ_DAPR_MAX_BODY_SIZE
           value: {{ .Values.dapr.maxBodySize | quote }}
         - name: DAPRMQ_INLINE_MAX_BYTES
-          value: {{ .Values.blobStore.inlineMaxBytes | quote }}
+          value: {{ .Values.blobStore.inlineMaxBytes | int64 | quote }}
+        - name: DAPRMQ_SEGMENT_MAX_BYTES
+          value: {{ .Values.segmentMaxBytes | default 2097152 | int64 | quote }}
         - name: DAPRMQ_INLINE_DELIVERY_MAX_BYTES
           value: {{ .Values.blobStore.inlineDeliveryMaxBytes | int64 | quote }}
         - name: DAPRMQ_OBJECT_MAX_BYTES

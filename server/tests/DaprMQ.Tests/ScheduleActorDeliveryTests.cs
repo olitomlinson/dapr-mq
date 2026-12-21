@@ -209,29 +209,44 @@ public partial class ScheduleActorTests
     {
         var actor = await CreateActorAsync();
         string Big(int n) => $"\"{n}{new string('a', 3 * 1024 * 1024)}\"";
-        await actor.Schedule(Request(Enumerable.Range(0, 5).Select(n => Item("", T0 + 5 + n / 4, itemJson: Big(n))).ToArray()));
+        for (int n = 0; n < 5; n++)
+        {
+            Assert.True((await actor.Schedule(Request(Item("", T0 + 5 + n / 4, itemJson: Big(n))))).Success);
+        }
 
         AdvanceTo(T0 + 10);
         await Fire(actor);
-        Assert.Equal(2, Metadata!.Count);
+        Assert.Equal(3, Metadata!.Count);
+        await Fire(actor);
         await Fire(actor);
 
-        Assert.Equal([3, 2], _enqueued.Select(r => r.Items.Count));
+        // Each call stays within 8 MiB rather than stopping once past it.
+        Assert.Equal([2, 2, 1], _enqueued.Select(r => r.Items.Count));
         Assert.Equal(["0", "1", "2", "3", "4"], Delivered.Select(d => d[..1]));
     }
 
     [Fact]
-    public async Task Schedule_SegmentTooLargeToRewrite_IsRefusedAndSavesNothing()
+    public async Task Schedule_AfterALargeItemInTheSameSecond_IsAccepted_AndItsIdNamesTheNewSegment()
     {
         var actor = await CreateActorAsync();
         string Big(int mib) => $"\"{new string('a', mib * 1024 * 1024)}\"";
         Assert.True((await actor.Schedule(Request(Item("", T0 + 5, itemJson: Big(12))))).Success);
-        var saves = _saves;
 
         var result = await actor.Schedule(Request(Item("", T0 + 5, itemJson: Big(5))));
 
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.StartsWith($"{(long)T0 + 5}.1.", result.ScheduleIds![0]);
+    }
+
+    [Fact]
+    public async Task Schedule_ItemOverTheLimit_IsRefusedAndSavesNothing()
+    {
+        var actor = await CreateActorAsync();
+        var saves = _saves;
+
+        var result = await actor.Schedule(Request(Item("", T0 + 5, itemJson: $"\"{new string('a', 15 * 1024 * 1024)}\"")));
+
         Assert.Equal((false, "PAYLOAD_TOO_LARGE"), (result.Success, result.ErrorCode));
         Assert.Equal(saves, _saves);
-        Assert.True((await actor.Schedule(Request(Item("", T0 + 500, itemJson: Big(5))))).Success);
     }
 }

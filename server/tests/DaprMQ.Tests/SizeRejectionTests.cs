@@ -32,7 +32,7 @@ public class SizeRejectionTests
         var message = SaveLimit.CheckRequest(Config(), Items(300, 65_000))!;
 
         Assert.Contains("18.7 MiB", message);
-        Assert.Contains("16.0 MiB", message);
+        Assert.Contains("13.0 MiB", message);
         Assert.Contains("Nothing was stored", message);
         Assert.Contains("fewer items per request", message);
         Assert.Contains("dapr.maxBodySize", message);

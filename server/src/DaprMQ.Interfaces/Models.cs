@@ -459,25 +459,29 @@ public record DequeueLockedResponse
     /// </summary>
     public string? ErrorCode { get; init; }
 
-    // Legacy properties for backward compatibility (deprecated)
+    // Legacy properties for backward compatibility (deprecated). Not serialized: they would send the first item twice.
     /// <summary>
     /// [DEPRECATED] Use Items[0].ItemJson. The dequeued item (as JSON string), or null if queue is empty or locked.
     /// </summary>
+    [JsonIgnore]
     public string? ItemJson => Items.Count > 0 ? Items[0].ItemJson : null;
 
     /// <summary>
     /// [DEPRECATED] Use Items[0].Priority. Priority of the dequeued item (null if no item was dequeued).
     /// </summary>
+    [JsonIgnore]
     public int? Priority => Items.Count > 0 ? Items[0].Priority : null;
 
     /// <summary>
     /// [DEPRECATED] Use Items[0].LockId. Lock ID for acknowledgement (if locked).
     /// </summary>
+    [JsonIgnore]
     public string? LockId => Items.Count > 0 ? Items[0].LockId : null;
 
     /// <summary>
     /// [DEPRECATED] Use Items[0].LockExpiresAt. Unix timestamp when lock expires.
     /// </summary>
+    [JsonIgnore]
     public double? LockExpiresAt => Items.Count > 0 ? Items[0].LockExpiresAt : null;
 }
 

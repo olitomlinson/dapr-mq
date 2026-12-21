@@ -71,18 +71,99 @@ public class OffloadOffSizeRejectionTests(OffloadOffTestFixture fixture)
         Assert.Contains("DAPRMQ_INLINE_MAX_BYTES", message);
     }
 
+    /// <summary>
+    /// 300 items of 200 KB, 60 MB in all, are queued with nothing consuming, locked, left to lapse, and
+    /// drained in order: no save may depend on how much is queued.
+    /// </summary>
     [Fact]
-    public async Task QueueWhoseLastSegmentIsFull_RefusesMore_UntilItemsAreTaken()
+    public async Task QueueFarOverTheLimit_IsFilledLockedRestoredAndDrainedInOrder()
     {
-        var queueId = $"full-{Guid.NewGuid():N}";
-        Assert.Equal(HttpStatusCode.OK, (await SizeRejection.PostAsync(fixture.ApiClient, $"/queue/{queueId}/enqueue", SizeRejection.Item(9 * MiB))).StatusCode);
+        var queueId = $"deep-{Guid.NewGuid():N}";
+        var padding = new string('a', 200_000);
+        for (int batch = 0; batch < 6; batch++)
+        {
+            using var response = await SizeRejection.PostAsync(fixture.ApiClient, $"/queue/{queueId}/enqueue",
+                Enumerable.Range(batch * 50, 50).Select(n => $"\"{n:D3}{padding}\"").ToArray());
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"batch {batch} returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        }
 
-        var message = await SizeRejection.AssertRefusedAsync(
-            await SizeRejection.PostAsync(fixture.ApiClient, $"/queue/{queueId}/enqueue", SizeRejection.Item(9 * MiB)));
-        Assert.Contains("once consumers have taken", message);
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.NotEmpty(await TakeAsync(queueId, 40, lockSeconds: 3));
+        }
+        await Task.Delay(TimeSpan.FromSeconds(5));
 
-        Assert.Equal(HttpStatusCode.OK, await SizeRejection.DequeueAsync(fixture.ApiClient, queueId));
-        Assert.Equal(HttpStatusCode.OK, (await SizeRejection.PostAsync(fixture.ApiClient, $"/queue/{queueId}/enqueue", SizeRejection.Item(9 * MiB))).StatusCode);
+        var received = new List<int>();
+        while (await TakeAsync(queueId, 40) is { Count: > 0 } taken)
+        {
+            received.AddRange(taken);
+        }
+        Assert.Equal(Enumerable.Range(0, 300), received);
+    }
+
+    /// <summary>Items near the maximum: one save never has room for two, in the queue, on nack, or on lapse.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ItemsNearTheMaximum_AreQueuedReturnedAndDrainedInOrder(bool nack)
+    {
+        var queueId = $"large-{Guid.NewGuid():N}";
+        for (int n = 0; n < 3; n++)
+        {
+            using var response = await SizeRejection.PostAsync(fixture.ApiClient, $"/queue/{queueId}/enqueue", $"\"{n:D3}{new string('a', 12 * MiB)}\"");
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"item {n} returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        }
+
+        var lockIds = new List<string>();
+        for (int i = 0; i < 2; i++)
+        {
+            await TakeAsync(queueId, 1, lockSeconds: nack ? 60 : 4 + i, lockIds);
+        }
+        if (nack)
+        {
+            foreach (var lockId in lockIds)
+            {
+                using var response = await fixture.ApiClient.PostAsync($"/queue/{queueId}/nack",
+                    new StringContent($"{{\"lockId\":\"{lockId}\"}}", Encoding.UTF8, "application/json"));
+                Assert.True(response.IsSuccessStatusCode, $"nack returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+            }
+        }
+        else
+        {
+            await Task.Delay(TimeSpan.FromSeconds(7));
+        }
+
+        var received = new List<int>();
+        while (await TakeAsync(queueId, 1) is { Count: > 0 } taken)
+        {
+            received.AddRange(taken);
+        }
+        Assert.Equal([0, 1, 2], received);
+    }
+
+    /// <summary>Dequeues, with locks when lockSeconds is given, and returns each item's leading number.</summary>
+    private async Task<List<int>> TakeAsync(string queueId, int count, int? lockSeconds = null, List<string>? lockIds = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
+        request.Headers.Add("require-ack", lockSeconds == null ? "false" : "true");
+        request.Headers.Add("count", count.ToString());
+        if (lockSeconds is int seconds)
+        {
+            request.Headers.Add("ttl-seconds", seconds.ToString());
+            request.Headers.Add("allow-competing-consumers", "true");
+        }
+
+        using var response = await fixture.ApiClient.SendAsync(request);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            return [];
+        }
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"dequeue returned {(int)response.StatusCode}: {body[..Math.Min(500, body.Length)]}");
+        using var json = JsonDocument.Parse(body);
+        var items = json.RootElement.GetProperty("items").EnumerateArray().ToList();
+        lockIds?.AddRange(items.Select(i => i.GetProperty("lockId").GetString()!));
+        return items.Select(i => int.Parse(i.GetProperty("item").GetString()![..3])).ToList();
     }
 
     /// <summary>

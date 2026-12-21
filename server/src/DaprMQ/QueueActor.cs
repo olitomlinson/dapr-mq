@@ -71,6 +71,9 @@ public record QueueMetadata
     public int Count { get; init; }
     public int? HeadOffloadedSegment { get; init; }
     public int? TailOffloadedSegment { get; init; }
+
+    /// <summary>Inline item bytes in the tail segment, as stored. Null when unknown: the next append measures it.</summary>
+    public long? TailBytes { get; init; }
 }
 
 /// <summary>
@@ -990,7 +993,10 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// </summary>
     private async Task RestoreLapsedLocksAsync(List<LapsedLock> locks)
     {
-        var batches = InlineBatches(locks.OrderByDescending(l => l.Item.Sequence), l => l.Item.ItemJson);
+        // One priority per batch: moving a very large head item (MergeAtHeadAsync) saves partway through a
+        // restore, which must not commit another priority's half-staged one.
+        var batches = locks.GroupBy(l => l.Priority).OrderBy(g => g.Key)
+            .SelectMany(g => InlineBatches(g.OrderByDescending(l => l.Item.Sequence), l => l.Item.ItemJson)).ToList();
         for (int b = 0; b < batches.Count; b++)
         {
             if (b > 0)
@@ -998,11 +1004,11 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 await SaveStateAndReapAsync();
             }
 
+            await RestoreInOrderInternal(batches[b].Select(l => l.Item).ToList(), batches[b][0].Priority);
             foreach (var lapsed in batches[b])
             {
                 await StateManager.RemoveStateAsync($"{lapsed.LockId}-lock");
             }
-            await RestoreInOrderInternal(batches[b].Select(l => (l.Item, l.Priority)).ToList());
             var metadata = await GetMetadataAsync();
             await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - batches[b].Count) });
         }
@@ -1088,9 +1094,10 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     ///
     /// Segment numbers are free to go negative - every consumer of them is relative arithmetic, and the
     /// offload/load ranges always sit ahead of head, so a restored segment is never offload-eligible.
-    /// Staged only; the caller commits.
+    /// Staged for the caller to commit, but call it before staging anything else: moving a very large head
+    /// item takes a save of its own (see MergeAtHeadAsync).
     /// </summary>
-    private async Task RestoreInOrderInternal(List<(QueueSegmentItem Item, int Priority)> items)
+    private async Task RestoreInOrderInternal(IReadOnlyList<QueueSegmentItem> items, int priority)
     {
         if (items.Count == 0)
         {
@@ -1099,21 +1106,16 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
         var metadata = await GetMetadataAsync();
 
-        foreach (var group in items.GroupBy(i => i.Priority).OrderBy(g => g.Key))
+        // A drained priority has had its entry removed entirely, which is the usual case when a
+        // consumer had locked everything; the merge then restores into segment 0, keeping the
+        // restore in the live range. The batch arrives in whatever order the buckets were walked;
+        // the merge sorts it by Sequence, the order the items originally held.
+        metadata.Queues.TryGetValue(priority, out var queueMeta);
+        queueMeta = await Segments(priority).MergeAtHeadAsync(queueMeta, items, i => i.Sequence, SaveStateAndReapAsync);
+        metadata = metadata with
         {
-            int priority = group.Key;
-
-            // A drained priority has had its entry removed entirely, which is the usual case when a
-            // consumer had locked everything; the merge then restores into segment 0, keeping the
-            // restore in the live range. The batch arrives in whatever order the buckets were walked;
-            // the merge sorts it by Sequence, the order the items originally held.
-            metadata.Queues.TryGetValue(priority, out var queueMeta);
-            queueMeta = await Segments(priority).MergeAtHeadAsync(queueMeta, group.Select(i => i.Item).ToList(), i => i.Sequence);
-            metadata = metadata with
-            {
-                Queues = new Dictionary<int, QueueMetadata>(metadata.Queues) { [priority] = queueMeta }
-            };
-        }
+            Queues = new Dictionary<int, QueueMetadata>(metadata.Queues) { [priority] = queueMeta }
+        };
 
         await SetMetadataAsync(metadata);
     }
@@ -1336,7 +1338,10 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             {
                 int tail = metadata.Queues.TryGetValue(priority, out var queueMeta) ? queueMeta.TailSegment : 0;
                 var segment = await StateManager.TryGetStateAsync<Queue<QueueSegmentItem>>($"queue_{priority}_seg_{tail}");
-                if (segment.HasValue && segment.Value.Count < MaxSegmentSize)
+                // The smallest item is the likeliest to be added to the tail rather than to a new segment.
+                var smallest = request.Items.Where(i => i.Priority == priority).MinBy(i => i.ItemJson.Length)!;
+                if (segment.HasValue
+                    && await Segments(priority).NextSegmentAsync(queueMeta, new QueueSegmentItem { ItemJson = smallest.ItemJson, Sequence = 0 }) == tail)
                 {
                     rewritten.AddRange(segment.Value.Select(i => i.ItemJson));
                 }
@@ -1671,12 +1676,19 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
                     if (!metadata.Queues.TryGetValue(priority, out var queueMeta) || queueMeta.Count == 0) break;
 
-                    if (fits != null
-                        && (await Segments(priority).PeekHeadAsync(queueMeta, 1)).FirstOrDefault() is { } head
-                        && !IsExpired(head.ExpiryAt, expired.Now)
-                        && !fits(head))
+                    if ((await Segments(priority).PeekHeadAsync(queueMeta, 1)).FirstOrDefault() is { } head)
                     {
-                        return (new DequeueResponse { Locked = false, IsEmpty = true }, -1, null);
+                        if (IsExpired(head.ExpiryAt, expired.Now))
+                        {
+                            if (!expired.Fits(head))
+                            {
+                                return (new DequeueResponse { ExpiredMore = true }, -1, null);
+                            }
+                        }
+                        else if (fits != null && !fits(head))
+                        {
+                            return (new DequeueResponse { Locked = false, IsEmpty = true }, -1, null);
+                        }
                     }
 
                     var (segmentItem, newQueueMeta, desync) = await Segments(priority).PopHeadAsync(queueMeta);
@@ -1764,8 +1776,17 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         public List<(QueueSegmentItem Item, int Priority)> Items { get; } = new();
         private long _inline;
 
+        private bool _full;
+
         /// <summary>By count, or by inline bytes: they may all go to the dead-letter queue in one call.</summary>
-        public bool BudgetSpent => Items.Count >= budget || _inline >= inlineBudget;
+        public bool BudgetSpent => _full || Items.Count >= budget || _inline >= inlineBudget;
+
+        /// <summary>Whether another item stays within the inline budget; the first always does. Spends the budget if not.</summary>
+        public bool Fits(QueueSegmentItem item)
+        {
+            _full = Items.Count > 0 && _inline + PayloadStoreConfig.InlineSize(item.ItemJson) > inlineBudget;
+            return !_full;
+        }
 
         public void Add(QueueSegmentItem item, int priority)
         {
@@ -2804,7 +2825,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 };
             }
 
-            await RestoreInOrderInternal([(ReclaimedItem(lockData, deliveryCount), lockData.Priority)]);
+            await RestoreInOrderInternal([ReclaimedItem(lockData, deliveryCount)], lockData.Priority);
             await StateManager.RemoveStateAsync($"{lockId}-lock");
             await DeindexSessionLockAsync(lockId);
 
@@ -2859,7 +2880,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
     /// <summary>A priority's segmented list. Segments live at "queue_{priority}_seg_{n}" (see SegmentKey).</summary>
     private SegmentedQueue<QueueSegmentItem> Segments(int priority) =>
-        new(StateManager, $"queue_{priority}", MaxSegmentSize, Logger);
+        new(StateManager, $"queue_{priority}", MaxSegmentSize, Logger, _payloadConfig.SegmentMaxBytes,
+            i => PayloadStoreConfig.InlineSize(i.ItemJson));
 
     /// <summary>
     /// Offloads a priority's full segments beyond the buffer, and stages the updated range. Called after

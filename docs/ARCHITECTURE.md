@@ -56,7 +56,7 @@ Actor state is persisted in a Dapr state store component:
 
 ### State Schema
 
-Each actor uses a **segmented queue architecture** where priority queues are split into fixed-size segments (default: 100 items per segment):
+Each actor uses a **segmented queue architecture** where priority queues are split into segments. A segment closes at 100 items or `DAPRMQ_SEGMENT_MAX_BYTES` (2 MiB) of inline items, whichever comes first; an item over that has a segment to itself:
 
 **Segment Keys**: `queue_0_seg_0`, `queue_0_seg_1`, `queue_1_seg_0`, etc.
 **Value**: JSON array of strings (max 100 JSON items per segment)
@@ -118,7 +118,7 @@ Example state for actor "my-queue" with 250 items in priority 0:
 3. For each priority group, load metadata and get tail segment number
 4. For each item in group:
    - Load tail segment (e.g., `queue_0_seg_2`) from state store
-   - If segment is full (100 items), allocate new segment (increment tail pointer)
+   - If the segment has no room (100 items, or 2 MiB with this item), allocate new segment (increment tail pointer)
    - Append item to tail segment
 5. Update metadata (count, tail pointer) for each priority
 6. Save all segments and metadata atomically with single SaveStateAsync()
@@ -140,7 +140,7 @@ Example state for actor "my-queue" with 250 items in priority 0:
 
 ### Segment Offloading (v4.1+)
 
-**Segment Offloading** is a memory optimization that unloads "middle" full segments from the actor's in-memory cache while keeping them in the permanent state store. This reduces active memory footprint while maintaining FIFO guarantees and performance.
+**Segment Offloading** is a memory optimization that unloads "middle" closed segments from the actor's in-memory cache while keeping them in the permanent state store. This reduces active memory footprint while maintaining FIFO guarantees and performance.
 
 **Architecture:**
 
@@ -175,7 +175,7 @@ Memory Usage: ~250 items instead of ~4,950 items (95% reduction)
 **When Segments Are Offloaded:**
 
 A segment is eligible for offload when:
-1. Segment is full (100 items)
+1. Segment is closed (any segment but the tail is)
 2. `segment_num > head_segment + buffer_segments`
 3. `segment_num < tail_segment`
 
@@ -347,21 +347,24 @@ One storage rule, and the consumer's call decides how a payload comes back ([pro
   stored: `ItemJson` is a JSON string inside actor state, so its quotes are escaped (`ItemJsonConverter` writes only the
   escaping JSON needs). One save or call moves at most `TurnInlineMaxBytes` (8 MiB) of inline items, whether dequeued,
   locked, restored from lapsed locks, dead-lettered or delivered from a schedule. Restoring more lapsed locks than that
-  takes several saves in the same turn, newest items first so that each batch goes in front of the last.
+  takes several saves in the same turn, newest items first so that each batch goes in front of the last. Returning an
+  item behind a very large head item (over a segment's limit) also takes an extra save: the head item is first copied to
+  the lower segment it moves to, which nothing refers to until the final save (`SegmentedQueue.MergeAtHeadAsync`).
 
   | Largest | Made of | Size |
   |---|---|---|
-  | Save | one full segment (100 × 64 KiB) + 8 MiB moved + 1 MiB for other fields | 15.25 MiB |
-  | Actor response | 8 MiB of inline items + 1 MiB | 9 MiB |
+  | Save on enqueue | a 13 MiB request + one segment + 1 MiB for other fields | 16 MiB |
+  | Save on any other turn | 8 MiB moved, or one larger item, + one segment + 1 MiB | 11 MiB, or 16 MiB for a 13 MiB item |
+  | Actor response | 8 MiB of inline items, or one larger item, + 1 MiB | 9 MiB, or 14 MiB |
   | Delivery to a client | 12 MiB batch budget + 1 MiB | 13 MiB |
 
-  The API server refuses to start when `DAPRMQ_INLINE_MAX_BYTES` or `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` makes one of these
+  The API server refuses to start when `DAPRMQ_SEGMENT_MAX_BYTES`, `DAPRMQ_INLINE_MAX_BYTES` or `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` makes one of these
   too large. What a caller sends isn't bounded by these, so it is checked: an enqueue, publish or schedule whose inline
-  items, plus the segment they are appended to, can't be saved together is refused before anything is stored (`SaveLimit`),
-  with 413 `PAYLOAD_TOO_LARGE` and a message, also logged, saying why and what to change. With offload off
-  (`DAPRMQ_INLINE_MAX_BYTES=0`) items have no size limit of their own, so large ones reach this sooner, and operations
-  other than an enqueue can too: restoring a lapsed lock into an already large segment, for example. The sidecar refuses
-  those saves and the worker logs the same guidance. See
+  items are over 13 MiB (`PayloadStoreConfig.RequestMaxBytes`) is refused before anything is stored (`SaveLimit`), with
+  413 `PAYLOAD_TOO_LARGE` and a message, also logged, saying why and what to change. That leaves room for the segment
+  rewritten with it, so the answer doesn't depend on what is queued. A request over many priorities or delivery times
+  rewrites a segment for each, so those are measured too. An item accepted can always be locked, returned
+  and delivered, with offload off (`DAPRMQ_INLINE_MAX_BYTES=0`) as well. See
   [Running without a Binary Store](../helm/README.md#running-without-a-binary-store).
 - **Topic publish.** A large published payload is uploaded once, under the `topic_{topicId}` prefix, and its
   `BlobRef` is marked `Shared`: every subscriber's copy references the one blob. Settling a copy doesn't reschedule a
@@ -790,7 +793,7 @@ metadata:
 ## Limitations
 
 - **Not a Full Message Broker**: No content-based routing or topic exchanges - fan-out is one topic to N subscriber queues (see [Topics](#topics-pubsub)); dead-letter queues are supported via `DeadLetter`
-- **Segmented Storage**: Max 100 items per segment (hardcoded in MaxSegmentSize constant)
+- **Segmented Storage**: Max 100 items per segment (hardcoded in MaxSegmentSize constant), or 2 MiB (`DAPRMQ_SEGMENT_MAX_BYTES`)
 - **Memory Optimization**: With offloading enabled (v4.1+), only head, buffer, and tail segments kept in memory
 - **Priority-Based Ordering**: Items are FIFO within each priority level (0 = highest priority)
 - **Lazy Expiry**: Expired messages are removed only when a dequeue reaches them, so they count towards queue depth until then
