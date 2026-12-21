@@ -160,6 +160,8 @@ helm install daprmq-app2 ./helm \
 
 ## Configuration
 
+For when to change the size, limit and capacity values, see the [tuning guide](../docs/TUNING.md).
+
 ### Global Settings
 
 | Parameter | Description | Default |

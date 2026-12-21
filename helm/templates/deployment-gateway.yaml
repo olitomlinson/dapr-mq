@@ -76,9 +76,9 @@ spec:
         - name: DAPRMQ_OBJECT_CLAIM_SIGNING_KEY
           value: {{ .Values.blobStore.signingKey | quote }}
         - name: DAPRMQ_BLOB_REAP_BACKSTOP_SECONDS
-          value: {{ .Values.blobStore.reap.backstopSeconds | quote }}
+          value: {{ .Values.blobStore.reap.backstopSeconds | int64 | quote }}
         - name: DAPRMQ_BLOB_REAP_POST_DOWNLOAD_SECONDS
-          value: {{ .Values.blobStore.reap.postDownloadSeconds | quote }}
+          value: {{ .Values.blobStore.reap.postDownloadSeconds | int64 | quote }}
         livenessProbe:
           {{- toYaml .Values.gateway.livenessProbe | nindent 10 }}
         readinessProbe:

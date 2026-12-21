@@ -116,7 +116,7 @@ Console env, on whichever pods serve it
 - name: CONSOLE_ENABLED
   value: "true"
 - name: CONSOLE_CACHE_TTL_MS
-  value: {{ .Values.console.cacheTtlMs | quote }}
+  value: {{ .Values.console.cacheTtlMs | int64 | quote }}
 - name: CONSOLE_MAX_WORKER_CALLS
   value: {{ .Values.console.maxWorkerCalls | quote }}
 - name: SCALING_SAMPLE_INTERVAL_MS

@@ -247,6 +247,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for optimization strategies.
 - **[Quick Start Guide](docs/QUICKSTART.md)** - Get running in minutes
 - **[API Reference](docs/API_REFERENCE.md)** - Complete method documentation
 - **[Architecture](docs/ARCHITECTURE.md)** - How it works under the hood
+- **[Tuning guide](docs/TUNING.md)** - Helm values for limits, sizes and capacity, and when to change them
 - **[Client SDKs](docs/CLIENT_SDK.md)** - .NET, TypeScript, Python, Java and Go clients (`sdks/`), incl. the managed `SessionQueueConsumer`
 - **[Examples](examples/)** - Code samples and patterns
 
