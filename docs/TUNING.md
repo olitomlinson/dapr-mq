@@ -7,17 +7,23 @@ change it. It is for anyone who installs and runs DaprMQ with the [Helm chart](.
 
 ## Find your problem
 
-| What you see or need | Change |
+| What you see or need | What to do |
 |---|---|
-| You have no Binary Store | [`blobStore.inlineMaxBytes: 0`](#blobstoreinlinemaxbytes) |
-| `413 PAYLOAD_TOO_LARGE` on enqueue or publish | Send smaller requests, or raise [`dapr.maxBodySize`](#daprmaxbodysize) |
-| Consumers get a claim token and you want the payload itself | [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) |
-| You need to stream payloads over 1 GiB, or want a lower limit | [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) |
-| Your state store limits how large one value can be | [`segmentMaxBytes`](#segmentmaxbytes) and [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) |
-| Slow batch dequeues of items between about 20 KB and 64 KB | [`segmentMaxBytes`](#segmentmaxbytes) |
-| Workers or gateways short of CPU, or restarted for using too much memory | [Capacity](#capacity) |
-| One busy queue is slow, but the workers are not busy | [Scaling won't help one queue](#scaling-wont-help-one-queue) |
-| Consumers scale up too slowly | [Consumer autoscaling](#consumer-autoscaling) |
+| You have no Binary Store | Set [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) to `0` |
+| `413 PAYLOAD_TOO_LARGE` on enqueue or publish | Send fewer items per request. If you can't, set [`dapr.maxBodySize`](#daprmaxbodysize) to your largest request plus 3 MiB: `32Mi` allows 29 MiB |
+| Consumers get a claim token and you want the payload itself | Set [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) to the size of your largest JSON item, up to `15728640` (15 MiB). `10485760` returns items of up to 10 MiB. Larger items, and payloads that aren't JSON, always come as a token |
+| You need to stream payloads over 1 GiB | Set [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) to your largest payload: `5368709120` allows 5 GiB |
+| Your state store can't hold a 2 MiB value | Set [`segmentMaxBytes`](#segmentmaxbytes) to about half your store's limit: `524288` (512 KiB) for a 1 MiB limit. See [Match your state store](#match-your-state-store) |
+| Adding or taking single items of about 20 KB to 64 KB is slow | Lower [`segmentMaxBytes`](#segmentmaxbytes) to `1048576` (1 MiB) |
+| Taking large batches of items over about 20 KB is slow, and your state store has slow round trips | Try [`segmentMaxBytes`](#segmentmaxbytes) at `4194304` (4 MiB), and measure it. It can also make this slower |
+| Pods restarted with `OOMKilled` | Double the [memory limit](#gateway-and-worker-resources) of the container that was killed: `worker.resources`, `gateway.resources`, or the sidecar's annotation |
+| Workers near their CPU limit, with many busy queues | Add workers: raise [`worker.replicaCount`](#replicas) from `2` to `4`, or turn on [worker autoscaling](#worker-autoscaling) |
+| Gateways near their CPU limit | Raise [`gateway.replicaCount`](#replicas) from `3` to `5` |
+| One busy queue is slow, but the workers are not busy | No setting helps. Use batches, or [split the work](#scaling-wont-help-one-queue) across queues or sessions |
+| The first consumer is slow to start from zero | Set [`operator.streamPollIntervalMs` and `operator.depthCacheTtlMs`](#consumer-autoscaling) to `250` |
+| Too few consumers run | Lower `targetValue` on your [KEDA trigger](#consumer-autoscaling). Halving it doubles the consumers |
+
+Sizes are in bytes, except `dapr.maxBodySize`. 1 MiB is `1048576`.
 
 ## How sizes work
 
@@ -125,8 +131,15 @@ When a consumer takes a payload from the Binary Store, DaprMQ returns it directl
 Otherwise the consumer gets a *claim token*, and downloads the payload in a second call. This applies to `dequeue`, `Consume`,
 `ConsumeSession` and HTTP sinks.
 
-**Raise it when** your consumers can't handle claim tokens and your items are over 4 MiB. The highest value allowed is 15 MiB
-(`15728640`), because of what the SDKs accept in one message.
+**Raise it when** your consumers can't handle claim tokens and your items are over 4 MiB. Set it to the size of your largest JSON
+item. For example, `10485760` returns items of up to 10 MiB:
+
+```bash
+helm upgrade <release> ./helm --reuse-values --set blobStore.inlineDeliveryMaxBytes=10485760
+```
+
+The highest value allowed is 15 MiB (`15728640`), because of what the SDKs accept in one message. Anything larger, and any
+payload that isn't JSON, always comes as a claim token, so consumers of those need to handle one.
 
 **Lower it when** consumers have little memory, or usually need only the item's details and not its payload.
 
