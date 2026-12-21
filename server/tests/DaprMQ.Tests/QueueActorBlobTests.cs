@@ -227,6 +227,47 @@ public class QueueActorBlobTests
         VerifyScheduled(_reapConfig.BackstopSeconds, Times.Once());
     }
 
+    // A topic's blob is shared by every subscriber's copy: settling one copy must leave it for the others,
+    // so only the deletion the API server scheduled at expiry removes it.
+    private static EnqueueItem SharedBlobItem(double? expiryAt = null) =>
+        BlobItem(expiryAt) with { Blob = Blob with { Shared = true } };
+
+    [Fact]
+    public async Task Dequeue_SharedBlobItem_SchedulesNothing()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await EnqueueAsync(actor, SharedBlobItem());
+
+        var result = await actor.Dequeue(new DequeueRequest());
+
+        Assert.True(Assert.Single(result.Items).Blob!.Shared);
+        VerifyNoReaping();
+    }
+
+    [Fact]
+    public async Task Acknowledge_SharedBlobItem_SchedulesNothing()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await EnqueueAsync(actor, SharedBlobItem());
+
+        var locked = await actor.DequeueLocked(new DequeueLockedRequest());
+        await actor.Acknowledge(new AcknowledgeRequest { LockId = locked.Items[0].LockId });
+
+        VerifyNoReaping();
+    }
+
+    [Fact]
+    public async Task Dequeue_ExpiredSharedBlobItem_IsDroppedWithoutSchedulingDeletion()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await EnqueueAsync(actor, SharedBlobItem(expiryAt: Now() - 10));
+
+        var result = await actor.Dequeue(new DequeueRequest());
+
+        Assert.Empty(result.Items ?? []);
+        VerifyNoReaping();
+    }
+
     [Fact]
     public async Task Enqueue_ReportsTheRequestIndexesOfDeduplicatedItems()
     {

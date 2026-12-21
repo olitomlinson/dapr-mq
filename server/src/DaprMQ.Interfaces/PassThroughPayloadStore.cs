@@ -9,6 +9,9 @@ public sealed class PassThroughPayloadStore : IPayloadStore
     public Task<List<EnqueueItem>> OffloadAsync(string queueId, IReadOnlyList<EnqueueItem> items, CancellationToken cancellationToken = default) =>
         Task.FromResult(items.ToList());
 
+    public Task<List<EnqueueItem>> OffloadSharedAsync(string ownerId, IReadOnlyList<EnqueueItem> items, CancellationToken cancellationToken = default) =>
+        Task.FromResult(items.ToList());
+
     public Task<string> ReadAsync(string itemJson, BlobRef? blob, CancellationToken cancellationToken = default) =>
         blob == null ? Task.FromResult(itemJson) : throw new ObjectNotFoundException(blob.Key);
 

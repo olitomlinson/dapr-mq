@@ -18,7 +18,7 @@ public class TopicControllerTests
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
 
     private TopicController CreateController(ITopicActorInvoker invoker, ExpiryConfig? expiryConfig = null, IScheduleActorInvoker? schedule = null) =>
-        new(_mockLogger.Object, invoker, new MessageExpiryStamper(expiryConfig ?? new ExpiryConfig(), new FakeTimeProvider(Now)), schedule ?? Mock.Of<IScheduleActorInvoker>());
+        new(_mockLogger.Object, invoker, new MessageExpiryStamper(expiryConfig ?? new ExpiryConfig(), new FakeTimeProvider(Now)), schedule ?? Mock.Of<IScheduleActorInvoker>(), PassThroughPayloadStore.Instance);
 
     [Fact]
     public async Task Publish_WithAFutureDeliverAt_SchedulesOnTheTopicsScheduleActor_AndReturns202WithScheduleIds()

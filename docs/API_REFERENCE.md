@@ -619,6 +619,8 @@ Async accept — relay to subscribers happens out of band. Not a delivery receip
 
 `idempotencyKey` is forwarded unchanged to every subscriber's queue, but whether it's honored is each subscriber's own choice (see `dedupEnabled` under [Subscribe](#subscribe)) — dedup is enforced independently per destination queue, never at the topic itself. This `202 Accepted` response reflects only that publishing was accepted, not any per-subscriber dedup outcome.
 
+A large item is stored as on [Enqueue](#enqueue), but once for all subscribers: each subscriber's copy is delivered the same way, and the stored payload is kept until the message expires (plus a day), even after every subscriber has settled it. Publish returns `413` or `507` for a large item as Enqueue does.
+
 **Response — `202 Accepted`**
 
 ```json
