@@ -41,6 +41,7 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
     private readonly TimeProvider _time;
     private readonly IBlobReaperActorInvoker _blobReaper;
     private readonly BlobReapConfig _blobReapConfig;
+    private readonly PayloadStoreConfig _payloadConfig;
 
     // Hour maps read or changed this turn; written back by StageIndexAsync.
     private readonly Dictionary<long, Dictionary<long, QueueMetadata>> _hourMaps = new();
@@ -53,8 +54,10 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
         ITopicActorInvoker topicInvoker,
         IBlobReaperActorInvoker blobReaper,
         BlobReapConfig blobReapConfig,
-        TimeProvider time) : base(host)
+        TimeProvider time,
+        PayloadStoreConfig? payloadConfig = null) : base(host)
     {
+        _payloadConfig = payloadConfig ?? new PayloadStoreConfig();
         _blobReaper = blobReaper ?? throw new ArgumentNullException(nameof(blobReaper));
         _blobReapConfig = blobReapConfig ?? throw new ArgumentNullException(nameof(blobReapConfig));
         _queueInvoker = queueInvoker ?? throw new ArgumentNullException(nameof(queueInvoker));

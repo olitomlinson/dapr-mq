@@ -203,4 +203,20 @@ public partial class ScheduleActorTests
         Assert.Equal(1, _unregistered);
         Assert.Single(_enqueued);
     }
+
+    [Fact]
+    public async Task Delivery_SplitsLargeInlineItemsAcrossTurns_InOrder()
+    {
+        var actor = await CreateActorAsync();
+        string Big(int n) => $"\"{n}{new string('a', 3 * 1024 * 1024)}\"";
+        await actor.Schedule(Request(Enumerable.Range(0, 5).Select(n => Item("", T0 + 5 + n / 4, itemJson: Big(n))).ToArray()));
+
+        AdvanceTo(T0 + 10);
+        await Fire(actor);
+        Assert.Equal(2, Metadata!.Count);
+        await Fire(actor);
+
+        Assert.Equal([3, 2], _enqueued.Select(r => r.Items.Count));
+        Assert.Equal(["0", "1", "2", "3", "4"], Delivered.Select(d => d[..1]));
+    }
 }

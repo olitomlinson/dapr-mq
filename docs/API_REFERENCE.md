@@ -75,7 +75,7 @@ curl -X POST http://localhost:8002/queue/my-queue/enqueue \
 
 Large items need nothing from the producer: enqueue them like any other.
 
-- **Storage.** An item whose JSON is over `DAPRMQ_INLINE_MAX_BYTES` (default 65536 bytes; `0` turns
+- **Storage.** An item whose JSON, with its quotes and backslashes escaped, is over `DAPRMQ_INLINE_MAX_BYTES` (default 65536 bytes; `0` turns
   this off) is stored in the Dapr Binary Store instead of in the queue's state.
 - **Delivery.** Every dequeue, `Consume` stream and HTTP sink returns a payload of up to
   `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` (default 4 MiB) inline, exactly as it was enqueued. A larger one

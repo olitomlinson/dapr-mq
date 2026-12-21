@@ -1,6 +1,6 @@
 # Large payloads: one storage rule, consumer-chosen delivery
 
-**Status:** implemented (2026-12-20): phases 1 to 3 in #137 to #141, phase 5 in #144, #145, #146, #148 and #149, phase 6 in the docs PR; phase 4 was dropped. Open question 2 (topic publish) in the topic publish PR; open question 6 (transport limits) remains. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
+**Status:** implemented (2026-12-20): phases 1 to 3 in #137 to #141, phase 5 in #144, #145, #146, #148 and #149, phase 6 in the docs PR; phase 4 was dropped. Topic publish (open question 2) followed in #153, and the transport limits (open question 6) in the transport limits PR. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
 
 ## Context
 
@@ -481,6 +481,12 @@ and anything larger is left to client-side claim-check libraries:
    own sidecar, not a limit consumers see. Once offload caps inline items at `DAPRMQ_INLINE_MAX_BYTES`,
    recompute the largest segment save, actor response and delivery from that threshold, the delivery
    cap and the batch budget, and set both limits from the result, possibly back to the defaults.
+   - *Decided (2026-12-21):* both stay at 16 MiB. The largest save is 15.25 MiB and the largest delivery
+     13 MiB (table in [ARCHITECTURE.md](../../docs/ARCHITECTURE.md)), so the defaults of 4 MiB and 4 MB
+     don't fit. Recomputing them showed the limits weren't being kept: the default JSON encoder made
+     stored items up to six times their size, and a turn could move any number of inline items. Sizes are
+     now measured as stored, `ItemJson` is written with minimal escaping, a turn moves at most 8 MiB of
+     inline items, and startup refuses settings that don't fit.
 7. **Done: `DequeueLocked`'s `ttlSeconds` is `lockTtlSeconds` in every SDK** (`lock_ttl_seconds` in
    Python, `LockTTL` in Go), matching the stream dequeue, so it can't be read as the message expiry
    (`expiryTtlSeconds`). Source-breaking for callers that passed it by name; the HTTP header

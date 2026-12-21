@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Security.Cryptography;
 using System.Text;
 using Dapr.Actors;
@@ -77,6 +78,7 @@ public record QueueMetadata
 /// </summary>
 public record QueueSegmentItem
 {
+    [JsonConverter(typeof(ItemJsonConverter))]
     public required string ItemJson { get; init; }
 
     /// <summary>
@@ -128,6 +130,7 @@ public record LockState
     public required double ExpiresAt { get; init; }
     public required int Priority { get; init; }
     public required int HeadSegment { get; init; }  // Kept for debugging/backward compat
+    [JsonConverter(typeof(ItemJsonConverter))]
     public required string ItemJson { get; init; }  // Stores dequeued item
     public required bool CompetingConsumerMode { get; init; }  // Whether competing consumers are enabled for this lock
 
@@ -203,7 +206,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     // Blobs of items this turn finished with; their deletion is scheduled once the turn commits.
     private readonly List<BlobRef> _blobsToReap = new();
 
-    private const int MaxSegmentSize = 100;
+    private const int MaxSegmentSize = PayloadStoreConfig.SegmentItems;
     private const int MinLockTtlSeconds = 1;
     private const int MaxLockTtlSeconds = 300;
 
@@ -680,7 +683,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// that ordering is load-bearing, since a queue whose locks have all expired would otherwise keep
     /// reporting itself locked and never recover.
     ///
-    /// Self-contained: it commits its own batch, so callers just invoke it and then re-read metadata.
+    /// Self-contained: it commits its own work, so callers just invoke it and then re-read metadata.
     /// Bounded by LockConfig.SweepBatchSize lock reads so one operation can't stall behind a huge
     /// backlog; the next operation resumes with the ids this one didn't reach.
     /// </summary>
@@ -710,13 +713,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         }
 
         int budget = Math.Max(1, _lockConfig.SweepBatchSize);
-        int expired = 0;
 
         // Collected across every due bucket and restored in one merge at the end, rather than put
         // back one at a time: RestoreInOrderInternal rewrites the head segment, so doing it per item
         // would rewrite it once per lock for no gain.
-        var restored = new List<(QueueSegmentItem Item, int Priority)>();
-        var dropped = new List<BlobRef?>();
+        // Nothing is staged until every due lock has been read: the restore may commit more than once.
+        var restored = new List<LapsedLock>();
+        var dropped = new List<(string LockId, BlobRef? Blob)>();
+        var bucketUpdates = new List<(string Key, List<string> Ids)>();
         var expiredToDeadLetter = new List<(string LockId, LockState Lock)>();
         var deadLettered = new List<string>();
         var emptiedBuckets = new List<long>();
@@ -790,9 +794,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                         continue;
                     }
 
-                    expired++;
-                    dropped.Add(lockState.Value.Blob);
-                    await StateManager.RemoveStateAsync($"{lockId}-lock");
+                    dropped.Add((lockId, lockState.Value.Blob));
                     continue;
                 }
 
@@ -807,57 +809,46 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     continue;
                 }
 
-                expired++;
-                restored.Add((ReclaimedItem(lockState.Value, deliveryCount), lockState.Value.Priority));
-                await StateManager.RemoveStateAsync($"{lockId}-lock");
+                restored.Add(new LapsedLock(lockId, ReclaimedItem(lockState.Value, deliveryCount), lockState.Value.Priority));
             }
 
             survivors.InsertRange(0, unread);
             if (survivors.Count == 0)
             {
-                await StateManager.RemoveStateAsync(bucketKey);
+                bucketUpdates.Add((bucketKey, survivors));
                 emptiedBuckets.Add(bucket);
             }
             else if (!survivors.SequenceEqual(ids))
             {
-                await StateManager.SetStateAsync(bucketKey, survivors);
+                bucketUpdates.Add((bucketKey, survivors));
             }
         }
 
-        // Expired items go to the dead-letter queue in one call, before the commit. On failure their
-        // locks stay indexed and counted for a later sweep. Their bucket entries are left for the
-        // sweep to discard, as on Acknowledge.
-        if (expiredToDeadLetter.Count > 0 && await TryDeadLetterAsync(expiredToDeadLetter.Select(e => DeadLetterItem(e.Lock)).ToList()))
+        await RestoreLapsedLocksAsync(restored);
+
+        foreach (var (key, ids) in bucketUpdates)
         {
-            foreach (var (lockId, _) in expiredToDeadLetter)
+            if (ids.Count == 0)
             {
-                await StateManager.RemoveStateAsync($"{lockId}-lock");
+                await StateManager.RemoveStateAsync(key);
             }
-            expired += expiredToDeadLetter.Count;
-            Logger.LogInformation("Dead-lettered {Count} expired locked item(s) from {ActorId}", expiredToDeadLetter.Count, Id.GetId());
+            else
+            {
+                await StateManager.SetStateAsync(key, ids);
+            }
         }
+
+        int expired = await DeadLetterExpiredLocksAsync(expiredToDeadLetter) + await DropExpiredLocksAsync(dropped);
 
         // Skipped when nothing local changed - but dead-lettering below still runs.
-        if (expired > 0 || emptiedBuckets.Count > 0)
+        if (restored.Count > 0 || expired > 0 || bucketUpdates.Count > 0 || emptiedBuckets.Count > 0)
         {
-            await RestoreInOrderInternal(restored);
-
-            if (restored.Count > 0)
-            {
-                Logger.LogInformation(
-                    "Sweep expired {Expired} lock(s); restored {Restored} item(s) to their original positions",
-                    expired, restored.Count);
-            }
-
-            await DropExpiredAsync(dropped);
-
             // Re-read: the restore staged queue/metadata updates of its own.
             metadata = await GetMetadataAsync();
-            var buckets = metadata.LockExpiryBuckets.Where(b => !emptiedBuckets.Contains(b)).ToList();
             await SetMetadataAsync(metadata with
             {
                 LockCount = Math.Max(0, metadata.LockCount - expired),
-                LockExpiryBuckets = buckets
+                LockExpiryBuckets = metadata.LockExpiryBuckets.Where(b => !emptiedBuckets.Contains(b)).ToList()
             });
             await SaveStateAndReapAsync();
         }
@@ -909,10 +900,9 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             return;
         }
 
-        // Ordering comes from each item's Sequence rather than the index order, so a session that
-        // lapses more than once still hands its items back exactly as the consumer found them.
-        var restored = new List<(QueueSegmentItem Item, int Priority)>();
-        var dropped = new List<BlobRef?>();
+        // Nothing is staged until every lock has been read: the restore may commit more than once.
+        var restored = new List<LapsedLock>();
+        var dropped = new List<(string LockId, BlobRef? Blob)>();
         var expiredToDeadLetter = new List<(string LockId, LockState Lock)>();
         var deadLettered = new List<string>();
 
@@ -930,11 +920,11 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 if (DeadLettersOnExpiry)
                 {
                     expiredToDeadLetter.Add((lockId, lockState.Value));
-                    continue;
                 }
-
-                dropped.Add(lockState.Value.Blob);
-                await StateManager.RemoveStateAsync($"{lockId}-lock");
+                else
+                {
+                    dropped.Add((lockId, lockState.Value.Blob));
+                }
                 continue;
             }
 
@@ -945,33 +935,18 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 continue;
             }
 
-            restored.Add((ReclaimedItem(lockState.Value, deliveryCount), lockState.Value.Priority));
-            await StateManager.RemoveStateAsync($"{lockId}-lock");
+            restored.Add(new LapsedLock(lockId, ReclaimedItem(lockState.Value, deliveryCount), lockState.Value.Priority));
         }
 
-        await RestoreInOrderInternal(restored);
+        await RestoreLapsedLocksAsync(restored);
 
-        // Expired items go to the dead-letter queue in one call, before the commit; see SweepExpiredLocksAsync.
-        int expiredDeadLettered = 0;
-        var awaitingDeadLetter = new List<string>(deadLettered);
-        if (expiredToDeadLetter.Count > 0)
-        {
-            if (await TryDeadLetterAsync(expiredToDeadLetter.Select(e => DeadLetterItem(e.Lock)).ToList()))
-            {
-                foreach (var (lockId, _) in expiredToDeadLetter)
-                {
-                    await StateManager.RemoveStateAsync($"{lockId}-lock");
-                }
-                expiredDeadLettered = expiredToDeadLetter.Count;
-            }
-            else
-            {
-                awaitingDeadLetter.AddRange(expiredToDeadLetter.Select(e => e.LockId));
-            }
-        }
+        int expiredDeadLettered = await DeadLetterExpiredLocksAsync(expiredToDeadLetter);
+        int removed = expiredDeadLettered + await DropExpiredLocksAsync(dropped);
 
         // Locks still awaiting dead-lettering stay indexed and counted, so a failed DLQ enqueue
         // leaves them for the next reclaim rather than orphaning them.
+        var awaitingDeadLetter = new List<string>(deadLettered);
+        awaitingDeadLetter.AddRange(expiredToDeadLetter.Skip(expiredDeadLettered).Select(e => e.LockId));
         if (awaitingDeadLetter.Count == 0)
         {
             await StateManager.RemoveStateAsync(SessionLockIndexKey);
@@ -984,16 +959,10 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         // The lapsed lease is deliberately left in place: it is what makes the guard refuse callers
         // with SESSION_LEASE_EXPIRED until SetSessionLease installs the next holder.
         metadata = await GetMetadataAsync();
-        await SetMetadataAsync(metadata with
-        {
-            LockCount = Math.Max(0, metadata.LockCount - restored.Count - dropped.Count - expiredDeadLettered)
-        });
-        await DropExpiredAsync(dropped);
+        await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - removed) });
         await SaveStateAndReapAsync();
 
-        Logger.LogInformation(
-            "Session lease lapsed on {ActorId}; restored {Restored} locked item(s) to their original positions",
-            Id.GetId(), restored.Count);
+        Logger.LogInformation("Session lease lapsed on {ActorId}", Id.GetId());
 
         // Cross-actor, so kept out of the batch above and committed per item - see DeadLetterExpiredLockAsync.
         foreach (var lockId in deadLettered)
@@ -1004,6 +973,102 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 await DeadLetterExpiredLockAsync(lockId, lockState.Value);
             }
         }
+    }
+
+    /// <summary>A lapsed lock whose item goes back into the queue.</summary>
+    private sealed record LapsedLock(string LockId, QueueSegmentItem Item, int Priority);
+
+    /// <summary>
+    /// Restores lapsed locks' items and uncounts the locks. Stages the last batch for the caller to commit
+    /// with its index changes; call it before staging anything else.
+    ///
+    /// Earlier batches are committed here, so this can save more than once: one save holding every item
+    /// could pass the sidecar's body limit, and then no later turn could get past it either. Each commit
+    /// is complete in itself (items back, locks gone, count lowered), and an index entry whose lock is
+    /// gone is discarded by the next sweep. Newest items go first, because a restore merges into the head
+    /// segment only: every batch must belong in front of the one before.
+    /// </summary>
+    private async Task RestoreLapsedLocksAsync(List<LapsedLock> locks)
+    {
+        var batches = InlineBatches(locks.OrderByDescending(l => l.Item.Sequence), l => l.Item.ItemJson);
+        for (int b = 0; b < batches.Count; b++)
+        {
+            if (b > 0)
+            {
+                await SaveStateAndReapAsync();
+            }
+
+            foreach (var lapsed in batches[b])
+            {
+                await StateManager.RemoveStateAsync($"{lapsed.LockId}-lock");
+            }
+            await RestoreInOrderInternal(batches[b].Select(l => (l.Item, l.Priority)).ToList());
+            var metadata = await GetMetadataAsync();
+            await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - batches[b].Count) });
+        }
+
+        if (locks.Count > 0)
+        {
+            Logger.LogInformation("Restored {Restored} lapsed lock(s) on {ActorId} to their original positions", locks.Count, Id.GetId());
+        }
+    }
+
+    /// <summary>
+    /// Sends expired locked items to the dead-letter queue, before the commit, and stages the removal of
+    /// the locks whose call succeeded, stopping at the first failure; the rest stay for a later sweep.
+    /// Returns how many were removed, always from the front of the list.
+    /// </summary>
+    private async Task<int> DeadLetterExpiredLocksAsync(List<(string LockId, LockState Lock)> locks)
+    {
+        int removed = 0;
+        foreach (var batch in InlineBatches(locks, l => l.Lock.ItemJson))
+        {
+            if (!await TryDeadLetterAsync(batch.Select(l => DeadLetterItem(l.Lock)).ToList()))
+            {
+                break;
+            }
+            foreach (var (lockId, _) in batch)
+            {
+                await StateManager.RemoveStateAsync($"{lockId}-lock");
+            }
+            removed += batch.Count;
+        }
+
+        if (removed > 0)
+        {
+            Logger.LogInformation("Dead-lettered {Count} expired locked item(s) from {ActorId}", removed, Id.GetId());
+        }
+        return removed;
+    }
+
+    /// <summary>Stages the removal of expired locked items that aren't dead-lettered. Returns how many.</summary>
+    private async Task<int> DropExpiredLocksAsync(List<(string LockId, BlobRef? Blob)> locks)
+    {
+        foreach (var (lockId, _) in locks)
+        {
+            await StateManager.RemoveStateAsync($"{lockId}-lock");
+        }
+        await DropExpiredAsync(locks.Select(l => l.Blob).ToList());
+        return locks.Count;
+    }
+
+    /// <summary>Splits items, in order, into runs of at most TurnInlineMaxBytes of inline JSON, each with at least one item.</summary>
+    private List<List<T>> InlineBatches<T>(IEnumerable<T> items, Func<T, string> itemJson)
+    {
+        var batches = new List<List<T>>();
+        long used = 0;
+        foreach (var item in items)
+        {
+            int size = PayloadStoreConfig.InlineSize(itemJson(item));
+            if (batches.Count == 0 || used + size > _payloadConfig.TurnInlineMaxBytes)
+            {
+                batches.Add([]);
+                used = 0;
+            }
+            batches[^1].Add(item);
+            used += size;
+        }
+        return batches;
     }
 
     /// <summary>
@@ -1447,7 +1512,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         }
 
         var items = new List<DequeueItem>();
-        var expired = new ExpiredRemovals(_expiryConfig.ExpirySweepBatchSize);
+        var expired = new ExpiredRemovals(_expiryConfig.ExpirySweepBatchSize, _payloadConfig.TurnInlineMaxBytes);
         var unavailable = new DequeueResponse { ErrorCode = "UNAVAILABLE", Message = ExpiredDeadLetterFailedMessage };
 
         // Expired items first: if dead-lettering them fails, the turn is discarded, so the commit
@@ -1627,7 +1692,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
                     if (IsExpired(segmentItem!.ExpiryAt, expired.Now))
                     {
-                        expired.Items.Add((segmentItem, priority));
+                        expired.Add(segmentItem, priority);
                         if (expired.BudgetSpent)
                         {
                             return (new DequeueResponse { ExpiredMore = true }, -1, null);
@@ -1660,29 +1725,42 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// turn as a whole removes at most ExpirySweepBatchSize of them.
     /// </summary>
     /// <summary>
-    /// The bytes a buffered dequeue has put in its response so far, by the delivery rule. The first item
-    /// always fits; later ones only while the total stays within BatchBudgetBytes.
+    /// What a buffered dequeue has taken so far: the bytes the caller will receive, by the delivery rule,
+    /// and the inline bytes this turn returns and, for a locked dequeue, saves. The first item always
+    /// fits; later ones only while both stay within BatchBudgetBytes and TurnInlineMaxBytes.
     /// </summary>
     private sealed class BatchBudget(PayloadStoreConfig config)
     {
         private long _used;
+        private long _inline;
         private bool _any;
 
         public bool Fits(QueueSegmentItem item) =>
-            !_any || _used + config.DeliverySize(item.ItemJson, item.Blob) <= config.BatchBudgetBytes;
+            !_any || (_used + config.DeliverySize(item.ItemJson, item.Blob) <= config.BatchBudgetBytes
+                && _inline + PayloadStoreConfig.InlineSize(item.ItemJson) <= config.TurnInlineMaxBytes);
 
         public void Add(QueueSegmentItem item)
         {
             _used += config.DeliverySize(item.ItemJson, item.Blob);
+            _inline += PayloadStoreConfig.InlineSize(item.ItemJson);
             _any = true;
         }
     }
 
-    private sealed class ExpiredRemovals(int budget)
+    private sealed class ExpiredRemovals(int budget, int inlineBudget)
     {
         public double Now { get; } = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         public List<(QueueSegmentItem Item, int Priority)> Items { get; } = new();
-        public bool BudgetSpent => Items.Count >= budget;
+        private long _inline;
+
+        /// <summary>By count, or by inline bytes: they may all go to the dead-letter queue in one call.</summary>
+        public bool BudgetSpent => Items.Count >= budget || _inline >= inlineBudget;
+
+        public void Add(QueueSegmentItem item, int priority)
+        {
+            Items.Add((item, priority));
+            _inline += PayloadStoreConfig.InlineSize(item.ItemJson);
+        }
     }
 
     /// <summary>A null ExpiryAt never expires.</summary>
@@ -1936,7 +2014,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             // neither counted nor indexed - lost. Skipped when nothing is ready, so an idle poll costs no
             // extra read.
             var lockIndex = metadata.Queues.Values.Any(q => q.Count > 0) ? await ReadLockIndexAsync(lockExpiresAt) : null;
-            var expired = new ExpiredRemovals(_expiryConfig.ExpirySweepBatchSize);
+            var expired = new ExpiredRemovals(_expiryConfig.ExpirySweepBatchSize, _payloadConfig.TurnInlineMaxBytes);
             var budget = new BatchBudget(_payloadConfig);
 
             for (int i = 0; lockIndex != null && i < count; i++)

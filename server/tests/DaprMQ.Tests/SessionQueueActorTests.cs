@@ -116,7 +116,8 @@ public class SessionQueueActorTests
         ICatalogRegistrar? catalogRegistrar = null,
         ISessionActivityReporter? reporter = null,
         SessionDirectoryConfig? sessionDirectoryConfig = null,
-        Mock<ActorTimerManager>? timerManager = null)
+        Mock<ActorTimerManager>? timerManager = null,
+        bool enqueueSucceeds = true)
     {
         var mockTimerManager = timerManager ?? new Mock<ActorTimerManager>();
         mockTimerManager.Setup(m => m.RegisterTimerAsync(It.IsAny<ActorTimer>()))
@@ -134,8 +135,7 @@ public class SessionQueueActorTests
                 It.IsAny<string>(),
                 It.IsAny<EnqueueRequest>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EnqueueResponse { Success = true });
-
+            .ReturnsAsync(new EnqueueResponse { Success = enqueueSucceeds });
 
         var idempotencyConfig = new IdempotencyConfig { TtlSeconds = 86400 };
         var lockConfig = new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 200 };
@@ -785,5 +785,109 @@ public class SessionQueueActorTests
         await CreateActorAsync(mockStateManager, actorId: actorId, catalogRegistrar: registrar.Object);
 
         registrar.Verify(r => r.Register(It.IsAny<CatalogEntry>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task LapsedSession_HoldingMoreThanOneSaveTakes_IsReclaimedInOrderAcrossSaves()
+    {
+        // Two 3 MiB items fit TurnInlineMaxBytes (8 MiB); a third passes it.
+        var (mockStateManager, stateData) = CreateMockStateManager();
+        var actor = await CreateActorAsync(mockStateManager, actorId: "orders-session-big");
+        await SeedActiveLeaseAsync(actor, "lease-1", FutureExpiry());
+        await actor.Enqueue(new EnqueueRequest
+        {
+            Items = Enumerable.Range(0, 7).Select(n => new EnqueueItem { ItemJson = $"\"{n}{new string('a', 3 * 1024 * 1024)}\"" }).ToList()
+        });
+        while ((await actor.DequeueLocked(new DequeueLockedRequest { Count = 7, LeaseId = "lease-1", AllowCompetingConsumers = true })).Items.Count > 0)
+        {
+        }
+        Assert.Equal(7, ((ActorMetadata)stateData["metadata"]).LockCount);
+
+        var lockCounts = new List<int>();
+        mockStateManager.Setup(m => m.SaveStateAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => lockCounts.Add(((ActorMetadata)stateData["metadata"]).LockCount)).Returns(Task.CompletedTask);
+        await SeedActiveLeaseAsync(actor, "lease-1", PastExpiry());
+        lockCounts.Clear();
+        await SeedActiveLeaseAsync(actor, "lease-2", FutureExpiry());
+
+        Assert.Equal([5, 3, 1, 0], lockCounts.Distinct());
+        var items = new List<string>();
+        for (var i = 0; i < 7; i++)
+        {
+            items.Add((await actor.Dequeue(new DequeueRequest { Count = 1, LeaseId = "lease-2" })).Items.Single().ItemJson[1..2]);
+        }
+        Assert.Equal(["0", "1", "2", "3", "4", "5", "6"], items);
+    }
+
+    [Fact]
+    public async Task LapsedSession_DeadLetterQueueDown_StopsAfterOnePassAndKeepsTheLocks()
+    {
+        var (mockStateManager, stateData) = CreateMockStateManager();
+        var actor = await CreateActorAsync(mockStateManager, actorId: "orders-session-dlq-down", enqueueSucceeds: false);
+        await SeedActiveLeaseAsync(actor, "lease-1", FutureExpiry());
+        await actor.Enqueue(new EnqueueRequest
+        {
+            Items = Enumerable.Range(0, 7).Select(n => new EnqueueItem { ItemJson = $"\"{n}{new string('a', 3 * 1024 * 1024)}\"" }).ToList()
+        });
+        while ((await actor.DequeueLocked(new DequeueLockedRequest { Count = 7, LeaseId = "lease-1", AllowCompetingConsumers = true })).Items.Count > 0)
+        {
+        }
+        // All at the delivery limit, so the lapse dead-letters them, which fails.
+        foreach (var (key, value) in stateData.Where(e => e.Value is LockState).ToList())
+        {
+            stateData[key] = ((LockState)value) with { DeliveryCount = 10 };
+        }
+        await SeedActiveLeaseAsync(actor, "lease-1", PastExpiry());
+
+        await Task.Run(() => actor.Dequeue(new DequeueRequest { LeaseId = "lease-1" })).WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(7, ((ActorMetadata)stateData["metadata"]).LockCount);
+        Assert.Equal(7, stateData.Values.Count(v => v is LockState));
+        Assert.Equal(7, ((List<string>)stateData["locks_session"]).Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LapsedLocks_SpanningSegmentsAndSaves_KeepTheirOrder(bool session)
+    {
+        var (mockStateManager, stateData) = CreateMockStateManager();
+        var actor = await CreateActorAsync(mockStateManager, actorId: session ? "orders-session-many" : "orders");
+        string? lease = session ? "lease-1" : null;
+        if (session)
+        {
+            await SeedActiveLeaseAsync(actor, "lease-1", FutureExpiry());
+        }
+        // 100 KB each, so 250 of them take three saves and three segments; 50 more stay queued behind.
+        await actor.Enqueue(new EnqueueRequest
+        {
+            Items = Enumerable.Range(0, 300).Select(n => new EnqueueItem { ItemJson = $"\"{n:D3}{new string('a', 100_000)}\"" }).ToList()
+        });
+        for (var locked = 0; locked < (session ? 250 : 200); locked += 50)
+        {
+            Assert.Equal(50, (await actor.DequeueLocked(new DequeueLockedRequest { Count = 50, LeaseId = lease, TtlSeconds = 1, AllowCompetingConsumers = true })).Items.Count);
+        }
+
+        if (session)
+        {
+            await SeedActiveLeaseAsync(actor, "lease-1", PastExpiry());
+            await SeedActiveLeaseAsync(actor, "lease-2", FutureExpiry());
+            lease = "lease-2";
+        }
+        else
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3));
+        }
+
+        var order = new List<int>();
+        while (order.Count < 300)
+        {
+            var batch = await actor.Dequeue(new DequeueRequest { Count = 1000, LeaseId = lease });
+            Assert.NotEmpty(batch.Items);
+            order.AddRange(batch.Items.Select(i => int.Parse(i.ItemJson[1..4])));
+        }
+        Assert.Equal(Enumerable.Range(0, 300), order);
+        Assert.Equal(0, ((ActorMetadata)stateData["metadata"]).LockCount);
+        Assert.DoesNotContain(stateData.Values, v => v is LockState);
     }
 }

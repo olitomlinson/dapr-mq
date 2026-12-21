@@ -17,7 +17,7 @@ public class QueueActorBlobTests
     private readonly Mock<IBlobReaperActorInvoker> _reaper = new();
     private readonly Mock<IQueueActorInvoker> _invoker = new();
     private readonly List<EnqueueRequest> _forwarded = new();
-    private readonly PayloadStoreConfig _payloadConfig = new() { InlineMaxBytes = 100, InlineDeliveryMaxBytes = 1000, BatchBudgetBytes = 3000 };
+    private readonly PayloadStoreConfig _payloadConfig = new() { InlineMaxBytes = 100, InlineDeliveryMaxBytes = 1000, BatchBudgetBytes = 3000, TurnInlineMaxBytes = 2000 };
 
     private readonly IdempotencyConfig _idempotencyConfig = new() { TtlSeconds = 86400 };
     private readonly LockConfig _lockConfig = new() { MaxDeliveryCount = 10, SweepBatchSize = 200 };
@@ -297,7 +297,7 @@ public class QueueActorBlobTests
     public async Task Dequeue_StopsBeforeTheBatchPassesTheBudget()
     {
         var actor = await CreateActorAsync(CreateMockStateManager());
-        await EnqueueAsync(actor, Inline(900), Inline(900), Inline(900), Inline(900));
+        await EnqueueAsync(actor, Offloaded(900), Offloaded(900), Offloaded(900), Offloaded(900));
 
         var first = await actor.Dequeue(new DequeueRequest { Count = 4 });
         var rest = await actor.Dequeue(new DequeueRequest { Count = 4 });
@@ -339,5 +339,36 @@ public class QueueActorBlobTests
         var result = await actor.Dequeue(new DequeueRequest { Count = 3 });
 
         Assert.Equal(3, result.Items.Count);
+    }
+
+    [Fact]
+    public async Task Dequeue_StopsBeforeInlineItemsPassTheTurnLimit()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await EnqueueAsync(actor, Inline(900), Inline(900), Inline(900));
+
+        Assert.Equal(2, (await actor.Dequeue(new DequeueRequest { Count = 3 })).Items.Count);
+        Assert.Single((await actor.Dequeue(new DequeueRequest { Count = 3 })).Items);
+    }
+
+    [Fact]
+    public async Task DequeueLocked_StopsBeforeInlineItemsPassTheTurnLimit()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await EnqueueAsync(actor, Inline(900), Inline(900), Inline(900));
+
+        Assert.Equal(2, (await actor.DequeueLocked(new DequeueLockedRequest { Count = 3 })).Items.Count);
+    }
+
+    [Fact]
+    public async Task ExpiredInlineItems_AreRemovedOnlyUpToTheTurnLimit()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        var expired = Inline(900) with { ExpiryAt = Now() - 10, ExpiryTtlSeconds = 3600 };
+        await EnqueueAsync(actor, expired, expired, expired, expired, Inline(10));
+
+        // Three pass the limit: they could all be going to the dead-letter queue in one call.
+        Assert.True((await actor.Dequeue(new DequeueRequest())).ExpiredMore);
+        Assert.Single((await actor.Dequeue(new DequeueRequest())).Items);
     }
 }
