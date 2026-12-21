@@ -56,6 +56,17 @@ public class TransportBoundsTests
     public void StoredSize_IsTheEscapedSize(string json, int expected) =>
         Assert.Equal(expected, ItemJsonConverter.StoredSize(json));
 
+    /// <summary>The gateway receives this through its sidecar, so an item sent twice halves the largest one it can hold.</summary>
+    [Fact]
+    public void ALockedDequeueResponse_HoldsEachItemOnce()
+    {
+        var response = new DequeueLockedResponse { Items = [new DequeueLockedItem { ItemJson = "\"needle\"", Priority = 1, LockId = "l", LockExpiresAt = 1 }] };
+
+        var json = System.Text.Json.JsonSerializer.Serialize(response);
+
+        Assert.Equal(2, json.Split("needle").Length);
+    }
+
     [Fact]
     public void Validate_AcceptsTheDefaults() => new PayloadStoreConfig().Validate(16 * 1024 * 1024);
 
@@ -63,7 +74,7 @@ public class TransportBoundsTests
     public void Validate_OffloadOff_IsAccepted() => new PayloadStoreConfig { InlineMaxBytes = 0 }.Validate(16 * 1024 * 1024);
 
     [Theory]
-    [InlineData(128 * 1024, 4 * 1024 * 1024, 16)]   // a full segment plus a turn's items passes 16 MiB
+    [InlineData(15 * 1024 * 1024, 15 * 1024 * 1024, 16)] // one inline item plus a segment passes 16 MiB
     [InlineData(64 * 1024, 4 * 1024 * 1024, 4)]     // Dapr's own default
     [InlineData(64 * 1024, 16 * 1024 * 1024, 16)]   // one delivery passes the SDKs' receive limit
     [InlineData(64 * 1024, 1024, 16)]               // an inline item is always delivered inline
@@ -72,8 +83,14 @@ public class TransportBoundsTests
             new PayloadStoreConfig { InlineMaxBytes = inline, InlineDeliveryMaxBytes = delivery }.Validate(bodyMiB * 1024L * 1024));
 
     [Fact]
-    public void Validate_ALargerBodyLimit_AllowsLargerInlineItems() =>
-        new PayloadStoreConfig { InlineMaxBytes = 128 * 1024 }.Validate(32 * 1024 * 1024);
+    public void Validate_LargerInlineItems_FitTheDefaultBodyLimit() =>
+        new PayloadStoreConfig { InlineMaxBytes = 1024 * 1024 }.Validate(16 * 1024 * 1024);
+
+    [Theory]
+    [InlineData(8 * 1024 * 1024)] // plus the 8 MiB a turn moves, passes 16 MiB
+    [InlineData(0)]
+    public void Validate_RefusesASegmentSizeThatDoesNotFit(int segment) =>
+        Assert.Throws<InvalidOperationException>(() => new PayloadStoreConfig { SegmentMaxBytes = segment }.Validate(16 * 1024 * 1024));
 
     [Theory]
     [InlineData("16Mi", 16L * 1024 * 1024)]

@@ -105,9 +105,9 @@ accepts (`enqueue-stream`: `DAPRMQ_OBJECT_MAX_BYTES`, default 1 GiB) or the Bina
 object that big, and `507` when the store is full (gRPC: `RESOURCE_EXHAUSTED` for both).
 
 A request can also be refused with `413` and `errorCode: "PAYLOAD_TOO_LARGE"` because its items can't be
-saved together, or together with those already at the end of the queue (by default 16 MiB in all, not counting
-items stored in the Binary Store). Nothing is stored. The `message` gives the sizes and the ways to fix it:
-send fewer items per request, retry once consumers have taken the waiting items, or have the operator
+saved together (by default 14 MiB in all, not counting items stored in the Binary Store). How much is already
+queued makes no difference, except for a request spread over many priorities or delivery times. Nothing is stored.
+The `message` gives the sizes and the ways to fix it: send fewer items per request, or have the operator
 [raise the limit](../helm/README.md#running-without-a-binary-store).
 
 An item's JSON is never

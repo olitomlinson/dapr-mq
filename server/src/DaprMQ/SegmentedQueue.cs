@@ -16,38 +16,59 @@ internal sealed class SegmentMissingException(int segment, QueueMetadata range)
 }
 
 /// <summary>
-/// A FIFO list stored as fixed-size segments under "{keyPrefix}_seg_{n}", items running from segment
+/// A FIFO list stored as segments of at most segmentSize items and maxBytes under "{keyPrefix}_seg_{n}", items running from segment
 /// HeadSegment to TailSegment. Shared by every actor that keeps a segmented list.
 ///
-/// It stages and never saves, so the owning actor still commits its whole turn with one
+/// It stages and never saves (but see <see cref="MergeAtHeadAsync"/>), so the owning actor still commits its whole turn with one
 /// SaveStateAsync. It doesn't own a metadata key either: the owner passes in the list's
 /// <see cref="QueueMetadata"/> record and stages the one it gets back, which lets QueueActor keep
 /// every priority's record inside its single metadata blob.
+///
+/// The byte limit keeps small what a save adds by rewriting a segment. An item over it gets a segment to itself.
+/// Without a <paramref name="sizeOf"/>, only the item count applies.
 /// </summary>
-internal sealed class SegmentedQueue<T>(IActorStateManager state, string keyPrefix, int segmentSize, ILogger logger)
+internal sealed class SegmentedQueue<T>(IActorStateManager state, string keyPrefix, int segmentSize, ILogger logger,
+    long maxBytes = long.MaxValue, Func<T, int>? sizeOf = null)
 {
     public string SegmentKey(int segment) => $"{keyPrefix}_seg_{segment}";
 
-    /// <summary>Appends to the tail, starting a new segment when the tail is full.</summary>
+    /// <summary>Appends to the tail, or to a new segment when the tail has no room for the item.</summary>
     public async Task<QueueMetadata> AppendAsync(QueueMetadata? range, T item)
     {
         range ??= new QueueMetadata { HeadSegment = 0, TailSegment = 0, Count = 0 };
+        var (tail, tailBytes, fits) = await TailForAsync(range, item);
         int tailSegment = range.TailSegment;
-
-        var segment = await state.TryGetStateAsync<Queue<T>>(SegmentKey(tailSegment));
-        var segmentQueue = segment.HasValue ? segment.Value : new Queue<T>();
-
-        if (segmentQueue.Count >= segmentSize)
+        if (!fits)
         {
             tailSegment++;
-            segmentQueue = new Queue<T>();
+            tail = new Queue<T>();
+            tailBytes = 0;
         }
 
-        segmentQueue.Enqueue(item);
-        await state.SetStateAsync(SegmentKey(tailSegment), segmentQueue);
+        tail.Enqueue(item);
+        await state.SetStateAsync(SegmentKey(tailSegment), tail);
 
-        return range with { TailSegment = tailSegment, Count = range.Count + 1 };
+        return range with
+        {
+            TailSegment = tailSegment,
+            Count = range.Count + 1,
+            TailBytes = sizeOf == null ? null : tailBytes + sizeOf(item)
+        };
     }
+
+    /// <summary>The segment AppendAsync would write the item to.</summary>
+    public async Task<int> NextSegmentAsync(QueueMetadata? range, T item) =>
+        range == null ? 0 : (await TailForAsync(range, item)).Fits ? range.TailSegment : range.TailSegment + 1;
+
+    private async Task<(Queue<T> Tail, long Bytes, bool Fits)> TailForAsync(QueueMetadata range, T item)
+    {
+        var segment = await state.TryGetStateAsync<Queue<T>>(SegmentKey(range.TailSegment));
+        var tail = segment.HasValue ? segment.Value : new Queue<T>();
+        long bytes = sizeOf == null ? 0 : range.TailBytes ?? BytesOf(tail);
+        return (tail, bytes, tail.Count == 0 || (tail.Count < segmentSize && bytes + (sizeOf?.Invoke(item) ?? 0) <= maxBytes));
+    }
+
+    private long BytesOf(IEnumerable<T> items) => sizeOf == null ? 0 : items.Sum(i => (long)sizeOf(i));
 
     /// <summary>
     /// Removes the head item. Range is null once the list is empty (its last segment is removed too),
@@ -69,7 +90,11 @@ internal sealed class SegmentedQueue<T>(IActorStateManager state, string keyPref
         if (segmentQueue.Count > 0)
         {
             await state.SetStateAsync(segmentKey, segmentQueue);
-            return (item, range with { Count = range.Count - 1 }, false);
+            return (item, range with
+            {
+                Count = range.Count - 1,
+                TailBytes = range.HeadSegment == range.TailSegment ? null : range.TailBytes
+            }, false);
         }
 
         await state.RemoveStateAsync(segmentKey);
@@ -126,9 +151,15 @@ internal sealed class SegmentedQueue<T>(IActorStateManager state, string keyPref
     /// Merges items back in at the head, by <paramref name="key"/>. The head segment is already in key
     /// order, so this is a linear merge; the merged run is laid out ending on the original head slot so
     /// anything in later segments still follows it, spilling into HeadSegment-1, -2, ... A null range
-    /// (a drained list) restores into segment 0.
+    /// (a drained list) restores into segment 0. Items that all precede a head segment they don't fit in go
+    /// in front of it, and it isn't rewritten.
+    ///
+    /// A head item over the byte limit with items to go behind it has to move to a lower segment, and one save might
+    /// not hold both. Its copy is then staged alone and <paramref name="commit"/> is called before the rest is
+    /// staged. Nothing refers to the copy until the caller saves the returned range, so losing the turn
+    /// in between changes nothing. Call this before staging anything else.
     /// </summary>
-    public async Task<QueueMetadata> MergeAtHeadAsync(QueueMetadata? range, IReadOnlyList<T> items, Func<T, long> key)
+    public async Task<QueueMetadata> MergeAtHeadAsync(QueueMetadata? range, IReadOnlyList<T> items, Func<T, long> key, Func<Task>? commit = null)
     {
         int headSegment = range?.HeadSegment ?? 0;
         int tailSegment = range?.TailSegment ?? headSegment - 1;
@@ -138,8 +169,11 @@ internal sealed class SegmentedQueue<T>(IActorStateManager state, string keyPref
         var headItems = headState.HasValue ? headState.Value.ToList() : new List<T>();
 
         var restored = items.OrderBy(key).ToList();
+        bool keepHead = headItems.Count > 0 && restored.Count > 0 && key(restored[^1]) <= key(headItems[0])
+            && BytesOf(restored) + BytesOf(headItems) > maxBytes;
+
         var merged = new List<T>(restored.Count + headItems.Count);
-        int r = 0, h = 0;
+        int r = 0, h = keepHead ? headItems.Count : 0;
         while (r < restored.Count || h < headItems.Count)
         {
             merged.Add(h >= headItems.Count || (r < restored.Count && key(restored[r]) <= key(headItems[h]))
@@ -147,24 +181,63 @@ internal sealed class SegmentedQueue<T>(IActorStateManager state, string keyPref
                 : headItems[h++]);
         }
 
-        int chunks = (merged.Count + segmentSize - 1) / segmentSize;
-        int firstSegment = headSegment - (chunks - 1);
+        var chunks = Chunk(merged);
+        int lastSegment = keepHead ? headSegment - 1 : headSegment;
+        int firstSegment = lastSegment - (chunks.Count - 1);
 
-        for (int c = 0; c < chunks; c++)
+        int moved = -1;
+        if (commit != null && headItems.Count == 1 && BytesOf(headItems) > maxBytes)
         {
-            await state.SetStateAsync(SegmentKey(firstSegment + c), new Queue<T>(merged.Skip(c * segmentSize).Take(segmentSize)));
+            moved = chunks.FindIndex(c => c.Count == 1 && key(c.Peek()) == key(headItems[0]));
+            if (moved >= 0 && moved < chunks.Count - 1)
+            {
+                await state.SetStateAsync(SegmentKey(firstSegment + moved), chunks[moved]);
+                await commit();
+            }
+            else
+            {
+                moved = -1;
+            }
+        }
+
+        for (int c = 0; c < chunks.Count; c++)
+        {
+            if (c != moved)
+            {
+                await state.SetStateAsync(SegmentKey(firstSegment + c), chunks[c]);
+            }
         }
 
         return (range ?? new QueueMetadata()) with
         {
             HeadSegment = firstSegment,
             TailSegment = Math.Max(tailSegment, headSegment),
-            Count = count + restored.Count
+            Count = count + restored.Count,
+            TailBytes = headSegment >= tailSegment && !keepHead ? null : range?.TailBytes
         };
     }
 
+    /// <summary>Splits items, in order, into segments within both limits.</summary>
+    private List<Queue<T>> Chunk(List<T> items)
+    {
+        var chunks = new List<Queue<T>>();
+        long bytes = 0;
+        foreach (var item in items)
+        {
+            int size = sizeOf?.Invoke(item) ?? 0;
+            if (chunks.Count == 0 || chunks[^1].Count >= segmentSize || bytes + size > maxBytes)
+            {
+                chunks.Add(new Queue<T>());
+                bytes = 0;
+            }
+            chunks[^1].Enqueue(item);
+            bytes += size;
+        }
+        return chunks;
+    }
+
     /// <summary>
-    /// Unloads full segments more than <paramref name="bufferSegments"/> past the head (never the tail)
+    /// Unloads closed segments more than <paramref name="bufferSegments"/> past the head (never the tail)
     /// from the actor's memory; they stay in the store under the same key and are recorded in the
     /// offloaded range. Best-effort: a segment that can't be unloaded stays loaded, and nothing throws.
     /// </summary>
@@ -183,7 +256,7 @@ internal sealed class SegmentedQueue<T>(IActorStateManager state, string keyPref
 
                 string segmentKey = SegmentKey(segmentNum);
                 var segment = await state.TryGetStateAsync<Queue<T>>(segmentKey);
-                if (!segment.HasValue || segment.Value.Count != segmentSize)
+                if (!segment.HasValue)
                 {
                     continue;
                 }

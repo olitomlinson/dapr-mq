@@ -31,7 +31,7 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
     public const string ReminderName = "schedule-due";
     internal const string MetadataKey = "metadata";
     internal const string HoursKey = "sched_hours";
-    private const int SegmentSize = 100;
+    private const int SegmentSize = PayloadStoreConfig.SegmentItems;
     private const int MaxItemsPerSchedule = 10_000;
     private const int MaxEntriesPerDelivery = 1_000;
     private static readonly TimeSpan LostReminderGrace = TimeSpan.FromSeconds(30);
@@ -67,7 +67,8 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
 
     private static string HourKey(long hour) => $"sched_hour_{hour}";
 
-    private SegmentedQueue<ScheduledItem> List(long second) => new(StateManager, $"sched_{second}", SegmentSize, Logger);
+    private SegmentedQueue<ScheduledItem> List(long second) => new(StateManager, $"sched_{second}", SegmentSize, Logger,
+        _payloadConfig.SegmentMaxBytes, i => PayloadStoreConfig.InlineSize(i.Item?.ItemJson ?? string.Empty));
 
     private double Now => _time.GetUtcNow().ToUnixTimeMilliseconds() / 1000.0;
 
@@ -106,11 +107,14 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
 
         // The segments this batch is appended to are rewritten with it.
         var rewritten = new List<string>();
-        foreach (long second in seconds.Distinct())
+        foreach (var group in request.Items.Select((item, i) => (item.Item, Second: seconds[i])).GroupBy(e => e.Second))
         {
+            long second = group.Key;
+            // The smallest item is the likeliest to be added to the tail rather than to a new segment.
+            var smallest = new ScheduledItem { ScheduleId = string.Empty, DueAt = 0, Item = group.MinBy(e => e.Item.ItemJson.Length).Item };
             if ((await HourMapAsync(second / 3600))?.GetValueOrDefault(second) is { } range
                 && await StateManager.TryGetStateAsync<Queue<ScheduledItem>>(List(second).SegmentKey(range.TailSegment)) is { HasValue: true } tail
-                && tail.Value.Count < SegmentSize)
+                && await List(second).NextSegmentAsync(range, smallest) == range.TailSegment)
             {
                 rewritten.AddRange(tail.Value.Where(e => e.Item != null).Select(e => e.Item!.ItemJson));
             }
@@ -146,14 +150,10 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
             var map = (await HourMapAsync(second / 3600, create: true))!;
             map.TryGetValue(second, out var range);
 
-            int segment = await NextSegmentAsync(second, range);
+            var entry = new ScheduledItem { ScheduleId = string.Empty, DueAt = item.DeliverAt ?? now, Item = item.Item };
+            int segment = await List(second).NextSegmentAsync(range, entry);
             var id = new ScheduleId(second, segment, NewRandom(), request.SessionId);
-            map[second] = await List(second).AppendAsync(range, new ScheduledItem
-            {
-                ScheduleId = id.ToString(),
-                DueAt = item.DeliverAt ?? now,
-                Item = item.Item
-            });
+            map[second] = await List(second).AppendAsync(range, entry with { ScheduleId = id.ToString() });
             _dirtyHours.Add(second / 3600);
             ids.Add(id.ToString());
         }
@@ -167,17 +167,6 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
 
     private static ScheduleResponse ScheduleError(string code, string message) =>
         new() { Success = false, ErrorCode = code, ErrorMessage = message };
-
-    /// <summary>The segment AppendAsync will write to: a new one once the tail is full, as it decides.</summary>
-    private async Task<int> NextSegmentAsync(long second, QueueMetadata? range)
-    {
-        if (range == null)
-        {
-            return 0;
-        }
-        var tail = await StateManager.TryGetStateAsync<Queue<ScheduledItem>>(List(second).SegmentKey(range.TailSegment));
-        return tail.HasValue && tail.Value.Count >= SegmentSize ? range.TailSegment + 1 : range.TailSegment;
-    }
 
     /// <summary>11 characters, as lock ids use.</summary>
     private static string NewRandom() =>

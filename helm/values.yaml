@@ -24,8 +24,8 @@ dapr:
   logLevel: "info"
 
   # Largest request or response body the gateway and worker sidecars accept (dapr.io/max-body-size).
-  # The largest save is a full segment (100 x blobStore.inlineMaxBytes, 6.25Mi) plus the 8Mi of inline
-  # items one actor turn moves, and up to 1Mi around them: 15.25Mi. Startup fails if they don't fit.
+  # One request, and so one item, can hold this less segmentMaxBytes and 1Mi inline: 14Mi. An actor turn also
+  # moves up to 8Mi of inline items (or blobStore.inlineMaxBytes, if larger); startup fails if that doesn't fit.
   maxBodySize: "16Mi"
 
   # REQUIRED: Name of the Dapr state store Component CR deployed in your namespace
@@ -162,6 +162,10 @@ gateway:
 
   # Affinity rules
   affinity: {}
+
+# Inline item bytes in one queue segment, which closes at this size or at 100 items. Each enqueue rewrites the
+# last segment, so smaller means less written per enqueue and more state keys. A larger item has a segment to itself.
+segmentMaxBytes: 1048576
 
 # Object store configuration for large object / binary offload support.
 # Deploy a Dapr Binary Store Component (binarystore.azure.blobstorage, binarystore.aws.s3, ...) named to

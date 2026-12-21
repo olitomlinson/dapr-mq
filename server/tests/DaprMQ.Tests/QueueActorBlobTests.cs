@@ -365,28 +365,69 @@ public class QueueActorBlobTests
     {
         var actor = await CreateActorAsync(CreateMockStateManager());
         var expired = Inline(900) with { ExpiryAt = Now() - 10, ExpiryTtlSeconds = 3600 };
-        await EnqueueAsync(actor, expired, expired, expired, expired, Inline(10));
+        await EnqueueAsync(actor, expired, expired, expired, expired, expired, Inline(10));
 
-        // Three pass the limit: they could all be going to the dead-letter queue in one call.
+        // Two at a time: they could all be going to the dead-letter queue in one call.
+        Assert.True((await actor.Dequeue(new DequeueRequest())).ExpiredMore);
         Assert.True((await actor.Dequeue(new DequeueRequest())).ExpiredMore);
         Assert.Single((await actor.Dequeue(new DequeueRequest())).Items);
     }
 
     [Fact]
-    public async Task Enqueue_TailTooLargeToRewrite_IsRefusedAndStagesNothing()
+    public async Task Enqueue_AfterALargeItem_IsAccepted()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+
+        await EnqueueAsync(actor, Inline(12 * 1024 * 1024));
+        var result = await actor.Enqueue(new EnqueueRequest { Items = [Inline(12 * 1024 * 1024)] });
+
+        Assert.True(result.Success, result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Enqueue_ItemOverTheLimit_IsRefusedAndStagesNothing()
     {
         var state = CreateMockStateManager();
         var actor = await CreateActorAsync(state);
-        await EnqueueAsync(actor, Inline(12 * 1024 * 1024));
         state.Invocations.Clear();
 
-        var result = await actor.Enqueue(new EnqueueRequest { Items = [Inline(5 * 1024 * 1024)] });
+        var result = await actor.Enqueue(new EnqueueRequest { Items = [Inline(15 * 1024 * 1024)] });
 
         Assert.False(result.Success);
         Assert.Equal("PAYLOAD_TOO_LARGE", result.ErrorCode);
         Assert.Contains("dapr.maxBodySize", result.ErrorMessage);
+        Assert.DoesNotContain("consumers", result.ErrorMessage);
         state.Verify(m => m.SetStateAsync(It.IsAny<string>(), It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
         state.Verify(m => m.SaveStateAsync(It.IsAny<CancellationToken>()), Times.Never);
-        Assert.True((await actor.Enqueue(new EnqueueRequest { Items = [Inline(1024)] })).Success);
+    }
+
+    /// <summary>The second goes behind the first, so the first moves: in a save of its own, both at once being too large.</summary>
+    [Fact]
+    public async Task Nack_OfTwoLargeItemsInOrder_TakesAnExtraSave_AndKeepsTheirOrder()
+    {
+        var state = CreateMockStateManager();
+        var actor = await CreateActorAsync(state);
+        EnqueueItem Large(char c) => new() { ItemJson = $"\"{new string(c, 12 * 1024 * 1024)}\"", Priority = 1 };
+        foreach (var c in "abc")
+        {
+            await EnqueueAsync(actor, Large(c));
+        }
+        var locks = new List<string>();
+        for (int i = 0; i < 2; i++)
+        {
+            locks.Add((await actor.DequeueLocked(new DequeueLockedRequest { AllowCompetingConsumers = true })).Items[0].LockId);
+        }
+
+        await actor.Nack(new NackRequest { LockId = locks[0] });
+        state.Invocations.Clear();
+        await actor.Nack(new NackRequest { LockId = locks[1] });
+
+        state.Verify(m => m.SaveStateAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        var order = new List<char>();
+        for (int i = 0; i < 3; i++)
+        {
+            order.Add((await actor.Dequeue(new DequeueRequest())).Items[0].ItemJson[1]);
+        }
+        Assert.Equal(['a', 'b', 'c'], order);
     }
 }

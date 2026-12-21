@@ -22,15 +22,27 @@ public partial class PayloadStoreConfig
     /// <summary>
     /// Inline item bytes, as stored, that one save or actor call moves: returned or locked by a dequeue, restored
     /// from lapsed locks, dead-lettered on expiry, or delivered from a schedule. A turn's save can also
-    /// rewrite one full segment, so this plus SegmentItems x InlineMaxBytes must fit the sidecar's body
-    /// limit (see Validate). At least one item always moves.
+    /// rewrite one segment, so this plus SegmentMaxBytes must fit the sidecar's body limit (see Validate).
+    /// At least one item always moves.
     /// </summary>
     public int TurnInlineMaxBytes { get; init; } = 8 * 1024 * 1024;
 
     /// <summary>The largest body the sidecar accepts (dapr.io/max-body-size), so the most one actor turn can save.</summary>
     public long DaprMaxBodyBytes { get; init; } = 16L * 1024 * 1024;
 
-    /// <summary>Items in one queue segment.</summary>
+    /// <summary>
+    /// Inline item bytes, as stored, in one queue segment. It bounds what an enqueue adds to its save by
+    /// rewriting the last segment. An item over it gets a segment to itself.
+    /// </summary>
+    public int SegmentMaxBytes { get; init; } = 1024 * 1024;
+
+    /// <summary>
+    /// The most one request, and so one item, can hold inline. Saved with a segment and everything besides
+    /// payloads, it fits the sidecar's body limit, so whether it is accepted doesn't depend on what is queued.
+    /// </summary>
+    public long RequestMaxBytes => DaprMaxBodyBytes - SegmentMaxBytes - EnvelopeBytes;
+
+    /// <summary>The most items in one queue segment.</summary>
     public const int SegmentItems = 100;
 
     /// <summary>Room for everything besides payloads in one save or response: up to 1,000 items' own fields, and metadata.</summary>
@@ -44,8 +56,7 @@ public partial class PayloadStoreConfig
 
     /// <summary>
     /// Throws unless the largest save, actor response and delivery these settings allow fit the sidecar's
-    /// body limit and the SDKs' receive limit. With offload off (InlineMaxBytes 0) inline items have no
-    /// size limit, so nothing bounds a segment and only the other rules are checked.
+    /// body limit and the SDKs' receive limit.
     /// </summary>
     public void Validate(long daprMaxBodyBytes)
     {
@@ -55,12 +66,17 @@ public partial class PayloadStoreConfig
                 "DAPRMQ_INLINE_DELIVERY_MAX_BYTES must be at least DAPRMQ_INLINE_MAX_BYTES: a payload stored inline is always returned inline.");
         }
 
-        var largestSave = (long)SegmentItems * InlineMaxBytes + TurnInlineMaxBytes + EnvelopeBytes;
+        if (SegmentMaxBytes < 1)
+        {
+            throw new InvalidOperationException("DAPRMQ_SEGMENT_MAX_BYTES must be positive.");
+        }
+
+        var largestSave = (long)SegmentMaxBytes + Math.Max(TurnInlineMaxBytes, InlineMaxBytes) + EnvelopeBytes;
         if (largestSave > daprMaxBodyBytes)
         {
             throw new InvalidOperationException(
-                $"DAPRMQ_INLINE_MAX_BYTES ({InlineMaxBytes}) allows an actor to save {largestSave} bytes at once, over the sidecar's " +
-                $"limit of {daprMaxBodyBytes} (DAPRMQ_DAPR_MAX_BODY_SIZE, which must match dapr.io/max-body-size). Lower the first or raise both others.");
+                $"DAPRMQ_SEGMENT_MAX_BYTES ({SegmentMaxBytes}) and DAPRMQ_INLINE_MAX_BYTES ({InlineMaxBytes}) allow an actor to save {largestSave} bytes at once, over the sidecar's " +
+                $"limit of {daprMaxBodyBytes} (DAPRMQ_DAPR_MAX_BODY_SIZE, which must match dapr.io/max-body-size). Lower the first two or raise both others.");
         }
 
         var largestDelivery = (long)Math.Max(InlineDeliveryMaxBytes, BatchBudgetBytes) + EnvelopeBytes;

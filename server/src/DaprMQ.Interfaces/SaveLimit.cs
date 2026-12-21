@@ -25,31 +25,37 @@ public static class SaveLimit
 
     /// <summary>Whether the request's own items fit in one save. Null if so, otherwise the reason and the remedy.</summary>
     public static string? CheckRequest(PayloadStoreConfig config, IReadOnlyList<EnqueueItem> items) =>
-        CheckAppend(config, items, []);
+        Check(config, items, [], config.RequestMaxBytes);
 
-    /// <summary>As CheckRequest, for items appended to a segment already holding <paramref name="existing"/>.</summary>
-    public static string? CheckAppend(PayloadStoreConfig config, IReadOnlyList<EnqueueItem> items, IEnumerable<string> existing)
+    /// <summary>
+    /// As CheckRequest, for items appended to segments already holding <paramref name="existing"/>. One segment
+    /// always fits; only a request spread over many priorities or delivery times rewrites more than one.
+    /// </summary>
+    public static string? CheckAppend(PayloadStoreConfig config, IReadOnlyList<EnqueueItem> items, IEnumerable<string> existing) =>
+        CheckRequest(config, items) ?? Check(config, items, existing, config.DaprMaxBodyBytes);
+
+    private static string? Check(PayloadStoreConfig config, IReadOnlyList<EnqueueItem> items, IEnumerable<string> existing, long limit)
     {
         var held = existing as IReadOnlyCollection<string> ?? existing.ToList();
         long overhead = (long)ItemOverheadBytes * (items.Count + held.Count) + 2L * items.Sum(i => (long)(i.IdempotencyKey?.Length ?? 0));
 
         // Most batches are far under the limit: skip measuring them exactly.
         long chars = items.Sum(i => (long)i.ItemJson.Length) + held.Sum(j => (long)j.Length);
-        if (chars * MaxBytesPerChar + overhead <= config.DaprMaxBodyBytes)
+        if (chars * MaxBytesPerChar + overhead <= limit)
         {
             return null;
         }
 
         long added = items.Sum(i => (long)PayloadStoreConfig.InlineSize(i.ItemJson));
         long present = held.Sum(j => (long)PayloadStoreConfig.InlineSize(j));
-        if (added + present + overhead <= config.DaprMaxBodyBytes)
+        if (added + present + overhead <= limit)
         {
             return null;
         }
 
         var why = present == 0
             ? $"The request's items need {MiB(added + overhead)}"
-            : $"The request's items need {MiB(added)}, and are saved together with {MiB(present)} already waiting at the end of the queue";
+            : $"The request's items need {MiB(added)}, and are saved together with {MiB(present)} already waiting in the queue";
         var remedies = new List<string>();
         if (items.Count > 1)
         {
@@ -64,7 +70,7 @@ public static class SaveLimit
         {
             remedies.Add("turn on large payload offload, which needs a Dapr Binary Store (Helm: blobStore.inlineMaxBytes; otherwise DAPRMQ_INLINE_MAX_BYTES)");
         }
-        return $"{why}, over the {MiB(config.DaprMaxBodyBytes)} that can be saved at once. Nothing was stored. To fix it: {string.Join("; or ", remedies)}.";
+        return $"{why}, over the {MiB(limit)} that can be saved at once. Nothing was stored. To fix it: {string.Join("; or ", remedies)}.";
     }
 
     /// <summary>
