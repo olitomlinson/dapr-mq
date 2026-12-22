@@ -678,7 +678,7 @@ limit; the rest goes on the next tick. A call that times out (`DAPRMQ_TOPIC_RELA
 2000) may still have committed, so it is resent from the same cursor. Each relayed item carries its
 topic sequence, and the subscriber queue skips any at or below the highest it has accepted
 (`RelayedThroughSequence` in its `metadata`), whatever its dedup setting
-([relay-high-water-mark.md](../proposals/open/relay-high-water-mark.md)). That relies on a topic's
+([relay-high-water-mark.md](../proposals/done/relay-high-water-mark.md)). That relies on a topic's
 sequences never going back, so deleting a topic must delete its subscriber queues.
 
 **Cleanup**: a `reap-items` reminder deletes items once every subscriber's cursor has passed them;
