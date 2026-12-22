@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261222T163633Z_python_ci-ubuntu-latest_queue-drain",
+  "timestampUtc": "2026-12-22T16:36:33.959841+00:00",
+  "sdk": {
+    "name": "python",
+    "version": "0.0.0a0",
+    "runtime": "CPython 3.12.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "0d8b9f6a2cde10ec9acdbc3315d664711c996d1c",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 1,
+    "schedulerReplicas": 3,
+    "loadBalancer": false,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "pr",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain",
+    "key": "queue:4000@10ms/active100",
+    "params": {
+      "messages": 4000,
+      "settleMs": 10,
+      "maxActiveMessages": 100,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 0,
+      "tailMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 0.33841936800001804,
+    "wallClockSeconds": 2.1091536160000146,
+    "messagesPerSecond": 1896.4953380616978,
+    "idealSeconds": 0.4,
+    "efficiency": 0.18964953380616978,
+    "timeToFirstMessageSeconds": 0.024239125000008244,
+    "peakConcurrentHandlers": 100,
+    "deliveryLatencyMs": {
+      "count": 4000,
+      "mean": 1258.68575,
+      "p50": 1251,
+      "p95": 2079,
+      "p99": 2161,
+      "max": 2173
+    },
+    "messagesHandled": 4000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 6
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        1943,
+        1854,
+        203
+      ],
+      "busyHandlers": [
+        19.772,
+        19.023,
+        1.971
+      ]
+    }
+  }
+}
