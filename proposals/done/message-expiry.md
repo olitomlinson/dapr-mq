@@ -1,7 +1,7 @@
 # Message expiry
 
 **Status:** implemented, except the pubsub component (phase 3) and the shared topic blob parts, which wait on
-[large-payload-offload.md](../open/large-payload-offload.md). Needed by that proposal's topic design (open question 2).
+[large-payload-offload.md](large-payload-offload.md). Needed by that proposal's topic design (open question 2).
 
 ## Context
 
@@ -218,7 +218,7 @@ trying to process. Without the cap a poison item can be redelivered repeatedly, 
 
 ### Offloaded payloads
 
-How expiry interacts with [large-payload offload](../open/large-payload-offload.md):
+How expiry interacts with [large-payload offload](large-payload-offload.md):
 
 - **Consumer-owned blobs** (plain queues, no `reapAt`): dropping an expired item schedules its blob's
   reap, the same as a plain dequeue does today. Otherwise the blob would leak.

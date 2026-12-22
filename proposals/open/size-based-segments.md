@@ -1,7 +1,7 @@
 # Size-based segments
 
 **Status:** proposed. Builds on the transport limits in #154 and the size refusals in #155. Mostly for deployments that
-run with large payload offload turned off ([large-payload-offload.md](large-payload-offload.md)).
+run with large payload offload turned off ([large-payload-offload.md](../done/large-payload-offload.md)).
 
 ## Context
 

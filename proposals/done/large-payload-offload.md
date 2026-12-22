@@ -1,6 +1,6 @@
 # Large payloads: one storage rule, consumer-chosen delivery
 
-**Status:** implemented (2026-12-20): phases 1 to 3 in #137 to #141, phase 5 in #144, #145, #146, #148 and #149, phase 6 in the docs PR; phase 4 was dropped. Topic publish (open question 2) followed in #153, and the transport limits (open question 6) in the transport limits PR. Builds on [binary-store-migration.md](../done/binary-store-migration.md) (implemented).
+**Status:** implemented (2026-12-20): phases 1 to 3 in #137 to #141, phase 5 in #144, #145, #146, #148 and #149, phase 6 in the docs PR; phase 4 was dropped. Topic publish (open question 2) followed in #153, and the transport limits (open question 6) in #154. Builds on [binary-store-migration.md](binary-store-migration.md) (implemented).
 
 ## Context
 
@@ -179,7 +179,7 @@ The server verifies the signature and expiry, then streams the blob. It never ca
 
 Fetching by lock id, with a read-only actor turn to find the blob and check the lock, was considered
 and rejected. It costs a turn on the queue's actor for every fetch, and that actor is the per-queue
-bottleneck ([per-queue-ack-aggregator.md](per-queue-ack-aggregator.md)).
+bottleneck ([per-queue-ack-aggregator.md](../open/per-queue-ack-aggregator.md)).
 
 **If a blob is missing on delivery or fetch,** the server logs an error and fails the call. A locked
 item comes back when its lock expires, and goes to the dead-letter queue after `MaxDeliveryCount`. A
@@ -425,7 +425,7 @@ and anything larger is left to client-side claim-check libraries:
    - *Recommendation:* deployment-wide for now.
 2. **Topic publish.** A blob shared by N subscriber queues would be reaped on the first subscriber's
    acknowledge.
-   - *Recommendation:* with message expiry ([message-expiry.md](../done/message-expiry.md)), upload the
+   - *Recommendation:* with message expiry ([message-expiry.md](message-expiry.md)), upload the
      payload once and give the blob reference a `reapAt`: the message's expiry plus a 24-hour grace period.
      `ScheduleBlobReapingIfNeeded` skips references with `reapAt`. The API server schedules the deletion
      before uploading, then publishes, so a crash at any point can't leak. Dead-lettering copies the

@@ -318,7 +318,7 @@ A null `ExpiryAt` (items planted by tests) never expires.
 
 ## Large payloads
 
-One storage rule, and the consumer's call decides how a payload comes back ([proposal](../proposals/open/large-payload-offload.md),
+One storage rule, and the consumer's call decides how a payload comes back ([proposal](../proposals/done/large-payload-offload.md),
 [API reference](API_REFERENCE.md#large-payloads)).
 
 - **Storage rule.** A payload is bytes plus a content type. The API server keeps it inline in the segment when it is JSON
@@ -811,7 +811,7 @@ metadata:
 
 - [design/sessions.md](design/sessions.md) - Session-based ordered sub-queues (SessionCoordinatorActor, leasing, enforcement)
 - [design/scheduled-delivery.md](design/scheduled-delivery.md) - Delayed delivery and cancel (ScheduleActor)
-- [large-payload-offload.md](../proposals/open/large-payload-offload.md) - Large payloads: offload to the Binary Store, claim tokens, streaming
+- [large-payload-offload.md](../proposals/done/large-payload-offload.md) - Large payloads: offload to the Binary Store, claim tokens, streaming
 - [Dapr Actors Documentation](https://docs.dapr.io/developing-applications/building-blocks/actors/)
 - [Virtual Actor Pattern (Orleans)](https://www.microsoft.com/en-us/research/project/orleans-virtual-actors/)
 - [Actor Model (Wikipedia)](https://en.wikipedia.org/wiki/Actor_model)

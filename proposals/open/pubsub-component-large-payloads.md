@@ -1,7 +1,7 @@
 # Large payloads in the DaprMQ pub/sub component
 
 **Status:** proposed (2026-12-20). Not yet implemented. Builds on
-[large-payload-offload.md](large-payload-offload.md), and uses its phase 5 Go SDK (#146).
+[large-payload-offload.md](../done/large-payload-offload.md), and uses its phase 5 Go SDK (#146).
 Relates to
 [client-sidecar-blob-reads.md](client-sidecar-blob-reads.md).
 

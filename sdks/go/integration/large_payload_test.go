@@ -1,6 +1,6 @@
 package integration
 
-// Phase 5 of proposals/open/large-payload-offload.md for the Go SDK: streaming enqueue and dequeue
+// Phase 5 of proposals/done/large-payload-offload.md for the Go SDK: streaming enqueue and dequeue
 // over the HTTP endpoints, and claim-token payloads on buffered dequeue and Consume. Mirrors the
 // .NET SDK's LargePayloadTests.
 

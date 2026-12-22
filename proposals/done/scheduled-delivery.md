@@ -534,7 +534,7 @@ unit tests follow each SDK's existing style.
   Normally the two are within a second. They drift apart only while a failing target is retried,
   which eats into the time to live; an item that expires before it is forwarded is still forwarded
   and handled by the expiry rules on arrival, so it is never delivered expired. A fixed expiry is
-  needed because [large-payload-offload.md](../open/large-payload-offload.md) schedules a shared topic blob's
+  needed because [large-payload-offload.md](large-payload-offload.md) schedules a shared topic blob's
   deletion at publish, for expiry + 24 hours, which has to be known then.
 - **The expiry fields are already on the enqueue item:** `ExpiryAt`, `ExpiryTtlSeconds` and, on
   dead-lettered items, `OriginalExpiryTtlSeconds`
@@ -550,7 +550,7 @@ unit tests follow each SDK's existing style.
 - **Tests (this proposal's):** a scheduled item's `ExpiryAt` is `deliverAt` + `ExpiryTtlSeconds`, an
   immediate item in the same batch is stamped from now, and the fields reach the target unchanged.
 
-**[large-payload-offload.md](../open/large-payload-offload.md)** (proposed, on `main`):
+**[large-payload-offload.md](large-payload-offload.md)** (proposed, on `main`):
 
 - **`enqueue-object` becomes `enqueue-stream`.** Whichever lands second moves the `deliver-at`
   header to `enqueue-stream`.
