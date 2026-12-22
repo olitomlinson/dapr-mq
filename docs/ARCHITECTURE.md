@@ -674,7 +674,12 @@ unreachable subscriber cannot delay delivery to any other. A per-subscriber circ
 (exponential backoff, then blacklist after a sustained failure streak) keeps a permanently-broken
 subscriber from consuming relay resources; recovery is manual only, via `ResetCircuitBreaker`. A batch
 stops at 100 items or `TurnInlineMaxBytes` (8 MiB) of inline items, so one call stays under the sidecar's body
-limit; the rest goes on the next tick.
+limit; the rest goes on the next tick. A call that times out (`DAPRMQ_TOPIC_RELAY_TIMEOUT_MS`, default
+2000) may still have committed, so it is resent from the same cursor. Each relayed item carries its
+topic sequence, and the subscriber queue skips any at or below the highest it has accepted
+(`RelayedThroughSequence` in its `metadata`), whatever its dedup setting
+([relay-high-water-mark.md](../proposals/open/relay-high-water-mark.md)). That relies on a topic's
+sequences never going back, so deleting a topic must delete its subscriber queues.
 
 **Cleanup**: a `reap-items` reminder deletes items once every subscriber's cursor has passed them;
 a per-generation `reap-generation-{id}` reminder deletes a superseded subscriber-set snapshot after

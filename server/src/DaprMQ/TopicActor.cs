@@ -567,7 +567,7 @@ public class TopicActor : Actor, ITopicActor, IRemindable
     private async Task<EnqueueResponse> EnqueueWithTimeoutAsync(string subscriberId, EnqueueRequest enqueueRequest)
     {
         var actorId = new ActorId(BuildSubscriberQueueActorId(subscriberId));
-        var timeout = TimeSpan.FromSeconds(_config.RelayTickTimeoutSeconds);
+        var timeout = TimeSpan.FromMilliseconds(_config.RelayTickTimeoutMilliseconds);
 
         try
         {
@@ -654,7 +654,8 @@ public class TopicActor : Actor, ITopicActor, IRemindable
                     }
 
                     inlineBytes += size;
-                    batch.Add(topicItem.Item);
+                    // The subscriber queue skips sequences it already holds, so a resend after a timeout is harmless.
+                    batch.Add(topicItem.Item with { RelaySequence = advanced });
                 }
 
                 advanced++;

@@ -49,6 +49,13 @@ public record ActorMetadata
     /// compares these, never indexes by them.
     /// </summary>
     public long NextSequence { get; init; } = 0;
+
+    /// <summary>
+    /// The highest EnqueueItem.RelaySequence this queue has accepted, or null if no relayed item has
+    /// arrived. Relayed items at or below it are skipped. Correct only while the feeding topic's
+    /// sequences never go back: deleting a topic must delete its subscriber queues.
+    /// </summary>
+    public long? RelayedThroughSequence { get; init; }
 }
 
 /// <summary>
@@ -1371,6 +1378,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             var deduplicatedIndexes = new List<int>();
             var touchedIdempotencyKeys = new List<string>();
             var processedPriorities = new HashSet<int>();
+            long? relayedThrough = metadata.RelayedThroughSequence;
 
             // Process each priority group
             foreach (var group in groupedItems)
@@ -1380,6 +1388,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
                 foreach (var (item, index) in group)
                 {
+                    // A topic relay resend: this queue already holds the item. Independent of DedupEnabled.
+                    if (item.RelaySequence is long relaySequence && relaySequence <= relayedThrough)
+                    {
+                        totalDeduplicated++;
+                        deduplicatedIndexes.Add(index);
+                        continue;
+                    }
+
                     if (!string.IsNullOrEmpty(item.IdempotencyKey) && metadata.Config.DedupEnabled)
                     {
                         var idemKey = $"idem_{item.IdempotencyKey}";
@@ -1423,6 +1439,12 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 // `metadata` was read before EnqueueInternal staged the items, and offloading
                 // from it would write the batch's count, tail and sequence back out.
                 await CheckAndOffloadSegmentsAsync(priority, await GetMetadataAsync());
+            }
+
+            // Staged with the items, so the mark and what it covers commit together.
+            if (request.Items.Max(i => i.RelaySequence) is long highest && (relayedThrough is not long mark || highest > mark))
+            {
+                await SetMetadataAsync(await GetMetadataAsync() with { RelayedThroughSequence = highest });
             }
 
             // Commit all staged changes atomically (all items across all priorities)
