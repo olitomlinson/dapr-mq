@@ -112,7 +112,7 @@ The `message` gives the sizes and the ways to fix it: send fewer items per reque
 
 An item's JSON is never
 interpreted as a reference to stored data, whatever fields it has
-([large-payload-offload.md](../proposals/open/large-payload-offload.md)).
+([large-payload-offload.md](../proposals/done/large-payload-offload.md)).
 
 ### Stream a payload in or out
 

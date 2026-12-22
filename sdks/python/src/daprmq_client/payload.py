@@ -1,4 +1,4 @@
-"""Large payloads: streamed payloads and claim tokens (proposals/open/large-payload-offload.md)."""
+"""Large payloads: streamed payloads and claim tokens (proposals/done/large-payload-offload.md)."""
 
 from __future__ import annotations
 

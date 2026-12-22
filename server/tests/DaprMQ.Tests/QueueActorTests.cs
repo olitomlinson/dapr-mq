@@ -677,6 +677,89 @@ public partial class QueueActorTests
         Assert.Equal(0, result.ItemsEnqueued);
     }
 
+    private static Interfaces.EnqueueRequest Relayed(params long[] sequences) => new()
+    {
+        Items = sequences.Select(s => new Interfaces.EnqueueItem { ItemJson = s.ToString(), Priority = 1, RelaySequence = s }).ToList()
+    };
+
+    private static async Task<List<string>> DrainAsync(QueueActor actor) =>
+        (await actor.Dequeue(new Interfaces.DequeueRequest { Count = 100 })).Items.Select(i => i.ItemJson).ToList();
+
+    [Fact]
+    public async Task Enqueue_RelayedItemsAtOrBelowTheMark_AreSkipped()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await actor.Enqueue(Relayed(0, 1, 2));
+
+        var resent = await actor.Enqueue(Relayed(1, 2));
+
+        Assert.True(resent.Success);
+        Assert.Equal(0, resent.ItemsEnqueued);
+        Assert.Equal(2, resent.ItemsDeduplicated);
+        Assert.Equal([0, 1], resent.DeduplicatedIndexes);
+        Assert.Equal(["0", "1", "2"], await DrainAsync(actor));
+    }
+
+    [Fact]
+    public async Task Enqueue_RelayedBatchOverlappingTheMark_KeepsOnlyTheNewItemsInOrder()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await actor.Enqueue(Relayed(0, 1));
+
+        var resent = await actor.Enqueue(Relayed(1, 2, 3));
+
+        Assert.Equal(2, resent.ItemsEnqueued);
+        Assert.Equal(1, resent.ItemsDeduplicated);
+        Assert.Equal(["0", "1", "2", "3"], await DrainAsync(actor));
+    }
+
+    [Fact]
+    public async Task Enqueue_RelayedItemsAreSkippedWithDedupDisabled()
+    {
+        var actor = await CreateActorAsync(CreateMockStateManager());
+        await actor.ConfigureDedup(new Interfaces.ConfigureDedupRequest { Enabled = false });
+        await actor.Enqueue(Relayed(0, 1));
+
+        var resent = await actor.Enqueue(Relayed(0, 1));
+
+        Assert.Equal(0, resent.ItemsEnqueued);
+        Assert.Equal(["0", "1"], await DrainAsync(actor));
+    }
+
+    [Fact]
+    public async Task Enqueue_RaisesTheMarkInTheTurnsOneSave()
+    {
+        var state = CreateMockStateManager();
+        var actor = await CreateActorAsync(state);
+        long? markAtSave = null;
+        state.Setup(m => m.SaveStateAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => markAtSave = state.Object.GetStateAsync<ActorMetadata>("metadata").Result.RelayedThroughSequence)
+            .Returns(Task.CompletedTask);
+        state.Invocations.Clear();
+
+        await actor.Enqueue(Relayed(4, 5, 6));
+
+        state.Verify(m => m.SaveStateAsync(It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(6, markAtSave);
+    }
+
+    [Fact]
+    public async Task Enqueue_ItemsWithoutARelaySequence_AreUnaffectedAndLeaveTheMark()
+    {
+        var state = CreateMockStateManager();
+        var actor = await CreateActorAsync(state);
+        await actor.Enqueue(Relayed(5));
+
+        var direct = await actor.Enqueue(new Interfaces.EnqueueRequest
+        {
+            Items = [new Interfaces.EnqueueItem { ItemJson = "\"direct\"", Priority = 1 }]
+        });
+
+        Assert.Equal(1, direct.ItemsEnqueued);
+        Assert.Equal(5, (await state.Object.GetStateAsync<ActorMetadata>("metadata")).RelayedThroughSequence);
+        Assert.Equal(["5", "\"direct\""], await DrainAsync(actor));
+    }
+
     [Fact]
     public async Task ConfigureDedup_WithEnabledFalse_DisablesDedupOnSubsequentEnqueue()
     {

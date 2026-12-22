@@ -1,12 +1,12 @@
 # Direct blob reads through the client's own sidecar (opt-in)
 
 **Status:** proposed (2026-12-18). Not yet implemented. Builds on
-[large-payload-offload.md](large-payload-offload.md), and needs its phase 2 (claim tokens on every
+[large-payload-offload.md](../done/large-payload-offload.md), and needs its phase 2 (claim tokens on every
 path) and phase 5 (SDK claim-token fetch) first.
 
 ## Context
 
-After [large-payload-offload.md](large-payload-offload.md), a consumer gets any payload it can't
+After [large-payload-offload.md](../done/large-payload-offload.md), a consumer gets any payload it can't
 receive inline as a signed claim token. It fetches the bytes through the API server, with
 `GET /object/{token}` or gRPC `GetObject`. The API server is the only component with a Dapr sidecar
 and the Binary Store component (`daprmq-blobstore`), so it's the only one that can read a blob.

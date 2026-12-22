@@ -36,6 +36,13 @@ public record EnqueueItem
     public string? IdempotencyKey { get; init; } = null;
 
     /// <summary>
+    /// The item's topic sequence, set only by TopicActor's relay. The subscriber queue skips an item
+    /// at or below the highest one it has accepted, so a relay call resent after a timeout is harmless.
+    /// Never mapped from a client request and never stored with the item.
+    /// </summary>
+    public long? RelaySequence { get; init; }
+
+    /// <summary>
     /// When the item expires, in Unix seconds. Stamped by the API server; null means it never expires
     /// (only items queued before message expiry existed, or planted by tests).
     /// </summary>

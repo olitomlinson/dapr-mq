@@ -14,9 +14,9 @@ public class TopicActorConfig
 
     /// <summary>
     /// Per-subscriber Enqueue timeout within a relay tick. Task.WhenAll bounds tick wall-clock cost
-    /// by this value regardless of subscriber count.
+    /// by this value regardless of subscriber count. Env: DAPRMQ_TOPIC_RELAY_TIMEOUT_MS.
     /// </summary>
-    public int RelayTickTimeoutSeconds { get; init; } = 2;
+    public int RelayTickTimeoutMilliseconds { get; init; } = 2000;
 
     /// <summary>
     /// Ceiling for the relay reminder's dynamic backoff when a tick finds nothing new to send.

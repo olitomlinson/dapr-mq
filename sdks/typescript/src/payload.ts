@@ -1,4 +1,4 @@
-// Large payloads: streamed payloads and claim tokens (proposals/open/large-payload-offload.md).
+// Large payloads: streamed payloads and claim tokens (proposals/done/large-payload-offload.md).
 
 /**
  * A payload read as it arrives, from `dequeueStream`, `openObject` or a delivery's `openPayload()`.

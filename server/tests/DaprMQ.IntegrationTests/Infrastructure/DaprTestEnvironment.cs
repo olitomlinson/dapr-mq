@@ -467,6 +467,10 @@ public class DaprTestEnvironment : IAsyncLifetime
     /// <summary>Full log of the first API replica (the gateway when split); see <see cref="GetPostgresLogsAsync"/>.</summary>
     public Task<string> GetApiServerLogsAsync() => DockerAsync($"logs {_apiServerContainers[0].Id}");
 
+    /// <summary>Full logs of every actor-hosting app (the workers when split), joined.</summary>
+    public async Task<string> GetActorHostLogsAsync() =>
+        string.Join("\n", await Task.WhenAll(_actorHosts.Select(h => DockerAsync($"logs {h.App.Id}"))));
+
     /// <summary>Freezes every actor-hosting app (its sidecar keeps running): a hung worker.</summary>
     public async Task PauseWorkerAppsAsync()
     {

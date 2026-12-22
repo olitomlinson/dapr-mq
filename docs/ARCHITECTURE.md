@@ -318,7 +318,7 @@ A null `ExpiryAt` (items planted by tests) never expires.
 
 ## Large payloads
 
-One storage rule, and the consumer's call decides how a payload comes back ([proposal](../proposals/open/large-payload-offload.md),
+One storage rule, and the consumer's call decides how a payload comes back ([proposal](../proposals/done/large-payload-offload.md),
 [API reference](API_REFERENCE.md#large-payloads)).
 
 - **Storage rule.** A payload is bytes plus a content type. The API server keeps it inline in the segment when it is JSON
@@ -674,7 +674,12 @@ unreachable subscriber cannot delay delivery to any other. A per-subscriber circ
 (exponential backoff, then blacklist after a sustained failure streak) keeps a permanently-broken
 subscriber from consuming relay resources; recovery is manual only, via `ResetCircuitBreaker`. A batch
 stops at 100 items or `TurnInlineMaxBytes` (8 MiB) of inline items, so one call stays under the sidecar's body
-limit; the rest goes on the next tick.
+limit; the rest goes on the next tick. A call that times out (`DAPRMQ_TOPIC_RELAY_TIMEOUT_MS`, default
+2000) may still have committed, so it is resent from the same cursor. Each relayed item carries its
+topic sequence, and the subscriber queue skips any at or below the highest it has accepted
+(`RelayedThroughSequence` in its `metadata`), whatever its dedup setting
+([relay-high-water-mark.md](../proposals/done/relay-high-water-mark.md)). That relies on a topic's
+sequences never going back, so deleting a topic must delete its subscriber queues.
 
 **Cleanup**: a `reap-items` reminder deletes items once every subscriber's cursor has passed them;
 a per-generation `reap-generation-{id}` reminder deletes a superseded subscriber-set snapshot after
@@ -806,7 +811,7 @@ metadata:
 
 - [design/sessions.md](design/sessions.md) - Session-based ordered sub-queues (SessionCoordinatorActor, leasing, enforcement)
 - [design/scheduled-delivery.md](design/scheduled-delivery.md) - Delayed delivery and cancel (ScheduleActor)
-- [large-payload-offload.md](../proposals/open/large-payload-offload.md) - Large payloads: offload to the Binary Store, claim tokens, streaming
+- [large-payload-offload.md](../proposals/done/large-payload-offload.md) - Large payloads: offload to the Binary Store, claim tokens, streaming
 - [Dapr Actors Documentation](https://docs.dapr.io/developing-applications/building-blocks/actors/)
 - [Virtual Actor Pattern (Orleans)](https://www.microsoft.com/en-us/research/project/orleans-virtual-actors/)
 - [Actor Model (Wikipedia)](https://en.wikipedia.org/wiki/Actor_model)

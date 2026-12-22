@@ -466,6 +466,30 @@ public class TopicActorTests
     }
 
     [Fact]
+    public async Task RelayTick_StampsEachItemWithItsTopicSequence()
+    {
+        var stateData = new Dictionary<string, object>();
+        var mockStateManager = CreateMockStateManager(stateData);
+        var mockInvoker = new Mock<IQueueActorInvoker>();
+
+        List<EnqueueItem>? enqueuedItems = null;
+        mockInvoker.Setup(i => i.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
+                It.IsAny<ActorId>(), ActorMethodNames.Enqueue, It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<ActorId, string, EnqueueRequest, CancellationToken>((_, _, req, _) => enqueuedItems = req.Items)
+            .ReturnsAsync(new EnqueueResponse { Success = true });
+
+        var actor = await CreateActorAsync(mockStateManager, mockInvoker);
+
+        await actor.Publish(new PublishRequest { Items = [new EnqueueItem { ItemJson = "{}" }] }); // sequence 0, before the subscriber
+        await actor.Subscribe(new SubscribeRequest { SubscriberId = "sub-a" });
+        await actor.Publish(new PublishRequest { Items = [new EnqueueItem { ItemJson = "{}" }, new EnqueueItem { ItemJson = "{}" }] });
+
+        await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
+
+        Assert.Equal([1L, 2L], enqueuedItems!.Select(i => i.RelaySequence));
+    }
+
+    [Fact]
     public async Task RelayTick_PassesThePublishsExpiryUnchangedToEverySubscriber_EvenOneReachedLate()
     {
         var stateData = new Dictionary<string, object>();
@@ -602,7 +626,7 @@ public class TopicActorTests
                 It.IsAny<ActorId>(), ActorMethodNames.Enqueue, It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
             .Returns(new TaskCompletionSource<EnqueueResponse>().Task); // never completes
 
-        var config = new TopicActorConfig { RelayTickTimeoutSeconds = 1 };
+        var config = new TopicActorConfig { RelayTickTimeoutMilliseconds = 1000 };
         var actor = await CreateActorAsync(mockStateManager, mockInvoker, config);
 
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "sub-a" });

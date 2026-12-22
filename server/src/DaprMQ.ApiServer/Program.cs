@@ -211,7 +211,10 @@ builder.Services.AddSingleton<DaprMQ.IAdminReadService>(sp =>
         sp.GetRequiredService<IObjectStore>()));
 
 // Register TopicActor tunables (global defaults - see TopicActorConfig)
-builder.Services.AddSingleton(new TopicActorConfig());
+builder.Services.AddSingleton(new TopicActorConfig
+{
+    RelayTickTimeoutMilliseconds = builder.Configuration.GetValue("DAPRMQ_TOPIC_RELAY_TIMEOUT_MS", 2000)
+});
 builder.Services.TryAddSingleton(TimeProvider.System);
 
 // Register object store used to offload large item payloads (backed by a Dapr Binary Store component)
