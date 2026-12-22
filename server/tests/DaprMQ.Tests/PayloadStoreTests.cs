@@ -33,13 +33,24 @@ public class PayloadStoreTests
         TokenTtl = TimeSpan.FromMinutes(5)
     });
 
-    private PayloadStore Create(int limit = Limit) =>
+    private PayloadStore Create(int limit = Limit, bool storeConfigured = true) =>
         new(_store.Object, _reaper.Object, _issuer,
-            new PayloadStoreConfig { InlineMaxBytes = limit, InlineDeliveryMaxBytes = DeliveryCap, ObjectMaxBytes = ObjectCap },
+            new PayloadStoreConfig { InlineMaxBytes = limit, InlineDeliveryMaxBytes = DeliveryCap, ObjectMaxBytes = ObjectCap, BinaryStoreConfigured = storeConfigured },
             new BlobReapConfig { BackstopSeconds = 30, PostDownloadSeconds = 60 }, _time, NullLogger<PayloadStore>.Instance);
 
     private static EnqueueItem Item(int bytes, double? expiryAt = 1_000_100) =>
         new() { ItemJson = $"\"{new string('a', bytes - 2)}\"", ExpiryAt = expiryAt };
+
+    [Fact]
+    public async Task StoreStream_WithoutABinaryStore_IsRefusedBeforeAnythingIsScheduledOrRead()
+    {
+        var body = Body("{\"n\":1}");
+
+        await Assert.ThrowsAsync<ObjectStoreNotConfiguredException>(() => Create(0, storeConfigured: false).StoreStreamAsync("q", body, "application/json", null));
+
+        Assert.Equal(0, body.Position);
+        Assert.Empty(_calls);
+    }
 
     [Fact]
     public async Task Offload_AtTheLimit_StaysInline()

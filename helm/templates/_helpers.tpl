@@ -222,6 +222,16 @@ Get gateway port based on protocol
 {{- end }}
 
 {{/*
+Fail the install if a Binary Store is named without a claim token signing key long enough for HMAC-SHA256.
+The app refuses to start with one, so say so before any pod is replaced.
+*/}}
+{{- define "daprmq.validateBlobStore" -}}
+{{- if and .Values.blobStore.storeName (lt (len (toString .Values.blobStore.signingKey)) 32) }}
+{{- fail (printf "blobStore.storeName is %q, so blobStore.signingKey must be set to at least 32 characters. If you have no Binary Store, set blobStore.storeName to \"\". See docs/BINARY_STORE.md." .Values.blobStore.storeName) }}
+{{- end }}
+{{- end }}
+
+{{/*
 Fail the install if dapr.stateStoreName is not an actor state store Component in
 the release namespace. Without one the sidecars start healthy but every queue
 call returns 503. Skipped when rendering offline (helm template, client dry-run),

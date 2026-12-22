@@ -68,7 +68,26 @@ public class OffloadOffSizeRejectionTests(OffloadOffTestFixture fixture)
         var message = await SizeRejection.AssertRefusedAsync(
             await SizeRejection.PostAsync(fixture.ApiClient, $"/queue/big-{Guid.NewGuid():N}/enqueue", SizeRejection.Item(17 * MiB)));
 
-        Assert.Contains("DAPRMQ_INLINE_MAX_BYTES", message);
+        Assert.Contains("DAPRMQ_BLOB_STORE_NAME", message);
+    }
+
+    [Fact]
+    public async Task ItemOverTheInlineLimit_IsStoredInlineAndDequeued()
+    {
+        var queueId = $"no-store-{Guid.NewGuid():N}";
+        using var response = await SizeRejection.PostAsync(fixture.ApiClient, $"/queue/{queueId}/enqueue", SizeRejection.Item(200_000));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await SizeRejection.DequeueAsync(fixture.ApiClient, queueId));
+    }
+
+    [Fact]
+    public async Task EnqueueStream_Is501_AndSaysWhatToSet()
+    {
+        using var response = await fixture.ApiClient.PostAsync($"/queue/no-store-{Guid.NewGuid():N}/enqueue-stream", new ByteArrayContent([1, 2, 3]));
+
+        Assert.Equal(HttpStatusCode.NotImplemented, response.StatusCode);
+        Assert.Contains("blobStore.storeName", await response.Content.ReadAsStringAsync());
     }
 
     /// <summary>

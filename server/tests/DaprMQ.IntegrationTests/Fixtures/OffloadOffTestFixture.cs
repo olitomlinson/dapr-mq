@@ -2,7 +2,7 @@ using DaprMQ.IntegrationTests.Infrastructure;
 
 namespace DaprMQ.IntegrationTests.Fixtures;
 
-/// <summary>A stack of its own with large payload offload turned off, as run without a Binary Store.</summary>
+/// <summary>A stack of its own that names no Binary Store, as the Helm chart installs by default.</summary>
 public class OffloadOffTestFixture : IAsyncLifetime
 {
     public DaprTestEnvironment Environment { get; private set; } = null!;
@@ -11,7 +11,7 @@ public class OffloadOffTestFixture : IAsyncLifetime
     public async Task InitializeAsync()
     {
         Environment = new DaprTestEnvironment();
-        await Environment.InitializeAsync(new Dictionary<string, string> { ["DAPRMQ_INLINE_MAX_BYTES"] = "0" });
+        await Environment.InitializeAsync(new Dictionary<string, string> { ["DAPRMQ_BLOB_STORE_NAME"] = "" });
     }
 
     public async Task DisposeAsync()

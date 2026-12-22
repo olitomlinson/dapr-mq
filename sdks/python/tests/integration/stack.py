@@ -32,7 +32,7 @@ DAPR_VERSION = "1.19.1"
 POSTGRES_PASSWORD = "test_password"
 COMPONENTS_DIR = Path(__file__).resolve().parents[4] / "server" / "tests" / "DaprMQ.IntegrationTests" / "dapr-components"
 # The Binary Store component (binarystore.azure.blobstorage against Azurite), kept apart from
-# dapr-components; without it, items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue.
+# dapr-components; named to the server with DAPRMQ_BLOB_STORE_NAME.
 BLOBSTORE_DIR = COMPONENTS_DIR.parent / "dapr-blobstore"
 STARTUP_TIMEOUT_SECONDS = 90
 SCHEDULER_PORT = 50006
@@ -247,6 +247,7 @@ def start_stack(topology: DaprTopology = DaprTopology(), image: str = API_IMAGE)
                         .with_network_aliases(*([api_alias, "api-server"] if legacy else [api_alias]))
                         .with_env("ASPNETCORE_URLS", "http://+:5000")
                         .with_env("REGISTER_ACTORS", "true")
+                        .with_env("DAPRMQ_BLOB_STORE_NAME", "daprmq-blobstore")
                         .with_env("DAPR_HTTP_ENDPOINT", f"http://{sidecar_alias}:3500")
                         .with_env("DAPR_GRPC_ENDPOINT", f"http://{sidecar_alias}:50001")
                         .with_env("Logging__LogLevel__Default", "Warning")

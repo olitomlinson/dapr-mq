@@ -18,6 +18,26 @@ public class ObjectClaimTokenTests
         Assert.Equal("application/pdf", claim.ContentType);
     }
 
+    /// <summary>A key too short to sign with would fail a dequeue after the item had left the queue.</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(31, false)]
+    [InlineData(32, true)]
+    public void SigningKey_IsAcceptedOnlyWhenItCanSign(int bytes, bool valid)
+    {
+        var config = new ObjectClaimTokenConfig { SigningKey = new byte[bytes], TokenTtl = TimeSpan.FromMinutes(5) };
+
+        var signing = Record.Exception(() => new ObjectClaimTokenIssuer(config).Issue("q", new BlobRef("q/a", 1, null)));
+        var validation = Record.Exception(config.Validate);
+
+        Assert.Equal(valid, signing == null);
+        Assert.Equal(valid, validation == null);
+        if (!valid)
+        {
+            Assert.Contains("blobStore.signingKey", validation!.Message);
+        }
+    }
+
     [Fact]
     public void IssuedForABlob_CarriesTheQueueIdAndSize()
     {

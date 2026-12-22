@@ -225,8 +225,7 @@ public class DaprTestEnvironment : IAsyncLifetime
         var componentsPath = Path.GetFullPath(Path.Combine(testProjectRoot, "dapr-components"));
         _componentsPath = componentsPath;
         // Kept apart from dapr-components, which the SDK integration stacks share and which run no Azurite.
-        // A project reusing this environment without a dapr-blobstore folder runs without a Binary Store, so
-        // items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue there.
+        // A project reusing this environment without a dapr-blobstore folder runs without a Binary Store.
         _blobStoreComponentsPath = Path.GetFullPath(Path.Combine(testProjectRoot, "dapr-blobstore"));
 
         var apiRole = topology.IsSplit ? ReplicaRole.Gateway : ReplicaRole.Combined;
@@ -324,6 +323,11 @@ public class DaprTestEnvironment : IAsyncLifetime
             // past daprd's 16Mi max body size stream through
             // Lets MessageExpiryTests use a time to live short enough to expire within a test
             .WithEnvironment("DAPRMQ_MIN_EXPIRY_TTL_SECONDS", "1");
+
+        if (Directory.Exists(_blobStoreComponentsPath))
+        {
+            apiServerBuilder = apiServerBuilder.WithEnvironment("DAPRMQ_BLOB_STORE_NAME", "daprmq-blobstore");
+        }
 
         if (extraApiServerEnvironment != null)
         {

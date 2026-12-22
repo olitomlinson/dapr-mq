@@ -74,6 +74,7 @@ services:
       - DAPR_GRPC_ENDPOINT=http://gateway-1-dapr:50001
       - DAPR_HTTP_ENDPOINT=http://gateway-1-dapr:3500
       - REGISTER_ACTORS=false
+      - DAPRMQ_BLOB_STORE_NAME=daprmq-blobstore
       - ENABLE_API=true
       # The workers' app-id, for the daprmq.DaprMQ.operations health signal
       - WORKER_APP_ID=daprmq-service
@@ -152,6 +153,7 @@ services:
       - DAPR_GRPC_ENDPOINT=http://worker-1-dapr:50001
       - DAPR_HTTP_ENDPOINT=http://worker-1-dapr:3500
       - REGISTER_ACTORS=true
+      - DAPRMQ_BLOB_STORE_NAME=daprmq-blobstore
       - ENABLE_API=false
     depends_on:
       worker-1-dapr:
@@ -221,6 +223,7 @@ services:
       - DAPR_GRPC_ENDPOINT=http://worker-2-dapr:50001
       - DAPR_HTTP_ENDPOINT=http://worker-2-dapr:3500
       - REGISTER_ACTORS=true
+      - DAPRMQ_BLOB_STORE_NAME=daprmq-blobstore
       - ENABLE_API=false
     depends_on:
       worker-2-dapr:
@@ -291,6 +294,7 @@ services:
       - DAPR_GRPC_ENDPOINT=http://worker-3-dapr:50001
       - DAPR_HTTP_ENDPOINT=http://worker-3-dapr:3500
       - REGISTER_ACTORS=true
+      - DAPRMQ_BLOB_STORE_NAME=daprmq-blobstore
       - ENABLE_API=false
     depends_on:
       worker-3-dapr:

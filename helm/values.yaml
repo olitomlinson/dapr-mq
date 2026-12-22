@@ -167,13 +167,13 @@ gateway:
 # last segment, so smaller means less written per enqueue and more state keys. A larger item has a segment to itself.
 segmentMaxBytes: 2097152
 
-# Object store configuration for large object / binary offload support.
-# Deploy a Dapr Binary Store Component (binarystore.azure.blobstorage, binarystore.aws.s3, ...) named to
-# match blobStore.storeName - see server/dapr/helm-components/blobstore-k8s.yaml. A deployment-wide
-# key prefix is set with the component's own `prefix` metadata.
+# Optional Binary Store for large payloads. The chart doesn't install one: see docs/BINARY_STORE.md to add it,
+# now or later. Without one every item is stored inline and enqueue-stream is refused.
 blobStore:
-  # Name of the Dapr Binary Store Component used for object storage.
-  storeName: "daprmq-blobstore"
+  # Name of your Dapr Binary Store Component, in the release namespace. Empty means there is none, and
+  # the other blobStore values have no effect. Once items are stored in it, don't clear this: they
+  # couldn't be read. Set inlineMaxBytes to 0 instead.
+  storeName: ""
 
   # Largest item JSON, in bytes, kept inline in actor state; anything larger is stored in the Binary
   # Store and read back on delivery. 0 turns offload off. See proposals/open/large-payload-offload.md.
@@ -189,8 +189,7 @@ blobStore:
   objectMaxBytes: 1073741824
 
   # HMAC signing key for ObjectClaimTokens (opaque tokens issued in place of raw blob references
-  # when large-object items are dequeued). Must be set explicitly for any non-dev deployment - the
-  # application falls back to an insecure dev-only default if left empty.
+  # when large-object items are dequeued). Required with storeName, and at least 32 characters.
   signingKey: ""
 
   # Reap schedule for offloaded blobs (two TTLs - see docs/API_REFERENCE.md):

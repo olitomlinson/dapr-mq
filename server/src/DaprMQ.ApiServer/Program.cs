@@ -214,10 +214,12 @@ builder.Services.AddSingleton<DaprMQ.IAdminReadService>(sp =>
 builder.Services.AddSingleton(new TopicActorConfig());
 builder.Services.TryAddSingleton(TimeProvider.System);
 
-// Register object store used to offload large item payloads (backed by a Dapr Binary Store component)
+// Register object store used to offload large item payloads (backed by a Dapr Binary Store component).
+// Optional: without a name everything is stored inline and enqueue-stream is refused.
+var blobStoreName = builder.Configuration.GetValue<string>("DAPRMQ_BLOB_STORE_NAME")?.Trim() ?? string.Empty;
 var objectStoreConfig = new ObjectStoreConfig
 {
-    StoreName = builder.Configuration.GetValue("DAPRMQ_BLOB_STORE_NAME", "daprmq-blobstore") ?? "daprmq-blobstore"
+    StoreName = blobStoreName
 };
 builder.Services.AddSingleton(objectStoreConfig);
 builder.Services.AddDaprBinaryStoreClient();
@@ -228,11 +230,12 @@ builder.Services.AddSingleton<IObjectStore, DaprBinaryStoreObjectStore>();
 // A buffered call returns a payload over DAPRMQ_INLINE_DELIVERY_MAX_BYTES as a claim token instead.
 var payloadStoreConfig = new PayloadStoreConfig
 {
-    InlineMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_MAX_BYTES", 65536),
+    BinaryStoreConfigured = blobStoreName.Length > 0,
+    InlineMaxBytes = blobStoreName.Length > 0 ? builder.Configuration.GetValue("DAPRMQ_INLINE_MAX_BYTES", 65536) : 0,
     DaprMaxBodyBytes = daprMaxBodyBytes,
     SegmentMaxBytes = builder.Configuration.GetValue("DAPRMQ_SEGMENT_MAX_BYTES", 2 * 1024 * 1024),
     InlineDeliveryMaxBytes = builder.Configuration.GetValue("DAPRMQ_INLINE_DELIVERY_MAX_BYTES", 4 * 1024 * 1024),
-    // The largest payload any enqueue accepts; enqueue-stream raises Kestrel's body limit to this.
+    // The largest payload enqueue-stream accepts; it raises Kestrel's body limit to this.
     ObjectMaxBytes = builder.Configuration.GetValue("DAPRMQ_OBJECT_MAX_BYTES", 1024L * 1024 * 1024)
 };
 payloadStoreConfig.Validate(daprMaxBodyBytes);
@@ -247,6 +250,10 @@ var objectClaimTokenConfig = new ObjectClaimTokenConfig
     SigningKey = System.Text.Encoding.UTF8.GetBytes(objectClaimTokenSigningKey),
     TokenTtl = TimeSpan.FromSeconds(builder.Configuration.GetValue("DAPRMQ_OBJECT_CLAIM_TOKEN_TTL_SECONDS", 86400))
 };
+if (blobStoreName.Length > 0)
+{
+    objectClaimTokenConfig.Validate();
+}
 builder.Services.AddSingleton(objectClaimTokenConfig);
 builder.Services.AddSingleton<IObjectClaimTokenIssuer, ObjectClaimTokenIssuer>();
 

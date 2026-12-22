@@ -68,7 +68,9 @@ public static class SaveLimit
         remedies.Add(RaiseLimit);
         if (config.InlineMaxBytes <= 0)
         {
-            remedies.Add("turn on large payload offload, which needs a Dapr Binary Store (Helm: blobStore.inlineMaxBytes; otherwise DAPRMQ_INLINE_MAX_BYTES)");
+            remedies.Add(config.BinaryStoreConfigured
+                ? "turn on large payload offload (Helm: blobStore.inlineMaxBytes; otherwise DAPRMQ_INLINE_MAX_BYTES)"
+                : "add a Dapr Binary Store for large payloads and name it (Helm: blobStore.storeName; otherwise DAPRMQ_BLOB_STORE_NAME)");
         }
         return $"{why}, over the {MiB(limit)} that can be saved at once. Nothing was stored. To fix it: {string.Join("; or ", remedies)}.";
     }

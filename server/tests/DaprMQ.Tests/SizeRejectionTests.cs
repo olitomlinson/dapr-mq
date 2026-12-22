@@ -47,6 +47,16 @@ public class SizeRejectionTests
         Assert.Contains("DAPRMQ_INLINE_MAX_BYTES", SaveLimit.CheckRequest(Config(0), [Item(17 * MiB)]));
 
     [Fact]
+    public void TooLarge_WithoutABinaryStore_SuggestsNamingOne()
+    {
+        var message = SaveLimit.CheckRequest(new PayloadStoreConfig { InlineMaxBytes = 0, BinaryStoreConfigured = false }, [Item(17 * MiB)])!;
+
+        Assert.Contains("blobStore.storeName", message);
+        Assert.Contains("DAPRMQ_BLOB_STORE_NAME", message);
+        Assert.DoesNotContain("DAPRMQ_INLINE_MAX_BYTES", message);
+    }
+
+    [Fact]
     public void TooLarge_OneItem_DoesNotSuggestFewerItems() =>
         Assert.DoesNotContain("fewer items", SaveLimit.CheckRequest(Config(0), [Item(17 * MiB)]));
 

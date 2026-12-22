@@ -91,7 +91,7 @@ public final class DaprMQServer implements AutoCloseable {
         String schedulerDir = worldWritableDir("daprmq-scheduler-");
         String componentsDir = repoDir("server/tests/DaprMQ.IntegrationTests/dapr-components");
         // The Binary Store component (binarystore.azure.blobstorage against Azurite), kept apart from
-        // dapr-components; without it, items over DAPRMQ_INLINE_MAX_BYTES fail to enqueue.
+        // dapr-components; named to the server with DAPRMQ_BLOB_STORE_NAME.
         String blobStoreDir = repoDir("server/tests/DaprMQ.IntegrationTests/dapr-blobstore");
         List<GenericContainer<?>> containers = new ArrayList<>();
         Network network = Network.newNetwork();
@@ -141,6 +141,7 @@ public final class DaprMQServer implements AutoCloseable {
                         .withExposedPorts(5000, 5001)
                         .withEnv("ASPNETCORE_URLS", "http://+:5000")
                         .withEnv("REGISTER_ACTORS", "true")
+                        .withEnv("DAPRMQ_BLOB_STORE_NAME", "daprmq-blobstore")
                         .withEnv("DAPR_HTTP_ENDPOINT", "http://" + sidecarAlias + ":3500")
                         .withEnv("DAPR_GRPC_ENDPOINT", "http://" + sidecarAlias + ":50001")
                         .withEnv("Logging__LogLevel__Default", "Warning")
