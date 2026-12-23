@@ -341,7 +341,8 @@ public partial class QueueController : ControllerBase
                         payload.ObjectClaimToken,
                         payload.PayloadSize,
                         payload.ContentType,
-                        item.ApplicationProperties));
+                        item.ApplicationProperties,
+                        item.DeliveryCount + 1));
                 }
 
                 return Ok(new ApiDequeueLockedResponse(apiItems, result.Locked, result.Message));

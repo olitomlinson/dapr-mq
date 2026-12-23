@@ -1,6 +1,6 @@
 # Application properties
 
-**Status:** Phase 1 implemented (branch `application-properties`); Phases 2–4 proposed. Four phases:
+**Status:** Phase 1 implemented (branch `application-properties`); Phase 2 implemented in components-contrib (branch `feature/daprmq-pubsub`, waiting on a Go SDK tag); Phases 3–4 proposed. Four phases:
 
 1. **DaprMQ** ([Phase 1](#phase-1-application-properties-in-daprmq)): items gain `ApplicationProperties`, string
    key/value pairs set by the producer, stored with the item and delivered with it. Server, proto, the five SDKs and
@@ -139,6 +139,8 @@ response headers to match. Proxies in front of the API server need the same head
 - The five SDKs (dotnet, go, java, python, typescript): set the properties on enqueue/publish, read them on every
   delivery type. The Go SDK is released first, because Phase 2 needs it.
 - Dashboard: show the properties on a peeked or dequeued item, and allow them on enqueue.
+- `DequeueLocked` (HTTP and gRPC) also returns each item's `deliveryCount`, counting this delivery, as `Consume`
+  already does. The actor already has it, so this costs a few bytes per item. Phase 2 needs it for poll mode.
 - [API_REFERENCE.md](../../docs/API_REFERENCE.md).
 
 ### Tests (first)
@@ -178,14 +180,14 @@ and `tracestate` are stored like any other key.
 - `traceparent` and `tracestate` are delivered under the plain key as well as the prefixed one, so that the
   runtime's fallback finds them for a raw payload. This is where DaprMQ differs from Service Bus and RabbitMQ.
 - The values the component sets itself use the same prefix. `metadata.DeliveryCount` is set in both poll mode
-  (`handle()`) and stream mode (`handleStreamDelivery()`), by one shared helper.
+  (`handle()`) and stream mode (`handleStreamDelivery()`), by one shared helper. Poll mode reads it from
+  `DequeueLocked`, which Phase 1 makes return it.
 
 ### Compatibility
 
-The envelope keeps its `metadata` field, so messages queued before the change can still be read. `unwrap()` uses it
-when the item has no `ApplicationProperties`. Those messages, too, are delivered with the prefix. A subscriber that
-reads the keys without the prefix has to change. The component is still a draft, so this break is acceptable now and
-would not be later.
+None kept: DaprMQ is pre-v1, so the component carries no migration code. The envelope loses its `metadata` field.
+An item published before the change is delivered without its metadata, and a subscriber that reads unprefixed keys
+has to change.
 
 ### Tests (first), in `pubsub_test.go` and `stream_test.go`
 
@@ -194,7 +196,6 @@ would not be later.
 - Round trip in poll mode and in stream mode: the handler sees `metadata.tenant = acme` and `metadata.DeliveryCount`,
   and neither `priority` nor `deliverAt`.
 - `traceparent` and `tracestate` published as metadata arrive under the plain and the prefixed keys.
-- An item queued with the old envelope metadata and no `ApplicationProperties` is delivered with the prefix.
 - The existing `wrap`/`unwrap` round-trip test changes to match.
 - The component docs list the reserved keys and describe the delivery format. The `metadata.yaml` files don't
   change: per-message keys are not component metadata.
@@ -215,15 +216,13 @@ fields must never land there.
 These are all 14 headers that the API server reads or sets. Standard headers (`Content-Type`, `Retry-After`,
 `traceparent`) don't change.
 
-**Compatibility.** Only the SDKs are a supported contract. For one release the server accepts both the old and the
-new request header names, and sets both on responses. The five SDKs move to the new names in that release. The
-following release drops the old names.
+**Compatibility.** None kept: DaprMQ is pre-v1, so the old names are dropped outright, not aliased. The server and
+the five SDKs move to the new names in the same release.
 
 **Changes:** the controllers' `[FromHeader]` names and the `Response.Headers` they set, the five SDKs, the
 dashboard, [API_REFERENCE.md](../../docs/API_REFERENCE.md).
 
-**Tests (first):** integration tests for each header under its new name, and under its old one during the
-compatibility release. SDK streaming tests use the new names.
+**Tests (first):** integration tests for each header under its new name. SDK streaming tests use the new names.
 
 ## Phase 4: trace propagation in the SDKs
 

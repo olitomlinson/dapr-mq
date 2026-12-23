@@ -60,6 +60,8 @@ export interface DequeueLockedItem extends MessageExpiry, PayloadReference, Appl
   priority: number;
   lockId: string;
   lockExpiresAt: number;
+  /** How many times the item has been delivered, counting this delivery (1 on the first). */
+  deliveryCount: number;
 }
 
 export interface DequeueLockedResult {

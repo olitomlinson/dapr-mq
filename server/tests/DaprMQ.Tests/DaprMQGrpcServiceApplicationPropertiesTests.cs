@@ -94,4 +94,23 @@ public class DaprMQGrpcServiceApplicationPropertiesTests
 
         Assert.Equal(Props, Assert.Single(response.Success.ApplicationProperties).Values);
     }
+
+    [Fact]
+    public async Task DequeueLocked_ReturnsEachItemsDeliveryCountCountingThisDelivery()
+    {
+        _invoker.Setup(i => i.InvokeMethodAsync<ActorModels.DequeueLockedRequest, ActorModels.DequeueLockedResponse>(
+                It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ActorModels.DequeueLockedResponse
+            {
+                Items =
+                [
+                    new() { ItemJson = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1 },
+                    new() { ItemJson = "{}", Priority = 1, LockId = "l2", LockExpiresAt = 1, DeliveryCount = 2 }
+                ]
+            });
+
+        var response = await Service().DequeueLocked(new G.DequeueLockedRequest { QueueId = "q", Count = 2, TtlSeconds = 30 }, _context);
+
+        Assert.Equal([1, 3], response.Success.DeliveryCount);
+    }
 }
