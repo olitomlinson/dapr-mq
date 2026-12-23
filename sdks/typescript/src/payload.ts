@@ -53,6 +53,8 @@ export class StreamedItem extends PayloadStream {
     readonly deliveryCount: number,
     /** When the message expires, in Unix seconds; undefined if it never does. */
     readonly expiryAt: number | undefined,
+    /** The producer's application properties, from dequeue-stream's app-property-{key} headers. */
+    readonly applicationProperties: Record<string, string> = {},
   ) {
     super(body, contentType, length);
   }

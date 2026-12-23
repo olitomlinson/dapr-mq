@@ -363,4 +363,27 @@ class DaprMQClientTest {
 
         assertFalse(server.lastRequest().body().isEmpty());
     }
+
+    @Test
+    void enqueueSendsApplicationPropertiesOnlyWhenSet() {
+        server.respondWith(200, "{\"success\":true,\"message\":\"ok\",\"itemsEnqueued\":2,\"itemsDeduplicated\":0}");
+
+        client.enqueue("q", List.of(new EnqueueItem(1).withApplicationProperties(Map.of("tenant", "acme")), new EnqueueItem(2)));
+
+        String body = server.lastRequest().body();
+        assertTrue(body.contains("\"applicationProperties\":{\"tenant\":\"acme\"}"), body);
+        assertEquals(1, body.split("applicationProperties", -1).length - 1, body);
+    }
+
+    @Test
+    void dequeueLockedMapsEachItemsApplicationProperties() {
+        server.respondWith(200, "{\"items\":["
+                + "{\"item\":1,\"priority\":1,\"lockId\":\"L1\",\"lockExpiresAt\":1.0,\"applicationProperties\":{\"tenant\":\"acme\"}},"
+                + "{\"item\":2,\"priority\":1,\"lockId\":\"L2\",\"lockExpiresAt\":1.0}],\"locked\":false}");
+
+        DequeueLockedResult result = client.dequeueLocked("q", 2, 30, null);
+
+        assertEquals(Map.of("tenant", "acme"), result.items().get(0).applicationProperties());
+        assertEquals(Map.of(), result.items().get(1).applicationProperties());
+    }
 }

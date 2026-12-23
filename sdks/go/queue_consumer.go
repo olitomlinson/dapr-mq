@@ -23,6 +23,8 @@ type QueueMessage struct {
 	MessageExpiry
 	// Payload is set, with Item empty, when the payload is too large to deliver inline.
 	Payload
+	// ApplicationProperties are the producer's string key/value pairs, delivered with the item; nil when none.
+	ApplicationProperties map[string]string
 }
 
 // OpenPayload opens the payload as a stream: fetched by its claim token, or the inline Item's JSON.
@@ -300,7 +302,7 @@ func (c *QueueConsumer) serveStream() (delivered bool) {
 func (c *QueueConsumer) handle(d *QueueDelivery) {
 	err := c.handler(c.handlerCtx, QueueMessage{
 		QueueID: c.queueID, LockID: d.LockID, Item: d.Item, Priority: d.Priority, DeliveryCount: d.DeliveryCount,
-		MessageExpiry: d.MessageExpiry, Payload: d.Payload,
+		MessageExpiry: d.MessageExpiry, Payload: d.Payload, ApplicationProperties: d.ApplicationProperties,
 	})
 	if err == nil {
 		_ = d.Ack()

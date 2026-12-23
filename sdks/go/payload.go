@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -37,6 +38,8 @@ type EnqueueStreamOptions struct {
 	SessionID      string
 	ExpiryTTL      time.Duration
 	DeliverAt      time.Time
+	// ApplicationProperties are sent as percent-encoded app-property-{key} headers.
+	ApplicationProperties map[string]string
 }
 
 // DequeueStreamOptions are the options of [Client.DequeueStream].
@@ -59,6 +62,9 @@ type StreamedItem struct {
 	DeliveryCount int
 	// ExpiryAt is the message's expiry; zero when it has none.
 	ExpiryAt time.Time
+	// ApplicationProperties are the producer's string key/value pairs, from dequeue-stream's
+	// app-property-{key} headers; nil when none.
+	ApplicationProperties map[string]string
 }
 
 // DequeueStreamResult is the result of [Client.DequeueStream]. Item is nil when the queue is empty
@@ -97,6 +103,9 @@ func (c *Client) EnqueueStream(ctx context.Context, queueID string, content io.R
 	}
 	if at := deliverAt(options.DeliverAt); at != "" {
 		headers["deliver-at"] = at
+	}
+	for name, value := range options.ApplicationProperties {
+		headers[propertyHeaderPrefix+name] = percentEncode(value)
 	}
 	var keys []string
 	if key != "" {
@@ -171,7 +180,49 @@ func (c *Client) DequeueStream(ctx context.Context, queueID string, options *Deq
 	if at := headerFloat(h, "expiry-at"); at != 0 {
 		item.ExpiryAt = unixSeconds(at)
 	}
+	item.ApplicationProperties = propertiesFromHeaders(h)
 	return DequeueStreamResult{Item: item}, nil
+}
+
+const propertyHeaderPrefix = "app-property-"
+
+// percentEncode writes every byte but RFC 3986's unreserved characters as %XX, which is what the
+// server accepts in an app-property-{key} header.
+func percentEncode(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(hex[c>>4])
+			b.WriteByte(hex[c&15])
+		}
+	}
+	return b.String()
+}
+
+// propertiesFromHeaders is dequeue-stream's app-property-{key} headers, percent-decoded; nil when none.
+// Go canonicalises header names, so keys are read in lowercase, as HTTP/2 sends them.
+func propertiesFromHeaders(h http.Header) map[string]string {
+	var props map[string]string
+	for name, values := range h {
+		lower := strings.ToLower(name)
+		if !strings.HasPrefix(lower, propertyHeaderPrefix) || len(values) == 0 {
+			continue
+		}
+		value, err := url.PathUnescape(values[0])
+		if err != nil {
+			value = values[0]
+		}
+		if props == nil {
+			props = map[string]string{}
+		}
+		props[lower[len(propertyHeaderPrefix):]] = value
+	}
+	return props
 }
 
 // OpenObject opens the payload behind a claim token from a buffered delivery, as a stream.

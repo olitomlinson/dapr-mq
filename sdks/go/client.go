@@ -103,6 +103,16 @@ type enqueueWireItem struct {
 	SessionID        string `json:"sessionId,omitempty"`
 	ExpiryTTLSeconds *int   `json:"expiryTtlSeconds,omitempty"`
 	DeliverAt        string `json:"deliverAt,omitempty"`
+
+	ApplicationProperties map[string]string `json:"applicationProperties,omitempty"`
+}
+
+// properties is a delivered item's application properties: nil when it has none.
+func properties(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 // deliverAt is an item's deliver-at time as sent (UTC, RFC 3339), or "" for none.
@@ -138,7 +148,7 @@ func (c *Client) Enqueue(ctx context.Context, queueID string, items []EnqueueIte
 		if item.Priority != nil {
 			priority = *item.Priority
 		}
-		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: keys[i], SessionID: item.SessionID, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt)}
+		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: keys[i], SessionID: item.SessionID, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt), ApplicationProperties: item.ApplicationProperties}
 	}
 
 	// An unknown outcome is only safe to repeat when the server can de-duplicate every item.
@@ -187,7 +197,7 @@ func (c *Client) Publish(ctx context.Context, topicID string, items []EnqueueIte
 		if item.Priority != nil {
 			priority = *item.Priority
 		}
-		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: item.IdempotencyKey, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt)}
+		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: item.IdempotencyKey, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt), ApplicationProperties: item.ApplicationProperties}
 	}
 
 	resp, err := c.send(ctx, request{
@@ -289,6 +299,8 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 			ObjectClaimToken         string          `json:"objectClaimToken"`
 			PayloadSize              int64           `json:"payloadSize"`
 			ContentType              string          `json:"contentType"`
+
+			ApplicationProperties map[string]string `json:"applicationProperties"`
 		} `json:"items"`
 		Locked  bool   `json:"locked"`
 		Message string `json:"message"`
@@ -300,8 +312,9 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 	for i, item := range wire.Items {
 		result.Items[i] = DequeueLockedItem{
 			Item: item.Item, Priority: item.Priority, LockID: item.LockID, LockExpiresAt: unixSeconds(item.LockExpiresAt),
-			MessageExpiry: messageExpiry(item.ExpiryAt, item.ExpiryTTLSeconds, item.OriginalExpiryTTLSeconds),
-			Payload:       payloadOf(item.ObjectClaimToken, item.PayloadSize, item.ContentType, c.OpenObject),
+			MessageExpiry:         messageExpiry(item.ExpiryAt, item.ExpiryTTLSeconds, item.OriginalExpiryTTLSeconds),
+			Payload:               payloadOf(item.ObjectClaimToken, item.PayloadSize, item.ContentType, c.OpenObject),
+			ApplicationProperties: properties(item.ApplicationProperties),
 		}
 		if item.ObjectClaimToken != "" || string(item.Item) == "null" {
 			result.Items[i].Item = nil

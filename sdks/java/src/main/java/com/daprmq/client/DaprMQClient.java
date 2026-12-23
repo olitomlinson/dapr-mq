@@ -156,6 +156,9 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
             if (i.deliverAt() != null) {
                 m.put("deliverAt", i.deliverAt().toString());
             }
+            if (i.applicationProperties() != null && !i.applicationProperties().isEmpty()) {
+                m.put("applicationProperties", i.applicationProperties());
+            }
             wireItems.add(m);
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -247,6 +250,9 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
         if (o.deliverAt() != null) {
             request.header("deliver-at", o.deliverAt().toString());
         }
+        if (o.applicationProperties() != null) {
+            o.applicationProperties().forEach((k, v) -> request.header(APP_PROPERTY_PREFIX + k, percentEncode(v)));
+        }
 
         HttpResponse<String> response = send("enqueueStream", queueId, request, key != null,
                 key == null ? null : List.of(key), HttpResponse.BodyHandlers.ofString(), canRetry, null);
@@ -322,7 +328,8 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
                 lockId,
                 headers.firstValue("lock-expires-at").map(Double::parseDouble).orElse(0d),
                 headers.firstValue("delivery-count").map(Integer::parseInt).orElse(1),
-                headers.firstValue("expiry-at").map(Double::parseDouble).orElse(null)), false, null);
+                headers.firstValue("expiry-at").map(Double::parseDouble).orElse(null),
+                propertiesFromHeaders(headers)), false, null);
     }
 
     /** Opens the payload behind a claim token from a buffered delivery, as a stream. */
@@ -411,7 +418,8 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
                     i.path("priority").asInt(), i.path("lockId").asText(), i.path("lockExpiresAt").asDouble(), expiry,
                     token == null || token.isEmpty() ? null : token,
                     i.hasNonNull("payloadSize") ? i.get("payloadSize").asLong() : null,
-                    Json.textOrNull(i, "contentType")));
+                    Json.textOrNull(i, "contentType"),
+                    propertiesOf(i.path("applicationProperties"))));
         }
         return new DequeueLockedResult(items, result.path("locked").asBoolean(), Json.textOrNull(result, "message"));
     }
@@ -844,5 +852,40 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
             case "INVALID_LOCK_ID", "INVALID_TTL", "VALIDATION_ERROR", "INVALID_ARGUMENT" -> new ValidationException(message);
             default -> new DaprMQException(message, errorCode);
         };
+    }
+
+    private static final String APP_PROPERTY_PREFIX = "app-property-";
+
+    /** Percent-encodes every byte outside RFC 3986's unreserved set, as the server requires of property headers. */
+    static String percentEncode(String value) {
+        StringBuilder out = new StringBuilder();
+        for (byte b : value.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+            int c = b & 0xff;
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~') {
+                out.append((char) c);
+            } else {
+                out.append('%').append(Character.toUpperCase(Character.forDigit(c >> 4, 16))).append(Character.toUpperCase(Character.forDigit(c & 0xf, 16)));
+            }
+        }
+        return out.toString();
+    }
+
+    /** Decodes dequeue-stream's {@code app-property-<key>} headers. Header names arrive lower-cased. */
+    private static Map<String, String> propertiesFromHeaders(java.net.http.HttpHeaders headers) {
+        Map<String, String> properties = new LinkedHashMap<>();
+        headers.map().forEach((name, values) -> {
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            if (lower.startsWith(APP_PROPERTY_PREFIX) && !values.isEmpty()) {
+                properties.put(lower.substring(APP_PROPERTY_PREFIX.length()),
+                        java.net.URLDecoder.decode(values.get(0).replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8));
+            }
+        });
+        return properties;
+    }
+
+    private static Map<String, String> propertiesOf(JsonNode node) {
+        Map<String, String> properties = new LinkedHashMap<>();
+        node.fields().forEachRemaining(e -> properties.put(e.getKey(), e.getValue().asText()));
+        return properties;
     }
 }

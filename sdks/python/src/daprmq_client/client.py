@@ -11,7 +11,7 @@ from collections.abc import AsyncIterable, AsyncIterator, Iterable
 from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, BinaryIO
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import grpc
 import grpc.aio
@@ -73,6 +73,19 @@ def _expiry(delivered) -> dict:
             delivered.original_expiry_ttl_seconds if delivered.HasField("original_expiry_ttl_seconds") else None
         ),
     }
+
+_PROPERTY_HEADER_PREFIX = "app-property-"
+
+
+def _properties_from_headers(headers: httpx.Headers) -> dict[str, str]:
+    """dequeue-stream's app-property-{key} headers, values percent-decoded. httpcore caps response headers
+    at 100 KiB, so mostly non-ASCII properties near the server's 64 KiB limit can't be read this way."""
+    return {
+        name[len(_PROPERTY_HEADER_PREFIX):]: unquote(value)
+        for name, value in headers.items()
+        if name.lower().startswith(_PROPERTY_HEADER_PREFIX)
+    }
+
 
 def _token(message) -> dict:
     """A delivered frame's claim token, size and content type; all None when the item is inline."""
@@ -205,6 +218,7 @@ class DaprMQClient:
                     "sessionId": i.session_id,
                     **({"expiryTtlSeconds": i.expiry_ttl_seconds} if i.expiry_ttl_seconds is not None else {}),
                     **({"deliverAt": _utc_iso(i.deliver_at)} if i.deliver_at is not None else {}),
+                    **({"applicationProperties": i.application_properties} if i.application_properties else {}),
                 }
                 for i, key in zip(items, keys)
             ]
@@ -231,6 +245,7 @@ class DaprMQClient:
         session_id: str | None = None,
         expiry_ttl_seconds: int | None = None,
         deliver_at: datetime | None = None,
+        application_properties: dict[str, str] | None = None,
     ) -> EnqueueResult:
         """Streams one item's payload to the queue, in any content type, up to the server's object
         limit (1 GiB by default), without holding it in memory. Bytes, and a seekable binary file
@@ -247,6 +262,8 @@ class DaprMQClient:
             headers["expiry-ttl-seconds"] = str(expiry_ttl_seconds)
         if deliver_at is not None:
             headers["deliver-at"] = _utc_iso(deliver_at)
+        for name, value in (application_properties or {}).items():
+            headers[_PROPERTY_HEADER_PREFIX + name] = quote(value, safe="")
 
         body, replayable = _stream_body(content)
         response = await self._send(
@@ -308,6 +325,7 @@ class DaprMQClient:
                 lock_expires_at=float(h.get("lock-expires-at") or 0),
                 delivery_count=_header_int(h, "delivery-count") or 1,
                 expiry_at=float(h["expiry-at"]) if h.get("expiry-at") else None,
+                application_properties=_properties_from_headers(h),
             )
         )
 
@@ -388,6 +406,7 @@ class DaprMQClient:
                 object_claim_token=i.get("objectClaimToken"),
                 payload_size=i.get("payloadSize"),
                 content_type=i.get("contentType"),
+                application_properties=dict(i.get("applicationProperties") or {}),
                 _open_object=self.open_object,
             )
             for i in result["items"]
@@ -640,6 +659,7 @@ class DaprMQClient:
                         nack=nack,
                         **_expiry(delivered),
                         **_token(delivered),
+                        application_properties=dict(delivered.application_properties),
                         _open_object=self.open_object,
                     )
 
@@ -773,6 +793,7 @@ class DaprMQClient:
                         dead_letter=dead_letter,
                         **_expiry(delivered),
                         **_token(delivered),
+                        application_properties=dict(delivered.application_properties),
                         _open_object=self.open_object,
                     )
 

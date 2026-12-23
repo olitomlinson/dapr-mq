@@ -34,19 +34,22 @@ public static class SaveLimit
     public static string? CheckAppend(PayloadStoreConfig config, IReadOnlyList<EnqueueItem> items, IEnumerable<string> existing) =>
         CheckRequest(config, items) ?? Check(config, items, existing, config.DaprMaxBodyBytes);
 
+    private static long PropertyChars(IReadOnlyDictionary<string, string>? properties) =>
+        properties?.Sum(p => (long)p.Key.Length + p.Value.Length + PayloadStoreConfig.PropertyOverheadBytes) ?? 0;
+
     private static string? Check(PayloadStoreConfig config, IReadOnlyList<EnqueueItem> items, IEnumerable<string> existing, long limit)
     {
         var held = existing as IReadOnlyCollection<string> ?? existing.ToList();
         long overhead = (long)ItemOverheadBytes * (items.Count + held.Count) + 2L * items.Sum(i => (long)(i.IdempotencyKey?.Length ?? 0));
 
         // Most batches are far under the limit: skip measuring them exactly.
-        long chars = items.Sum(i => (long)i.ItemJson.Length) + held.Sum(j => (long)j.Length);
+        long chars = items.Sum(i => (long)i.ItemJson.Length + PropertyChars(i.ApplicationProperties)) + held.Sum(j => (long)j.Length);
         if (chars * MaxBytesPerChar + overhead <= limit)
         {
             return null;
         }
 
-        long added = items.Sum(i => (long)PayloadStoreConfig.InlineSize(i.ItemJson));
+        long added = items.Sum(i => (long)PayloadStoreConfig.InlineSize(i.ItemJson, i.ApplicationProperties));
         long present = held.Sum(j => (long)PayloadStoreConfig.InlineSize(j));
         if (added + present + overhead <= limit)
         {

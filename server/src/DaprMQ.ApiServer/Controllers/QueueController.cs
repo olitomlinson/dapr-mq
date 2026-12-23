@@ -25,6 +25,7 @@ public partial class QueueController : ControllerBase
     private readonly MessageExpiryStamper _expiryStamper;
     private readonly IScheduleActorInvoker _scheduleActorInvoker;
     private readonly IPayloadStore _payloads;
+    private readonly ApplicationPropertiesConfig _propertiesConfig;
 
     private const int MaxSessionIdLength = 256;
     private const string MixedSessionsError = "All items in one enqueue must have the same sessionId";
@@ -41,9 +42,11 @@ public partial class QueueController : ControllerBase
         ISessionCoordinatorActorInvoker sessionCoordinatorActorInvoker,
         MessageExpiryStamper expiryStamper,
         IScheduleActorInvoker scheduleActorInvoker,
-        IPayloadStore payloads)
+        IPayloadStore payloads,
+        ApplicationPropertiesConfig? propertiesConfig = null)
     {
         _payloads = payloads;
+        _propertiesConfig = propertiesConfig ?? new ApplicationPropertiesConfig();
         _logger = logger;
         _actorInvoker = actorInvoker;
         _httpSinkActorInvoker = httpSinkActorInvoker;
@@ -132,6 +135,11 @@ public partial class QueueController : ControllerBase
                 {
                     return BadRequest(new ApiErrorResponse(expiryError));
                 }
+
+                if (ApplicationPropertiesValidator.Validate(item.ApplicationProperties, _propertiesConfig) is string propertiesError)
+                {
+                    return BadRequest(new ApiErrorResponse(propertiesError));
+                }
             }
 
             _logger.LogDebug($"Enqueue request for queue {queueId} with {request.Items.Count} items");
@@ -140,7 +148,8 @@ public partial class QueueController : ControllerBase
             {
                 ItemJson = apiItem.Item.GetRawText(),
                 Priority = apiItem.Priority,
-                IdempotencyKey = apiItem.IdempotencyKey
+                IdempotencyKey = apiItem.IdempotencyKey,
+                ApplicationProperties = apiItem.ApplicationProperties is { Count: > 0 } props ? props : null
             }, apiItem.ExpiryTtlSeconds, apiItem.DeliverAt)).ToList();
 
             var deliverAt = request.Items.Select(i => i.DeliverAt).ToList();
@@ -331,7 +340,8 @@ public partial class QueueController : ControllerBase
                         item.OriginalExpiryTtlSeconds,
                         payload.ObjectClaimToken,
                         payload.PayloadSize,
-                        payload.ContentType));
+                        payload.ContentType,
+                        item.ApplicationProperties));
                 }
 
                 return Ok(new ApiDequeueLockedResponse(apiItems, result.Locked, result.Message));
@@ -358,7 +368,8 @@ public partial class QueueController : ControllerBase
                         item.OriginalExpiryTtlSeconds,
                         payload.ObjectClaimToken,
                         payload.PayloadSize,
-                        payload.ContentType));
+                        payload.ContentType,
+                        item.ApplicationProperties));
                 }
 
                 return Ok(new ApiDequeueResponse(apiItems));

@@ -1,6 +1,7 @@
 package com.daprmq.client.types;
 
 import java.time.Instant;
+import java.util.Map;
 
 /**
  * @param item             Item payload - any Jackson-serializable value.
@@ -16,7 +17,12 @@ import java.time.Instant;
  *                         expiry then counts from deliverAt.
  */
 public record EnqueueItem(Object item, int priority, String idempotencyKey, String sessionId, Integer expiryTtlSeconds,
-                          Instant deliverAt) {
+                          Instant deliverAt, Map<String, String> applicationProperties) {
+    public EnqueueItem(Object item, int priority, String idempotencyKey, String sessionId, Integer expiryTtlSeconds,
+                       Instant deliverAt) {
+        this(item, priority, idempotencyKey, sessionId, expiryTtlSeconds, deliverAt, null);
+    }
+
     public EnqueueItem(Object item) {
         this(item, 1, null, null, null, null);
     }
@@ -35,11 +41,16 @@ public record EnqueueItem(Object item, int priority, String idempotencyKey, Stri
 
     /** A copy of this item with the given time to live. */
     public EnqueueItem withExpiryTtlSeconds(int expiryTtlSeconds) {
-        return new EnqueueItem(item, priority, idempotencyKey, sessionId, expiryTtlSeconds, deliverAt);
+        return new EnqueueItem(item, priority, idempotencyKey, sessionId, expiryTtlSeconds, deliverAt, applicationProperties);
     }
 
     /** A copy of this item to deliver no sooner than the given time. */
     public EnqueueItem withDeliverAt(Instant deliverAt) {
-        return new EnqueueItem(item, priority, idempotencyKey, sessionId, expiryTtlSeconds, deliverAt);
+        return new EnqueueItem(item, priority, idempotencyKey, sessionId, expiryTtlSeconds, deliverAt, applicationProperties);
+    }
+
+    /** Returns a copy carrying string key/value metadata kept beside the item and returned with every delivery. */
+    public EnqueueItem withApplicationProperties(Map<String, String> applicationProperties) {
+        return new EnqueueItem(item, priority, idempotencyKey, sessionId, expiryTtlSeconds, deliverAt, applicationProperties);
     }
 }

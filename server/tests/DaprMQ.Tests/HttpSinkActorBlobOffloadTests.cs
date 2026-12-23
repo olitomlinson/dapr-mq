@@ -245,4 +245,69 @@ public class HttpSinkActorBlobOffloadTests
         var deliveredItem = document.RootElement[0].GetProperty("item");
         Assert.Equal("send_email", deliveredItem.GetProperty("task").GetString());
     }
+
+    [Fact]
+    public async Task PollAndDeliver_SendsEachItemsApplicationProperties()
+    {
+        var initialState = new HttpSinkActorState
+        {
+            Url = "http://test.com/webhook",
+            QueueActorId = "test-queue",
+            MaxConcurrency = 10,
+            LockTtlSeconds = 30,
+            CurrentIntervalSeconds = 1
+        };
+        var stateData = new Dictionary<string, object> { ["sink-state"] = initialState };
+        var mockStateManager = CreateMockStateManager(stateData);
+        var mockQueueInvoker = new Mock<IQueueActorInvoker>();
+        var mockHttpClientFactory = new Mock<IHttpClientFactory>();
+        var mockTimerManager = new Mock<ActorTimerManager>();
+
+        mockQueueInvoker.Setup(m => m.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(
+                It.IsAny<ActorId>(), "DequeueLocked", It.IsAny<DequeueLockedRequest>()))
+            .ReturnsAsync(new DequeueLockedResponse
+            {
+                Items = new List<DequeueLockedItem>
+                {
+                    new()
+                    {
+                        ItemJson = "{\"task\":\"send_email\"}",
+                        LockId = "lock-2",
+                        ApplicationProperties = new Dictionary<string, string> { ["tenant"] = "acme" },
+                        Priority = 1,
+                        LockExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds()
+                    }
+                },
+                IsEmpty = false,
+                MaxConcurrencyReached = false
+            });
+
+        string? capturedBody = null;
+        var mockHttpMessageHandler = new Mock<HttpMessageHandler>();
+        mockHttpMessageHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .Callback<HttpRequestMessage, CancellationToken>((req, _) => capturedBody = req.Content!.ReadAsStringAsync().Result)
+            .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.OK));
+
+        var mockHttpClient = new HttpClient(mockHttpMessageHandler.Object);
+        mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(mockHttpClient);
+
+        mockQueueInvoker.Setup(m => m.InvokeMethodAsync<AcknowledgeRequest, AcknowledgeResponse>(
+                It.IsAny<ActorId>(), "Acknowledge", It.IsAny<AcknowledgeRequest>()))
+            .ReturnsAsync(new AcknowledgeResponse { Success = true });
+
+        mockTimerManager.Setup(m => m.RegisterReminderAsync(It.IsAny<ActorReminder>())).Returns(Task.CompletedTask);
+
+        var testOptions = new ActorTestOptions { TimerManager = mockTimerManager.Object };
+        var actorHost = ActorHost.CreateForTest<HttpSinkActor>(testOptions);
+        var actor = new HttpSinkActor(actorHost, mockQueueInvoker.Object, mockHttpClientFactory.Object, Mock.Of<ICatalogRegistrar>());
+        typeof(Actor).GetProperty("StateManager")?.SetValue(actor, mockStateManager.Object);
+
+        await actor.ReceiveReminderAsync("sink-poll", null!, TimeSpan.Zero, TimeSpan.FromSeconds(1));
+
+        Assert.NotNull(capturedBody);
+        using var document = JsonDocument.Parse(capturedBody!);
+        var properties = document.RootElement[0].GetProperty("applicationProperties");
+        Assert.Equal("acme", properties.GetProperty("tenant").GetString());
+    }
 }

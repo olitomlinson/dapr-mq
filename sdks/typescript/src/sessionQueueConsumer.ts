@@ -6,7 +6,7 @@ import {
   SessionLostError,
   SessionNotFoundError,
 } from "./errors.js";
-import type { MessageExpiry, SessionDelivery } from "./types.js";
+import type { ApplicationProperties, MessageExpiry, SessionDelivery } from "./types.js";
 
 /** nackMessage returns the message to the front of the session for redelivery. */
 export type SessionHandlerFailureAction = "deadLetterMessage" | "abandonSession" | "both" | "nackMessage";
@@ -47,7 +47,7 @@ interface ResolvedOptions {
  * never exposes one to the client, since the server tracks the lease internally. See
  * SessionDelivery.
  */
-export interface SessionMessageContext extends MessageExpiry, PayloadReference {
+export interface SessionMessageContext extends MessageExpiry, PayloadReference, ApplicationProperties {
   queueId: string;
   sessionId: string;
   lockId: string;
@@ -266,6 +266,7 @@ export class SessionQueueConsumer {
       expiryAt: delivery.expiryAt,
       expiryTtlSeconds: delivery.expiryTtlSeconds,
       originalExpiryTtlSeconds: delivery.originalExpiryTtlSeconds,
+      applicationProperties: delivery.applicationProperties,
       objectClaimToken: delivery.objectClaimToken,
       payloadSize: delivery.payloadSize,
       contentType: delivery.contentType,

@@ -35,8 +35,19 @@ if (!string.IsNullOrEmpty(urls) && urls.Contains(':'))
 // The sidecar's dapr.io/max-body-size, which the app can't read for itself: Helm sets both from dapr.maxBodySize.
 var daprMaxBodyBytes = PayloadStoreConfig.ParseSize(builder.Configuration.GetValue("DAPRMQ_DAPR_MAX_BODY_SIZE", "16Mi")!);
 
+// Application properties (proposals/open/pubsub-application-properties.md). Read before Kestrel is set up:
+// enqueue-stream carries them as headers, so they size its header limit.
+var propertiesConfig = new ApplicationPropertiesConfig
+{
+    MaxCount = builder.Configuration.GetValue("DAPRMQ_PROPERTIES_MAX_COUNT", 64),
+    MaxBytes = builder.Configuration.GetValue("DAPRMQ_PROPERTIES_MAX_BYTES", 64 * 1024)
+};
+
 builder.WebHost.UseKestrel(options =>
 {
+    // Properties at the cap, percent-encoded, as enqueue-stream headers: past Kestrel's 32 KiB default.
+    options.Limits.MaxRequestHeadersTotalSize = Math.Max(options.Limits.MaxRequestHeadersTotalSize,
+        ApplicationPropertyHeaders.MaxHeaderBytes(propertiesConfig));
     // Raising the sidecar's limit past Kestrel's 30 MB default has to raise this one with it.
     options.Limits.MaxRequestBodySize = Math.Max(options.Limits.MaxRequestBodySize ?? 0, daprMaxBodyBytes);
 
@@ -292,6 +303,8 @@ expiryConfig.Validate();
 builder.Services.AddSingleton(expiryConfig);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<MessageExpiryStamper>();
+
+builder.Services.AddSingleton(propertiesConfig);
 
 // Session directory timings (proposals/done/session-directory.md). Overridable mainly so tests can run
 // the report/defer/evict cycle in seconds rather than minutes.

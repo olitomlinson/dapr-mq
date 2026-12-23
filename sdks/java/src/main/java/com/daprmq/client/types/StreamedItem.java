@@ -1,6 +1,7 @@
 package com.daprmq.client.types;
 
 import java.io.InputStream;
+import java.util.Map;
 
 /**
  * One locked item from {@code DaprMQClient.dequeueStream}, with its payload as a stream. The lock
@@ -15,10 +16,17 @@ public final class StreamedItem extends PayloadStream {
     private final double lockExpiresAt;
     private final int deliveryCount;
     private final Double expiryAt;
+    private final Map<String, String> applicationProperties;
 
     public StreamedItem(InputStream content, String contentType, Long length, int priority, String lockId,
                         double lockExpiresAt, int deliveryCount, Double expiryAt) {
+        this(content, contentType, length, priority, lockId, lockExpiresAt, deliveryCount, expiryAt, null);
+    }
+
+    public StreamedItem(InputStream content, String contentType, Long length, int priority, String lockId,
+                        double lockExpiresAt, int deliveryCount, Double expiryAt, Map<String, String> applicationProperties) {
         super(content, contentType, length);
+        this.applicationProperties = applicationProperties == null ? Map.of() : Map.copyOf(applicationProperties);
         this.priority = priority;
         this.lockId = lockId;
         this.lockExpiresAt = lockExpiresAt;
@@ -45,5 +53,10 @@ public final class StreamedItem extends PayloadStream {
 
     public Double expiryAt() {
         return expiryAt;
+    }
+
+    /** The item's application properties, decoded from its {@code app-property-<key>} headers; empty when it has none. */
+    public Map<String, String> applicationProperties() {
+        return applicationProperties;
     }
 }

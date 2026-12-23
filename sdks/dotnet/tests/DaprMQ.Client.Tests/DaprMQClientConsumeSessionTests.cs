@@ -401,4 +401,23 @@ public class DaprMQClientConsumeSessionTests
             return Task.CompletedTask;
         }
     }
+
+    [Fact]
+    public async Task ConsumeSessionAsync_DeliveriesCarryTheirApplicationProperties()
+    {
+        var (client, _, responses) = CreateClientWithFakeStream();
+        responses.Add(new ConsumeSessionResponse { SessionAssigned = new SessionAssigned { SessionId = "s1", LeaseExpiresAt = 1.0 } });
+        var delivered = new SessionDelivered { LockId = "L1", ItemJson = "{}" };
+        delivered.ApplicationProperties.Add("tenant", "acme");
+        responses.Add(new ConsumeSessionResponse { Delivered = delivered });
+        responses.Complete();
+
+        var deliveries = new List<SessionDelivery>();
+        await foreach (var delivery in client.ConsumeSessionAsync("q", null, 30, 10))
+        {
+            deliveries.Add(delivery);
+        }
+
+        Assert.Equal(new Dictionary<string, string> { ["tenant"] = "acme" }, Assert.Single(deliveries).ApplicationProperties);
+    }
 }

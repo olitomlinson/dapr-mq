@@ -127,6 +127,9 @@ public record QueueSegmentItem
     /// server. Carried through every move so the blob is deleted once the item is finished with.
     /// </summary>
     public BlobRef? Blob { get; init; }
+
+    /// <summary>See EnqueueItem.ApplicationProperties. Carried through every move.</summary>
+    public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
 }
 
 /// <summary>
@@ -172,6 +175,9 @@ public record LockState
 
     /// <summary>See QueueSegmentItem.Blob.</summary>
     public BlobRef? Blob { get; init; }
+
+    /// <summary>See EnqueueItem.ApplicationProperties. Carried through every move.</summary>
+    public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
 }
 
 /// <summary>
@@ -1003,7 +1009,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         // One priority per batch: moving a very large head item (MergeAtHeadAsync) saves partway through a
         // restore, which must not commit another priority's half-staged one.
         var batches = locks.GroupBy(l => l.Priority).OrderBy(g => g.Key)
-            .SelectMany(g => InlineBatches(g.OrderByDescending(l => l.Item.Sequence), l => l.Item.ItemJson)).ToList();
+            .SelectMany(g => InlineBatches(g.OrderByDescending(l => l.Item.Sequence), l => PayloadStoreConfig.InlineSize(l.Item.ItemJson, l.Item.ApplicationProperties))).ToList();
         for (int b = 0; b < batches.Count; b++)
         {
             if (b > 0)
@@ -1034,7 +1040,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     private async Task<int> DeadLetterExpiredLocksAsync(List<(string LockId, LockState Lock)> locks)
     {
         int removed = 0;
-        foreach (var batch in InlineBatches(locks, l => l.Lock.ItemJson))
+        foreach (var batch in InlineBatches(locks, l => PayloadStoreConfig.InlineSize(l.Lock.ItemJson, l.Lock.ApplicationProperties)))
         {
             if (!await TryDeadLetterAsync(batch.Select(l => DeadLetterItem(l.Lock)).ToList()))
             {
@@ -1065,14 +1071,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         return locks.Count;
     }
 
-    /// <summary>Splits items, in order, into runs of at most TurnInlineMaxBytes of inline JSON, each with at least one item.</summary>
-    private List<List<T>> InlineBatches<T>(IEnumerable<T> items, Func<T, string> itemJson)
+    /// <summary>Splits items, in order, into runs of at most TurnInlineMaxBytes of inline bytes, each with at least one item.</summary>
+    private List<List<T>> InlineBatches<T>(IEnumerable<T> items, Func<T, int> inlineSize)
     {
         var batches = new List<List<T>>();
         long used = 0;
         foreach (var item in items)
         {
-            int size = PayloadStoreConfig.InlineSize(itemJson(item));
+            int size = inlineSize(item);
             if (batches.Count == 0 || used + size > _payloadConfig.TurnInlineMaxBytes)
             {
                 batches.Add([]);
@@ -1141,7 +1147,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             ExpiryAt = lockData.ExpiryAt,
             ExpiryTtlSeconds = lockData.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = lockData.OriginalExpiryTtlSeconds,
-            Blob = lockData.Blob
+            Blob = lockData.Blob,
+            ApplicationProperties = lockData.ApplicationProperties
         };
 
     /// <summary>
@@ -1217,7 +1224,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             ExpiryAt = item.ExpiryAt,
             ExpiryTtlSeconds = item.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = item.OriginalExpiryTtlSeconds,
-            Blob = item.Blob
+            Blob = item.Blob,
+            ApplicationProperties = item.ApplicationProperties
         };
         queueMeta = await Segments(priority).AppendAsync(queueMeta, segmentItem);
 
@@ -1348,7 +1356,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 // The smallest item is the likeliest to be added to the tail rather than to a new segment.
                 var smallest = request.Items.Where(i => i.Priority == priority).MinBy(i => i.ItemJson.Length)!;
                 if (segment.HasValue
-                    && await Segments(priority).NextSegmentAsync(queueMeta, new QueueSegmentItem { ItemJson = smallest.ItemJson, Sequence = 0 }) == tail)
+                    && await Segments(priority).NextSegmentAsync(queueMeta, new QueueSegmentItem { ItemJson = smallest.ItemJson, ApplicationProperties = smallest.ApplicationProperties, Sequence = 0 }) == tail)
                 {
                     rewritten.AddRange(segment.Value.Select(i => i.ItemJson));
                 }
@@ -1622,7 +1630,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 ExpiryAt = segmentItem!.ExpiryAt,
                 ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
                 OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
-                Blob = segmentItem.Blob
+                Blob = segmentItem.Blob,
+                ApplicationProperties = segmentItem.ApplicationProperties
             });
             budget.Add(segmentItem);
             // Handed out for good: the blob goes once the turn commits.
@@ -1781,13 +1790,13 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         private bool _any;
 
         public bool Fits(QueueSegmentItem item) =>
-            !_any || (_used + config.DeliverySize(item.ItemJson, item.Blob) <= config.BatchBudgetBytes
-                && _inline + PayloadStoreConfig.InlineSize(item.ItemJson) <= config.TurnInlineMaxBytes);
+            !_any || (_used + (config.DeliverySize(item.ItemJson, item.Blob) + PayloadStoreConfig.PropertiesSize(item.ApplicationProperties)) <= config.BatchBudgetBytes
+                && _inline + PayloadStoreConfig.InlineSize(item.ItemJson, item.ApplicationProperties) <= config.TurnInlineMaxBytes);
 
         public void Add(QueueSegmentItem item)
         {
-            _used += config.DeliverySize(item.ItemJson, item.Blob);
-            _inline += PayloadStoreConfig.InlineSize(item.ItemJson);
+            _used += (config.DeliverySize(item.ItemJson, item.Blob) + PayloadStoreConfig.PropertiesSize(item.ApplicationProperties));
+            _inline += PayloadStoreConfig.InlineSize(item.ItemJson, item.ApplicationProperties);
             _any = true;
         }
     }
@@ -1806,14 +1815,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         /// <summary>Whether another item stays within the inline budget; the first always does. Spends the budget if not.</summary>
         public bool Fits(QueueSegmentItem item)
         {
-            _full = Items.Count > 0 && _inline + PayloadStoreConfig.InlineSize(item.ItemJson) > inlineBudget;
+            _full = Items.Count > 0 && _inline + PayloadStoreConfig.InlineSize(item.ItemJson, item.ApplicationProperties) > inlineBudget;
             return !_full;
         }
 
         public void Add(QueueSegmentItem item, int priority)
         {
             Items.Add((item, priority));
-            _inline += PayloadStoreConfig.InlineSize(item.ItemJson);
+            _inline += PayloadStoreConfig.InlineSize(item.ItemJson, item.ApplicationProperties);
         }
     }
 
@@ -1907,7 +1916,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         }
 
         var items = expired.Items
-            .Select(e => DeadLetterItem(e.Item.ItemJson, e.Item.Blob, e.Priority, e.Item.ExpiryTtlSeconds))
+            .Select(e => DeadLetterItem(e.Item.ItemJson, e.Item.Blob, e.Priority, e.Item.ExpiryTtlSeconds, e.Item.ApplicationProperties))
             .ToList();
         if (!await TryDeadLetterAsync(items))
         {
@@ -1926,11 +1935,13 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// An item as it is enqueued to the dead-letter queue: its expiry replaced by the dead-letter period
     /// from now, and the producer's time to live kept in OriginalExpiryTtlSeconds.
     /// </summary>
-    private EnqueueItem DeadLetterItem(string itemJson, BlobRef? blob, int priority, int? expiryTtlSeconds) =>
+    private EnqueueItem DeadLetterItem(string itemJson, BlobRef? blob, int priority, int? expiryTtlSeconds,
+        IReadOnlyDictionary<string, string>? applicationProperties) =>
         new()
         {
             ItemJson = itemJson,
             Blob = blob,
+            ApplicationProperties = applicationProperties,
             Priority = priority,
             ExpiryAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + _expiryConfig.DeadLetterExpiryTtlSeconds,
             ExpiryTtlSeconds = _expiryConfig.DeadLetterExpiryTtlSeconds,
@@ -1938,7 +1949,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         };
 
     private EnqueueItem DeadLetterItem(LockState lockData) =>
-        DeadLetterItem(lockData.ItemJson, lockData.Blob, lockData.Priority, lockData.ExpiryTtlSeconds);
+        DeadLetterItem(lockData.ItemJson, lockData.Blob, lockData.Priority, lockData.ExpiryTtlSeconds, lockData.ApplicationProperties);
 
     /// <summary>Enqueues items to this queue's dead-letter queue in one call. False on any failure.</summary>
     /// <summary>
@@ -2109,7 +2120,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     ExpiryAt = segmentItem.ExpiryAt,
                     ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
                     OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
-                    Blob = segmentItem.Blob
+                    Blob = segmentItem.Blob,
+                    ApplicationProperties = segmentItem.ApplicationProperties
                 };
 
                 await StateManager.SetStateAsync($"{lockId}-lock", lockData);
@@ -2128,7 +2140,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     ExpiryAt = segmentItem.ExpiryAt,
                     ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
                     OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
-                    Blob = segmentItem.Blob
+                    Blob = segmentItem.Blob,
+                    ApplicationProperties = segmentItem.ApplicationProperties
                 });
                 budget.Add(segmentItem);
 
@@ -2903,7 +2916,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// <summary>A priority's segmented list. Segments live at "queue_{priority}_seg_{n}" (see SegmentKey).</summary>
     private SegmentedQueue<QueueSegmentItem> Segments(int priority) =>
         new(StateManager, $"queue_{priority}", MaxSegmentSize, Logger, _payloadConfig.SegmentMaxBytes,
-            i => PayloadStoreConfig.InlineSize(i.ItemJson));
+            i => PayloadStoreConfig.InlineSize(i.ItemJson, i.ApplicationProperties));
 
     /// <summary>
     /// Offloads a priority's full segments beyond the buffer, and stages the updated range. Called after

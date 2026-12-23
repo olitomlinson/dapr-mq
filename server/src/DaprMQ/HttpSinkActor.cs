@@ -198,7 +198,8 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
                     item.OriginalExpiryTtlSeconds,
                     payload.ObjectClaimToken,
                     payload.PayloadSize,
-                    payload.ContentType));
+                    payload.ContentType,
+                    item.ApplicationProperties));
             }
 
             var response = await httpClient.PostAsync(state.Url, JsonContent.Create(result));
@@ -285,4 +286,5 @@ internal sealed record SinkItem(
     int? OriginalExpiryTtlSeconds,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties);

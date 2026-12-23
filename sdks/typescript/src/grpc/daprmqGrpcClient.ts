@@ -39,6 +39,8 @@ export interface ExpiryFields {
   expiryAt?: number;
   expiryTtlSeconds?: number;
   originalExpiryTtlSeconds?: number;
+  /** A proto map: {} when the item has none (defaults: true), undefined only from a fake. */
+  applicationProperties?: Record<string, string>;
 }
 
 export interface SessionDeliveredMessage extends ExpiryFields, PayloadTokenFields {

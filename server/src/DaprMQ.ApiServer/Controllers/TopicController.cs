@@ -16,9 +16,12 @@ public class TopicController : ControllerBase
     private readonly MessageExpiryStamper _expiryStamper;
     private readonly IScheduleActorInvoker _scheduleActorInvoker;
     private readonly IPayloadStore _payloads;
+    private readonly ApplicationPropertiesConfig _propertiesConfig;
 
-    public TopicController(ILogger<TopicController> logger, ITopicActorInvoker actorInvoker, MessageExpiryStamper expiryStamper, IScheduleActorInvoker scheduleActorInvoker, IPayloadStore payloads)
+    public TopicController(ILogger<TopicController> logger, ITopicActorInvoker actorInvoker, MessageExpiryStamper expiryStamper, IScheduleActorInvoker scheduleActorInvoker, IPayloadStore payloads,
+        ApplicationPropertiesConfig? propertiesConfig = null)
     {
+        _propertiesConfig = propertiesConfig ?? new ApplicationPropertiesConfig();
         _logger = logger;
         _actorInvoker = actorInvoker;
         _expiryStamper = expiryStamper;
@@ -45,6 +48,11 @@ public class TopicController : ControllerBase
                 {
                     return BadRequest(new ApiErrorResponse(expiryError));
                 }
+
+                if (ApplicationPropertiesValidator.Validate(item.ApplicationProperties, _propertiesConfig) is string propertiesError)
+                {
+                    return BadRequest(new ApiErrorResponse(propertiesError));
+                }
             }
 
             // Stamped once, here: TopicActor passes it to every subscriber unchanged, so every copy
@@ -53,7 +61,8 @@ public class TopicController : ControllerBase
             {
                 ItemJson = apiItem.Item.GetRawText(),
                 Priority = apiItem.Priority,
-                IdempotencyKey = apiItem.IdempotencyKey
+                IdempotencyKey = apiItem.IdempotencyKey,
+                ApplicationProperties = apiItem.ApplicationProperties is { Count: > 0 } props ? props : null
             }, apiItem.ExpiryTtlSeconds, apiItem.DeliverAt)).ToList();
 
             // Large payloads are uploaded once, as Shared blobs: every subscriber's copy references the

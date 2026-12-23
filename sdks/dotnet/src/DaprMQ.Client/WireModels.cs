@@ -10,7 +10,8 @@ internal record EnqueueResponseWire(bool Success, string Message, int ItemsEnque
 internal record DequeueLockedItemWire(
     JsonElement Item, int Priority, string LockId, double LockExpiresAt,
     double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null,
-    string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null);
+    string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null,
+    Dictionary<string, string>? ApplicationProperties = null);
 
 internal record DequeueLockedResponseWire(List<DequeueLockedItemWire> Items, bool Locked, string? Message = null);
 

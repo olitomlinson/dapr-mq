@@ -242,4 +242,20 @@ class SessionStreamTest {
         assertThrows(DaprMQException.class, () -> delivery.ack().run());
         assertEquals(1, requestObserver.sent.size()); // just the Start frame
     }
+
+    @Test
+    void deliveriesCarryTheirApplicationProperties() {
+        SessionStream stream = newStream(ConsumeSessionOptions.defaults());
+        responseObserver.onNext(ConsumeSessionResponse.newBuilder()
+                .setDelivered(SessionDelivered.newBuilder().setLockId("L1").setItemJson("{}").setPriority(0).setLockExpiresAt(1)
+                        .putApplicationProperties("tenant", "acme").build())
+                .build());
+        responseObserver.onNext(delivered("L2"));
+        responseObserver.onCompleted();
+
+        var it = stream.iterator();
+
+        assertEquals(java.util.Map.of("tenant", "acme"), it.next().applicationProperties());
+        assertEquals(java.util.Map.of(), it.next().applicationProperties());
+    }
 }

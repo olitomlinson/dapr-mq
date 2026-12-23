@@ -189,4 +189,18 @@ class QueueStreamTest {
         TimeUnit.MILLISECONDS.sleep(50);
         assertTrue(requestObserver.cancelled);
     }
+
+    @Test
+    void deliveriesCarryTheirApplicationProperties() {
+        QueueStream stream = newStream(ConsumeOptions.defaults());
+        responseObserver.onNext(ConsumeResponse.newBuilder().setDelivered(ConsumeDelivered.newBuilder()
+                .setLockId("L1").setItemJson("{}").setPriority(1).setLockExpiresAt(1).setDeliveryCount(1)
+                .putApplicationProperties("tenant", "acme")).build());
+        responseObserver.onNext(delivered("L2", 1));
+
+        Iterator<QueueDelivery> it = stream.iterator();
+
+        assertEquals(Map.of("tenant", "acme"), it.next().applicationProperties());
+        assertEquals(Map.of(), it.next().applicationProperties());
+    }
 }

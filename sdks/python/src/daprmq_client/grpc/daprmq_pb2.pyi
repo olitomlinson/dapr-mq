@@ -17,21 +17,43 @@ class ConsumeLockRenewal(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
 RENEW_DELIVERED: ConsumeLockRenewal
 RENEW_STARTED: ConsumeLockRenewal
 
+class ApplicationProperties(_message.Message):
+    __slots__ = ("values",)
+    class ValuesEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+    VALUES_FIELD_NUMBER: _ClassVar[int]
+    values: _containers.ScalarMap[str, str]
+    def __init__(self, values: _Optional[_Mapping[str, str]] = ...) -> None: ...
+
 class EnqueueItem(_message.Message):
-    __slots__ = ("item_json", "priority", "idempotency_key", "session_id", "expiry_ttl_seconds", "deliver_at")
+    __slots__ = ("item_json", "priority", "idempotency_key", "session_id", "expiry_ttl_seconds", "deliver_at", "application_properties")
+    class ApplicationPropertiesEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     ITEM_JSON_FIELD_NUMBER: _ClassVar[int]
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
     IDEMPOTENCY_KEY_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     EXPIRY_TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
     DELIVER_AT_FIELD_NUMBER: _ClassVar[int]
+    APPLICATION_PROPERTIES_FIELD_NUMBER: _ClassVar[int]
     item_json: str
     priority: int
     idempotency_key: str
     session_id: str
     expiry_ttl_seconds: int
     deliver_at: _timestamp_pb2.Timestamp
-    def __init__(self, item_json: _Optional[str] = ..., priority: _Optional[int] = ..., idempotency_key: _Optional[str] = ..., session_id: _Optional[str] = ..., expiry_ttl_seconds: _Optional[int] = ..., deliver_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    application_properties: _containers.ScalarMap[str, str]
+    def __init__(self, item_json: _Optional[str] = ..., priority: _Optional[int] = ..., idempotency_key: _Optional[str] = ..., session_id: _Optional[str] = ..., expiry_ttl_seconds: _Optional[int] = ..., deliver_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class EnqueueRequest(_message.Message):
     __slots__ = ("queue_id", "items")
@@ -92,7 +114,7 @@ class DequeueResponse(_message.Message):
     def __init__(self, success: _Optional[_Union[DequeueSuccess, _Mapping]] = ..., empty: _Optional[_Union[DequeueEmpty, _Mapping]] = ..., locked: _Optional[_Union[DequeueBlocked, _Mapping]] = ...) -> None: ...
 
 class DequeueSuccess(_message.Message):
-    __slots__ = ("item_json", "priority", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type")
+    __slots__ = ("item_json", "priority", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type", "application_properties")
     ITEM_JSON_FIELD_NUMBER: _ClassVar[int]
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
     EXPIRY_AT_FIELD_NUMBER: _ClassVar[int]
@@ -101,6 +123,7 @@ class DequeueSuccess(_message.Message):
     OBJECT_CLAIM_TOKEN_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_SIZE_FIELD_NUMBER: _ClassVar[int]
     CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    APPLICATION_PROPERTIES_FIELD_NUMBER: _ClassVar[int]
     item_json: _containers.RepeatedScalarFieldContainer[str]
     priority: _containers.RepeatedScalarFieldContainer[int]
     expiry_at: _containers.RepeatedScalarFieldContainer[float]
@@ -109,7 +132,8 @@ class DequeueSuccess(_message.Message):
     object_claim_token: _containers.RepeatedScalarFieldContainer[str]
     payload_size: _containers.RepeatedScalarFieldContainer[int]
     content_type: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, item_json: _Optional[_Iterable[str]] = ..., priority: _Optional[_Iterable[int]] = ..., expiry_at: _Optional[_Iterable[float]] = ..., expiry_ttl_seconds: _Optional[_Iterable[int]] = ..., original_expiry_ttl_seconds: _Optional[_Iterable[int]] = ..., object_claim_token: _Optional[_Iterable[str]] = ..., payload_size: _Optional[_Iterable[int]] = ..., content_type: _Optional[_Iterable[str]] = ...) -> None: ...
+    application_properties: _containers.RepeatedCompositeFieldContainer[ApplicationProperties]
+    def __init__(self, item_json: _Optional[_Iterable[str]] = ..., priority: _Optional[_Iterable[int]] = ..., expiry_at: _Optional[_Iterable[float]] = ..., expiry_ttl_seconds: _Optional[_Iterable[int]] = ..., original_expiry_ttl_seconds: _Optional[_Iterable[int]] = ..., object_claim_token: _Optional[_Iterable[str]] = ..., payload_size: _Optional[_Iterable[int]] = ..., content_type: _Optional[_Iterable[str]] = ..., application_properties: _Optional[_Iterable[_Union[ApplicationProperties, _Mapping]]] = ...) -> None: ...
 
 class DequeueEmpty(_message.Message):
     __slots__ = ("message",)
@@ -150,7 +174,7 @@ class DequeueLockedResponse(_message.Message):
     def __init__(self, success: _Optional[_Union[DequeueLockedSuccess, _Mapping]] = ..., empty: _Optional[_Union[DequeueEmpty, _Mapping]] = ..., locked: _Optional[_Union[DequeueBlocked, _Mapping]] = ...) -> None: ...
 
 class DequeueLockedSuccess(_message.Message):
-    __slots__ = ("item_json", "priority", "lock_id", "lock_expires_at", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type")
+    __slots__ = ("item_json", "priority", "lock_id", "lock_expires_at", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type", "application_properties")
     ITEM_JSON_FIELD_NUMBER: _ClassVar[int]
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
     LOCK_ID_FIELD_NUMBER: _ClassVar[int]
@@ -161,6 +185,7 @@ class DequeueLockedSuccess(_message.Message):
     OBJECT_CLAIM_TOKEN_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_SIZE_FIELD_NUMBER: _ClassVar[int]
     CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    APPLICATION_PROPERTIES_FIELD_NUMBER: _ClassVar[int]
     item_json: _containers.RepeatedScalarFieldContainer[str]
     priority: _containers.RepeatedScalarFieldContainer[int]
     lock_id: _containers.RepeatedScalarFieldContainer[str]
@@ -171,7 +196,8 @@ class DequeueLockedSuccess(_message.Message):
     object_claim_token: _containers.RepeatedScalarFieldContainer[str]
     payload_size: _containers.RepeatedScalarFieldContainer[int]
     content_type: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, item_json: _Optional[_Iterable[str]] = ..., priority: _Optional[_Iterable[int]] = ..., lock_id: _Optional[_Iterable[str]] = ..., lock_expires_at: _Optional[_Iterable[float]] = ..., expiry_at: _Optional[_Iterable[float]] = ..., expiry_ttl_seconds: _Optional[_Iterable[int]] = ..., original_expiry_ttl_seconds: _Optional[_Iterable[int]] = ..., object_claim_token: _Optional[_Iterable[str]] = ..., payload_size: _Optional[_Iterable[int]] = ..., content_type: _Optional[_Iterable[str]] = ...) -> None: ...
+    application_properties: _containers.RepeatedCompositeFieldContainer[ApplicationProperties]
+    def __init__(self, item_json: _Optional[_Iterable[str]] = ..., priority: _Optional[_Iterable[int]] = ..., lock_id: _Optional[_Iterable[str]] = ..., lock_expires_at: _Optional[_Iterable[float]] = ..., expiry_at: _Optional[_Iterable[float]] = ..., expiry_ttl_seconds: _Optional[_Iterable[int]] = ..., original_expiry_ttl_seconds: _Optional[_Iterable[int]] = ..., object_claim_token: _Optional[_Iterable[str]] = ..., payload_size: _Optional[_Iterable[int]] = ..., content_type: _Optional[_Iterable[str]] = ..., application_properties: _Optional[_Iterable[_Union[ApplicationProperties, _Mapping]]] = ...) -> None: ...
 
 class AcknowledgeRequest(_message.Message):
     __slots__ = ("queue_id", "lock_id", "lease_id")
@@ -430,7 +456,14 @@ class SessionAssigned(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., lease_expires_at: _Optional[float] = ...) -> None: ...
 
 class SessionDelivered(_message.Message):
-    __slots__ = ("lock_id", "item_json", "priority", "lock_expires_at", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type")
+    __slots__ = ("lock_id", "item_json", "priority", "lock_expires_at", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type", "application_properties")
+    class ApplicationPropertiesEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     LOCK_ID_FIELD_NUMBER: _ClassVar[int]
     ITEM_JSON_FIELD_NUMBER: _ClassVar[int]
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
@@ -441,6 +474,7 @@ class SessionDelivered(_message.Message):
     OBJECT_CLAIM_TOKEN_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_SIZE_FIELD_NUMBER: _ClassVar[int]
     CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    APPLICATION_PROPERTIES_FIELD_NUMBER: _ClassVar[int]
     lock_id: str
     item_json: str
     priority: int
@@ -451,7 +485,8 @@ class SessionDelivered(_message.Message):
     object_claim_token: str
     payload_size: int
     content_type: str
-    def __init__(self, lock_id: _Optional[str] = ..., item_json: _Optional[str] = ..., priority: _Optional[int] = ..., lock_expires_at: _Optional[float] = ..., expiry_at: _Optional[float] = ..., expiry_ttl_seconds: _Optional[int] = ..., original_expiry_ttl_seconds: _Optional[int] = ..., object_claim_token: _Optional[str] = ..., payload_size: _Optional[int] = ..., content_type: _Optional[str] = ...) -> None: ...
+    application_properties: _containers.ScalarMap[str, str]
+    def __init__(self, lock_id: _Optional[str] = ..., item_json: _Optional[str] = ..., priority: _Optional[int] = ..., lock_expires_at: _Optional[float] = ..., expiry_at: _Optional[float] = ..., expiry_ttl_seconds: _Optional[int] = ..., original_expiry_ttl_seconds: _Optional[int] = ..., object_claim_token: _Optional[str] = ..., payload_size: _Optional[int] = ..., content_type: _Optional[str] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class SessionError(_message.Message):
     __slots__ = ("error_code", "message")
@@ -538,7 +573,14 @@ class ConsumeResponse(_message.Message):
     def __init__(self, delivered: _Optional[_Union[ConsumeDelivered, _Mapping]] = ..., settle_failed: _Optional[_Union[ConsumeSettleFailed, _Mapping]] = ..., error: _Optional[_Union[ConsumeError, _Mapping]] = ...) -> None: ...
 
 class ConsumeDelivered(_message.Message):
-    __slots__ = ("lock_id", "item_json", "priority", "lock_expires_at", "delivery_count", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type")
+    __slots__ = ("lock_id", "item_json", "priority", "lock_expires_at", "delivery_count", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type", "application_properties")
+    class ApplicationPropertiesEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     LOCK_ID_FIELD_NUMBER: _ClassVar[int]
     ITEM_JSON_FIELD_NUMBER: _ClassVar[int]
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
@@ -550,6 +592,7 @@ class ConsumeDelivered(_message.Message):
     OBJECT_CLAIM_TOKEN_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_SIZE_FIELD_NUMBER: _ClassVar[int]
     CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    APPLICATION_PROPERTIES_FIELD_NUMBER: _ClassVar[int]
     lock_id: str
     item_json: str
     priority: int
@@ -561,7 +604,8 @@ class ConsumeDelivered(_message.Message):
     object_claim_token: str
     payload_size: int
     content_type: str
-    def __init__(self, lock_id: _Optional[str] = ..., item_json: _Optional[str] = ..., priority: _Optional[int] = ..., lock_expires_at: _Optional[float] = ..., delivery_count: _Optional[int] = ..., expiry_at: _Optional[float] = ..., expiry_ttl_seconds: _Optional[int] = ..., original_expiry_ttl_seconds: _Optional[int] = ..., object_claim_token: _Optional[str] = ..., payload_size: _Optional[int] = ..., content_type: _Optional[str] = ...) -> None: ...
+    application_properties: _containers.ScalarMap[str, str]
+    def __init__(self, lock_id: _Optional[str] = ..., item_json: _Optional[str] = ..., priority: _Optional[int] = ..., lock_expires_at: _Optional[float] = ..., delivery_count: _Optional[int] = ..., expiry_at: _Optional[float] = ..., expiry_ttl_seconds: _Optional[int] = ..., original_expiry_ttl_seconds: _Optional[int] = ..., object_claim_token: _Optional[str] = ..., payload_size: _Optional[int] = ..., content_type: _Optional[str] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class ConsumeSettleFailed(_message.Message):
     __slots__ = ("lock_id", "error_code", "message")

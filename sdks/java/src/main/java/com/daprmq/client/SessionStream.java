@@ -260,7 +260,8 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
                                 token,
                                 token == null ? null : delivered.getPayloadSize(),
                                 delivered.getContentType().isEmpty() ? null : delivered.getContentType(),
-                                token == null ? () -> PayloadStream.fromJson(itemJson) : () -> openObject.apply(token));
+                                token == null ? () -> PayloadStream.fromJson(itemJson) : () -> openObject.apply(token),
+                                delivered.getApplicationPropertiesMap());
                         fetched = true;
                         return;
                     }

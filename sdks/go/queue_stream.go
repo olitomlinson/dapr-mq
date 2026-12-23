@@ -44,6 +44,8 @@ type QueueDelivery struct {
 	MessageExpiry
 	// Payload is set, with Item empty, when the payload is too large to deliver inline.
 	Payload
+	// ApplicationProperties are the producer's string key/value pairs, delivered with the item; nil when none.
+	ApplicationProperties map[string]string
 
 	stream *QueueStream
 }
@@ -105,6 +107,7 @@ func (s *QueueStream) Receive() (*QueueDelivery, error) {
 				LockExpiresAt: unixSeconds(d.LockExpiresAt), DeliveryCount: int(d.DeliveryCount),
 				MessageExpiry: messageExpiry(d.ExpiryAt, d.ExpiryTtlSeconds, d.OriginalExpiryTtlSeconds),
 				Payload:       payloadOf(d.ObjectClaimToken, d.PayloadSize, d.ContentType, s.open), stream: s,
+				ApplicationProperties: properties(d.ApplicationProperties),
 			}, nil
 		case *pb.ConsumeResponse_SettleFailed:
 			if s.onSettleFailed != nil {

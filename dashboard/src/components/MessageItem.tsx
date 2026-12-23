@@ -25,6 +25,11 @@ export const MessageItem = ({ message, onAcknowledge, onDeadLetter, onNack }: Me
       <pre className={hasLockInfo ? styles.preWithLock : ''}>
         {JSON.stringify(displayItem, null, 2)}
       </pre>
+      {message.applicationProperties && Object.keys(message.applicationProperties).length > 0 && (
+        <pre title="Application properties">
+          {JSON.stringify(message.applicationProperties, null, 2)}
+        </pre>
+      )}
       {claim && !hasLockInfo && (
         <div className={lockStyles.lockActions}>
           <a

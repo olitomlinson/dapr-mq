@@ -10,7 +10,7 @@ interface EnqueueSectionProps {
   currentPayload: QueuePayload;
   isEnqueuing: boolean;
   lastEnqueueDeduplicated?: boolean;
-  onEnqueue: (priority: number, payload: QueuePayload, idempotencyKey?: string) => void;
+  onEnqueue: (priority: number, payload: QueuePayload, idempotencyKey?: string, applicationProperties?: Record<string, string>) => void;
 }
 
 export const EnqueueSection = ({ queueId, currentPayload, isEnqueuing, lastEnqueueDeduplicated, onEnqueue }: EnqueueSectionProps) => {
@@ -20,6 +20,23 @@ export const EnqueueSection = ({ queueId, currentPayload, isEnqueuing, lastEnque
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isValid, setIsValid] = useState(true);
   const [idempotencyKey, setIdempotencyKey] = useState<string>('');
+  const [propertiesText, setPropertiesText] = useState<string>('');
+
+  // Application properties: an optional JSON object of string values, e.g. {"tenant":"acme"}.
+  const parseProperties = (): Record<string, string> | undefined | null => {
+    if (!propertiesText.trim()) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(propertiesText);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        && Object.values(parsed).every(v => typeof v === 'string')) {
+        return parsed as Record<string, string>;
+      }
+    } catch {
+      // fall through
+    }
+    return null;
+  };
+  const properties = parseProperties();
 
   useEffect(() => {
     setJsonText(JSON.stringify(currentPayload, null, 2));
@@ -30,6 +47,7 @@ export const EnqueueSection = ({ queueId, currentPayload, isEnqueuing, lastEnque
   const generateCurl = (queueId: string, payload: QueuePayload, priority: number): string => {
     const item: Record<string, unknown> = { item: payload, priority };
     if (idempotencyKey) item.idempotencyKey = idempotencyKey;
+    if (properties) item.applicationProperties = properties;
     const body = JSON.stringify({ items: [item] });
     return `curl -X POST '${API_BASE}/queue/${queueId}/enqueue' \\\n  -H 'Content-Type: application/json' \\\n  -d '${body}'`;
   };
@@ -58,8 +76,8 @@ export const EnqueueSection = ({ queueId, currentPayload, isEnqueuing, lastEnque
 
   const handleEnqueue = () => {
     const result = validateQueuePayload(jsonText);
-    if (result.valid && result.payload) {
-      onEnqueue(priority, result.payload as unknown as QueuePayload, idempotencyKey || undefined);
+    if (result.valid && result.payload && properties !== null) {
+      onEnqueue(priority, result.payload as unknown as QueuePayload, idempotencyKey || undefined, properties);
     }
   };
 
@@ -135,10 +153,24 @@ export const EnqueueSection = ({ queueId, currentPayload, isEnqueuing, lastEnque
             )}
           </div>
 
+          <div className={styles.idempotencyControl}>
+            <label>Properties:</label>
+            <input
+              type="text"
+              value={propertiesText}
+              onChange={(e) => setPropertiesText(e.target.value)}
+              placeholder='optional - {"tenant":"acme"}'
+              disabled={isEnqueuing}
+            />
+          </div>
+          {properties === null && (
+            <div className={styles.validationError}>Properties must be a JSON object of string values</div>
+          )}
+
           <button
             className={styles.enqueueBtn}
             onClick={handleEnqueue}
-            disabled={isEnqueuing || !isValid}
+            disabled={isEnqueuing || !isValid || properties === null}
           >
             {isEnqueuing ? 'Enqueuing...' : 'Enqueue'}
           </button>

@@ -3,6 +3,7 @@ package com.daprmq.client.types;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.function.Supplier;
+import java.util.Map;
 
 /**
  * One delivered, locked item from {@code DaprMQClient.consumeSession}.
@@ -32,7 +33,19 @@ public record SessionDelivery(
         String objectClaimToken,
         Long payloadSize,
         String contentType,
-        Supplier<PayloadStream> openPayload) {
+        Supplier<PayloadStream> openPayload,
+        Map<String, String> applicationProperties) {
+    public SessionDelivery {
+        applicationProperties = applicationProperties == null ? Map.of() : Map.copyOf(applicationProperties);
+    }
+
+    public SessionDelivery(String sessionId, String lockId, JsonNode item, int priority, double lockExpiresAt,
+                           Runnable ack, Runnable deadLetter, Runnable nack, MessageExpiry expiry, String objectClaimToken,
+                           Long payloadSize, String contentType, Supplier<PayloadStream> openPayload) {
+        this(sessionId, lockId, item, priority, lockExpiresAt, ack, deadLetter, nack, expiry, objectClaimToken, payloadSize,
+                contentType, openPayload, null);
+    }
+
     public SessionDelivery(String sessionId, String lockId, JsonNode item, int priority, double lockExpiresAt,
                            Runnable ack, Runnable deadLetter, Runnable nack, MessageExpiry expiry) {
         this(sessionId, lockId, item, priority, lockExpiresAt, ack, deadLetter, nack, expiry, null, null, null,

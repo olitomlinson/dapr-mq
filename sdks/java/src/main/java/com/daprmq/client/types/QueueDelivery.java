@@ -3,6 +3,7 @@ package com.daprmq.client.types;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.function.Supplier;
+import java.util.Map;
 
 /**
  * One delivered, locked item from {@code DaprMQClient.consume}. The server renews its lock until
@@ -31,7 +32,19 @@ public record QueueDelivery(
         String objectClaimToken,
         Long payloadSize,
         String contentType,
-        Supplier<PayloadStream> openPayload) {
+        Supplier<PayloadStream> openPayload,
+        Map<String, String> applicationProperties) {
+    public QueueDelivery {
+        applicationProperties = applicationProperties == null ? Map.of() : Map.copyOf(applicationProperties);
+    }
+
+    public QueueDelivery(String lockId, JsonNode item, int priority, double lockExpiresAt, int deliveryCount,
+                         Runnable ack, Runnable nack, Runnable deadLetter, MessageExpiry expiry, String objectClaimToken,
+                         Long payloadSize, String contentType, Supplier<PayloadStream> openPayload) {
+        this(lockId, item, priority, lockExpiresAt, deliveryCount, ack, nack, deadLetter, expiry, objectClaimToken, payloadSize,
+                contentType, openPayload, null);
+    }
+
     public QueueDelivery(String lockId, JsonNode item, int priority, double lockExpiresAt, int deliveryCount,
                          Runnable ack, Runnable nack, Runnable deadLetter, MessageExpiry expiry) {
         this(lockId, item, priority, lockExpiresAt, deliveryCount, ack, nack, deadLetter, expiry, null, null, null,

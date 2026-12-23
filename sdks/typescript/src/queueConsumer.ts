@@ -1,5 +1,5 @@
 import type { PayloadReference } from "./payload.js";
-import type { ConsumeOptions, MessageExpiry, QueueDelivery } from "./types.js";
+import type { ApplicationProperties, ConsumeOptions, MessageExpiry, QueueDelivery } from "./types.js";
 
 /** nack returns the message to its original position for redelivery (+1 delivery count). */
 export type QueueHandlerFailureAction = "nack" | "deadLetter";
@@ -33,7 +33,7 @@ export interface QueueConsumerOptions {
   drainTimeoutMs?: number;
 }
 
-export interface QueueMessageContext extends MessageExpiry, PayloadReference {
+export interface QueueMessageContext extends MessageExpiry, PayloadReference, ApplicationProperties {
   queueId: string;
   lockId: string;
   item: unknown;
@@ -233,6 +233,7 @@ export class QueueConsumer {
       expiryAt: delivery.expiryAt,
       expiryTtlSeconds: delivery.expiryTtlSeconds,
       originalExpiryTtlSeconds: delivery.originalExpiryTtlSeconds,
+      applicationProperties: delivery.applicationProperties,
       objectClaimToken: delivery.objectClaimToken,
       payloadSize: delivery.payloadSize,
       contentType: delivery.contentType,

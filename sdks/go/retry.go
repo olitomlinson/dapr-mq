@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -131,7 +132,12 @@ func (c *Client) send(ctx context.Context, r request) (*response, error) {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		for k, v := range r.headers {
-			req.Header.Set(k, v)
+			if strings.HasPrefix(k, propertyHeaderPrefix) {
+				// Not canonicalised: the key after the prefix is the property's, case and all.
+				req.Header[k] = []string{v}
+			} else {
+				req.Header.Set(k, v)
+			}
 		}
 		if retries {
 			req.Header.Set(retryTimeoutHeader, strconv.FormatInt(max(1, time.Until(deadline).Milliseconds()), 10))

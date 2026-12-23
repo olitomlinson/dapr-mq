@@ -66,6 +66,7 @@ class StreamedItem(PayloadStream):
         lock_expires_at: float,
         delivery_count: int,
         expiry_at: float | None,
+        application_properties: dict[str, str] | None = None,
     ) -> None:
         super().__init__(response, content_type, length)
         self.lock_id = lock_id
@@ -76,6 +77,8 @@ class StreamedItem(PayloadStream):
         """1 on a first delivery, 2 on the first redelivery, and so on."""
         self.expiry_at = expiry_at
         """When the message expires, in Unix seconds; None if it never does."""
+        self.application_properties = application_properties or {}
+        """The producer's application properties: string key/value pairs delivered with the item."""
 
 
 @dataclass

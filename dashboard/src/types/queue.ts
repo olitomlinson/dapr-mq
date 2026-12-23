@@ -3,6 +3,7 @@ export interface EnqueueItem {
   item: unknown;
   priority: number;
   idempotencyKey?: string;
+  applicationProperties?: Record<string, string>;
 }
 
 export interface EnqueueRequest {
@@ -21,6 +22,7 @@ export interface DequeueResponseItem {
   priority?: number;
   lockId?: string;
   lockExpiresAt?: number;
+  applicationProperties?: Record<string, string>;
 }
 
 export interface DequeueResponse {
@@ -34,6 +36,7 @@ export interface DequeueLockedResponseItem {
   priority: number;
   lockId: string;
   lockExpiresAt: number;
+  applicationProperties?: Record<string, string>;
 }
 
 export interface DequeueLockedResponse {
@@ -70,6 +73,7 @@ export interface NackResponse {
 export interface DequeuedMessage {
   item: unknown;
   priority?: number;
+  applicationProperties?: Record<string, string>;
   locked?: boolean;
   lockId?: string;
   lockExpiresAt?: number;
