@@ -1,4 +1,4 @@
-"""Application properties (proposals/open/pubsub-application-properties.md): string key/value pairs set on
+"""Application properties (proposals/done/pubsub-application-properties.md): string key/value pairs set on
 enqueue and delivered with the item on every path."""
 
 from __future__ import annotations

@@ -35,7 +35,7 @@ if (!string.IsNullOrEmpty(urls) && urls.Contains(':'))
 // The sidecar's dapr.io/max-body-size, which the app can't read for itself: Helm sets both from dapr.maxBodySize.
 var daprMaxBodyBytes = PayloadStoreConfig.ParseSize(builder.Configuration.GetValue("DAPRMQ_DAPR_MAX_BODY_SIZE", "16Mi")!);
 
-// Application properties (proposals/open/pubsub-application-properties.md). Read before Kestrel is set up:
+// Application properties (proposals/done/pubsub-application-properties.md). Read before Kestrel is set up:
 // enqueue-stream carries them as headers, so they size its header limit.
 var propertiesConfig = new ApplicationPropertiesConfig
 {

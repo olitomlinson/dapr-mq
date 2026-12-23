@@ -7,7 +7,7 @@ using DaprMQ.IntegrationTests.Fixtures;
 namespace DaprMQ.IntegrationTests.Tests;
 
 /// <summary>
-/// Application properties (proposals/open/pubsub-application-properties.md, Phase 1): string key/value pairs set by the
+/// Application properties (proposals/done/pubsub-application-properties.md, Phase 1): string key/value pairs set by the
 /// producer, stored with the item and delivered with it through every move. Sent as raw JSON so the HTTP contract is
 /// what is tested.
 /// </summary>

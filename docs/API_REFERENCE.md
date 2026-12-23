@@ -461,6 +461,9 @@ delivered even when the payload comes back as a claim token.
 A request that breaks a rule gets `400` (gRPC `INVALID_ARGUMENT`). Keys follow header-name rules so that any item
 can be delivered by `dequeue-stream`.
 
+Deduplication looks only at `idempotencyKey`. A retry with the same key is skipped even if its properties differ,
+just as it is when its `item` differs: the first item's properties are the ones kept.
+
 **Where they appear**
 
 - `enqueue`, `publish`, `dequeue` (both modes) and the HTTP sink's POST body: `applicationProperties` on each item,

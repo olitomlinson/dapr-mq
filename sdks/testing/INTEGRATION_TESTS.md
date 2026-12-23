@@ -83,7 +83,7 @@ Legend: ✅ implemented and passing · ⬜ not yet · 🚫 permanently out of sc
 | **Scheduled delivery** ([scheduled-delivery.md](../../proposals/done/scheduled-delivery.md)) | | | | | | |
 | SD-01 | An item enqueued with a `deliverAt` a few seconds ahead is not delivered before it (dequeue returns null/none) and is delivered after it; the enqueue result carries one schedule id | ✅ | ✅ | ✅ | ✅ | ✅ |
 | SD-02 | Cancelling a scheduled item succeeds, cancelling it again raises `ScheduleNotFound`, and the item is never delivered | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Application properties** ([pubsub-application-properties.md](../../proposals/open/pubsub-application-properties.md)) | | | | | | |
+| **Application properties** ([pubsub-application-properties.md](../../proposals/done/pubsub-application-properties.md)) | | | | | | |
 | AP-01 | An item enqueued with application properties (one non-ASCII value) delivers them on `DequeueLocked` and `Consume`; an item without any delivers an empty map | ✅ | ✅ | ✅ | ✅ | ✅ |
 | AP-02 | Properties round-trip through `EnqueueStream` and `DequeueStream` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | AP-03 | An invalid key (e.g. containing a space) surfaces a `Validation` error | ✅ | ✅ | ✅ | ✅ | ✅ |

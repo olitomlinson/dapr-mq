@@ -1,23 +1,27 @@
 # Application properties
 
-**Status:** Phase 1 implemented (branch `application-properties`); Phase 2 implemented in components-contrib (branch `feature/daprmq-pubsub`, waiting on a Go SDK tag); Phases 3–4 proposed. Four phases:
+**Status:** implemented (2026-12-23).
 
 1. **DaprMQ** ([Phase 1](#phase-1-application-properties-in-daprmq)): items gain `ApplicationProperties`, string
-   key/value pairs set by the producer, stored with the item and delivered with it. Server, proto, the five SDKs and
-   the dashboard change.
+   key/value pairs set by the producer, stored with the item and delivered with it. Merged in #164, with
+   `DequeueLocked`'s `deliveryCount` in #165, and released in `v0.0.0-alpha.9`.
 2. **Pub/sub component** ([Phase 2](#phase-2-the-daprmq-pubsub-component)): components-contrib
-   `common/component/daprmq` (branch `feature/daprmq-pubsub`) maps Dapr publish metadata to and from Phase 1's field.
-   It depends on a Go SDK release from Phase 1.
-3. **Header prefix** ([Phase 3](#phase-3-a-daprmq--prefix-on-daprmqs-own-headers)): DaprMQ's own HTTP headers gain
-   a `daprmq-` prefix, so they sit beside `app-property-*`. Independent of the other phases, so it can ship first.
-4. **Trace propagation** ([Phase 4](#phase-4-trace-propagation-in-the-sdks)): the SDKs and the HTTP sink create
-   spans that follow the OpenTelemetry messaging conventions. The producer writes each message's trace context
-   (`traceparent`, `tracestate`) into its properties, and consumers and sinks link back to it. Depends on Phase 1.
+   `common/component/daprmq` maps Dapr publish metadata to and from Phase 1's field, on the SDK from
+   `v0.0.0-alpha.9`. On the component's branch `feature/daprmq-pubsub` (e2276e81). Checked against a real DaprMQ
+   server: the conformance suite passes for both component types, with and without publish metadata, and a raw
+   payload delivers its properties, trace context and delivery count in poll and stream mode.
+
+Two phases were split out into their own proposals:
+
+- [daprmq-header-prefix.md](../open/daprmq-header-prefix.md): a `daprmq-` prefix on DaprMQ's own headers (was
+  Phase 3).
+- [messaging-trace-propagation.md](../open/messaging-trace-propagation.md): SDK and HTTP-sink spans following the
+  OpenTelemetry messaging conventions, carrying trace context in the properties (was Phase 4).
 
 The Dapr runtime is out of our remit and does not change. Every gap the runtime leaves is noted as a limit,
 not worked around.
 
-The other open pub/sub proposal is [pubsub-component-large-payloads.md](pubsub-component-large-payloads.md).
+The other pub/sub proposal is [pubsub-component-large-payloads.md](../open/pubsub-component-large-payloads.md).
 
 ## Context
 
@@ -156,10 +160,11 @@ response headers to match. Proxies in front of the API server need the same head
 - Controller and gRPC: validation, and the mapping both ways.
 - Actor: every move keeps the properties. The segment size budget counts them.
 
-### Open questions
+### Dedup
 
-- **Dedup:** an idempotent retry with different properties is skipped, like one with different `ItemJson`. Is that
-  enough, or should it be documented?
+Deduplication looks only at the idempotency key. A retry with the same key and different properties is skipped,
+like one with a different `ItemJson`, and the first item's properties are kept. This is documented in
+[API_REFERENCE.md](../../docs/API_REFERENCE.md#application-properties) rather than changed.
 
 ## Phase 2: the DaprMQ pub/sub component
 
@@ -199,135 +204,6 @@ has to change.
 - The existing `wrap`/`unwrap` round-trip test changes to match.
 - The component docs list the reserved keys and describe the delivery format. The `metadata.yaml` files don't
   change: per-message keys are not component metadata.
-
-## Phase 3: a `daprmq-` prefix on DaprMQ's own headers
-
-The API server's own headers have no prefix today. `app-property-` is reserved for the producer's properties, so
-DaprMQ's own headers take a prefix of their own, `daprmq-`, and the two namespaces stay apart. None of DaprMQ's
-headers move under `app-property-`: the server turns every `app-property-*` header into a property, and DaprMQ's
-fields must never land there.
-
-| Now | After |
-|---|---|
-| `priority`, `idempotency-key`, `session-id`, `deliver-at`, `expiry-ttl-seconds` | `daprmq-priority`, … |
-| `require-ack`, `ttl-seconds`, `allow-competing-consumers`, `lease-id`, `count` | `daprmq-require-ack`, … |
-| `lock-id`, `lock-expires-at`, `delivery-count`, `expiry-at` | `daprmq-lock-id`, … |
-
-These are all 14 headers that the API server reads or sets. Standard headers (`Content-Type`, `Retry-After`,
-`traceparent`) don't change.
-
-**Compatibility.** None kept: DaprMQ is pre-v1, so the old names are dropped outright, not aliased. The server and
-the five SDKs move to the new names in the same release.
-
-**Changes:** the controllers' `[FromHeader]` names and the `Response.Headers` they set, the five SDKs, the
-dashboard, [API_REFERENCE.md](../../docs/API_REFERENCE.md).
-
-**Tests (first):** integration tests for each header under its new name. SDK streaming tests use the new names.
-
-## Phase 4: trace propagation in the SDKs
-
-DaprMQ carries no trace context today. Neither the SDKs nor the server use OpenTelemetry or `ActivitySource`, and a
-`traceparent` header on the producer's HTTP call goes no further than the API server. This phase carries trace context
-from producer to consumer as application properties, following the OpenTelemetry messaging conventions. Azure Service
-Bus's SDKs work the same way. The server gets no new field. Its only tracing work is the HTTP sink, which acts as a
-consumer.
-
-It follows the [OpenTelemetry messaging span conventions](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/)
-(status: Development). The terms below are theirs. The *creation context* is the trace context a producer attaches to
-each message, and here it is the `traceparent` and `tracestate` properties.
-
-### Producer (SDKs)
-
-| Call | Spans | Creation context injected |
-|---|---|---|
-| Enqueue or publish of one item | `send {queueId}`, kind `PRODUCER` | the send span's |
-| Enqueue or publish of a batch | one `create {queueId}` per item, kind `PRODUCER`, and one `send {queueId}`, kind `CLIENT`, linking to each | each item's own create span |
-
-- A `traceparent` the caller set is kept unchanged, and that item gets no create span (OTel: a custom creation
-  context SHOULD NOT be modified).
-- An option turns off create spans for batches, which the conventions recommend offering.
-- With no tracer configured, no spans are made and nothing is written.
-
-### Server
-
-- Stores and moves `traceparent` and `tracestate` like any other property, so they survive nack, lock expiry,
-  dead-letter, topic fan-out and scheduled delivery. A topic's copies all carry the publisher's creation context.
-- The request's own `traceparent` header is not copied into the item: it describes the HTTP call, not the message.
-
-### Consumer (SDKs)
-
-| Call | Span | Kind | Creation context |
-|---|---|---|---|
-| `Dequeue`, `DequeueLocked`, `dequeue-stream` (pull) | `receive {queueId}` | `CLIENT` | a link per item |
-| `Consume`, `ConsumeSession` handler (push) | `process {queueId}`, one per handler call | `CONSUMER` | a link |
-| `Acknowledge`, `AcknowledgeBatch`, `Nack`, `DeadLetter` | `settle {queueId}` | `CLIENT` | a link per item |
-
-- A process span's parent is the ambient span, if there is one, and the creation context is a link. The conventions
-  don't recommend making the creation context the parent while processing runs inside another span.
-- An option makes the creation context the parent of a single-message process span, with the ambient span as a link.
-  This is the conventions' opt-in.
-- No span is made for an item the SDK has prefetched until it is handed to the caller.
-
-### HTTP sinks (server)
-
-The sink pulls a batch from its queue and pushes it to the endpoint in one POST, so it is traced as a consumer:
-
-- A `receive {queueId}` span, kind `CLIENT`, linking to each item's creation context, with
-  `messaging.batch.message_count`. This applies to a batch of one too, since OTel prefers links to parents.
-- The outbound POST is an HTTP client span under it, and its `traceparent` request header is that span's context. It
-  is set explicitly, so a context left over from whatever started the actor turn is never sent.
-- The endpoint reads each item's creation context from `applicationProperties` in the body, and links its own
-  process spans to them.
-
-This makes the API server create spans for the first time: an `ActivitySource` named `DaprMQ`, exported through
-OpenTelemetry's OTLP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. When it isn't set, nothing is recorded,
-but the POST still carries a `traceparent`. The Dapr sidecar's own tracing configuration doesn't change.
-
-### Attributes
-
-| Attribute | Value |
-|---|---|
-| `messaging.system.name` | `daprmq` (not on the conventions' list of values, so a custom value is allowed) |
-| `messaging.operation.name` | the SDK call: `enqueue`, `publish`, `dequeue`, `consume`, `acknowledge`, `nack`, `dead_letter`, … |
-| `messaging.operation.type` | `create`, `send`, `receive`, `process` or `settle` |
-| `messaging.destination.name` | the queue or topic id, on single-message spans or when it is the same for the whole batch |
-| `messaging.batch.message_count` | on batch spans only |
-| `messaging.message.id` | not set: DaprMQ items have no public message id |
-| `error.type` | the result's `ErrorCode`, or the exception type; only on failure |
-| `server.address`, `server.port` | the API server |
-
-The attributes used for sampling (system, operation, destination, server) are set when the span starts.
-
-### Versioning
-
-The conventions are not stable yet. The SDKs pin the semconv version they follow, and record it in each SDK's
-README. These spans are new, so there are no older conventions to keep emitting, and `OTEL_SEMCONV_STABILITY_OPT_IN`
-is not needed now. Once the conventions are stable, a change to the stable version follows their migration rules.
-
-### Dapr
-
-Handled by Phase 2. CloudEvents already carry trace context in the payload. For a raw payload,
-`metadata.traceparent` becomes a property and is delivered under the plain key for the runtime.
-
-### Per SDK
-
-OpenTelemetry API for Go, Java, Python and TypeScript. `System.Diagnostics.ActivitySource` for .NET, which needs no
-extra package.
-
-### Tests (first)
-
-For each SDK, with an in-memory exporter:
-
-- A single enqueue makes one producer send span, and its context arrives in the item's properties.
-- A batch enqueue makes one create span per item, and a send span linking to them.
-- A caller-set `traceparent` is unchanged, and that item has no create span.
-- With no tracer, no spans are made and nothing is written.
-- A dequeue makes a receive span linking to each item's creation context. A `Consume` handler runs in a process
-  span linked to it, and with the opt-in it is the parent. An ack or nack makes a settle span.
-- The creation context survives a nack, a lock expiry, a dead-letter and a topic fan-out.
-
-For the server: a sink POST carries a `traceparent` from a receive span linking to every item in the batch, and a
-batch of one is linked, not parented.
 
 ## Out of scope
 
