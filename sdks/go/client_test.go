@@ -417,3 +417,18 @@ func TestTopicSubscriberQueueID(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDequeueLockedReturnsEachItemsDeliveryCount(t *testing.T) {
+	transport := newSequence(ok(map[string]any{
+		"items": []any{map[string]any{"item": 1, "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "deliveryCount": 3}},
+	}))
+
+	result, err := newTestClient(t, transport, fastRetry).DequeueLocked(bg, "q", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if result.Items[0].DeliveryCount != 3 {
+		t.Fatalf("DeliveryCount = %d, want 3", result.Items[0].DeliveryCount)
+	}
+}

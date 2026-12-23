@@ -288,3 +288,14 @@ async def test_enqueue_413_raises_payload_too_large_with_the_servers_advice() ->
 
     with pytest.raises(PayloadTooLargeError, match="raise dapr.maxBodySize"):
         await client.enqueue("q", [EnqueueItem(item={})])
+
+
+async def test_dequeue_locked_maps_each_items_delivery_count() -> None:
+    client, _ = make_client(
+        200,
+        {"items": [{"item": 1, "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "deliveryCount": 3}], "locked": False},
+    )
+
+    result = await client.dequeue_locked("q")
+
+    assert result.items[0].delivery_count == 3

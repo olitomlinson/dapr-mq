@@ -400,6 +400,7 @@ class DaprMQClient:
                 priority=i["priority"],
                 lock_id=i["lockId"],
                 lock_expires_at=i["lockExpiresAt"],
+                delivery_count=i.get("deliveryCount", 1),
                 expiry_at=i.get("expiryAt"),
                 expiry_ttl_seconds=i.get("expiryTtlSeconds"),
                 original_expiry_ttl_seconds=i.get("originalExpiryTtlSeconds"),

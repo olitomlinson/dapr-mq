@@ -1064,8 +1064,10 @@ type DequeueLockedSuccess struct {
 	ContentType      []string `protobuf:"bytes,10,rep,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
 	// One entry per item, in step with item_json: empty when the item has none.
 	ApplicationProperties []*ApplicationProperties `protobuf:"bytes,11,rep,name=application_properties,json=applicationProperties,proto3" json:"application_properties,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// How many times each item has been delivered, counting this delivery (1 on the first) (parallel array).
+	DeliveryCount []int32 `protobuf:"varint,12,rep,packed,name=delivery_count,json=deliveryCount,proto3" json:"delivery_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DequeueLockedSuccess) Reset() {
@@ -1171,6 +1173,13 @@ func (x *DequeueLockedSuccess) GetContentType() []string {
 func (x *DequeueLockedSuccess) GetApplicationProperties() []*ApplicationProperties {
 	if x != nil {
 		return x.ApplicationProperties
+	}
+	return nil
+}
+
+func (x *DequeueLockedSuccess) GetDeliveryCount() []int32 {
+	if x != nil {
+		return x.DeliveryCount
 	}
 	return nil
 }
@@ -4202,7 +4211,7 @@ const file_daprmq_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\v2\x1c.daprmq.DequeueLockedSuccessH\x00R\asuccess\x12,\n" +
 	"\x05empty\x18\x02 \x01(\v2\x14.daprmq.DequeueEmptyH\x00R\x05empty\x120\n" +
 	"\x06locked\x18\x03 \x01(\v2\x16.daprmq.DequeueBlockedH\x00R\x06lockedB\b\n" +
-	"\x06result\"\xe4\x03\n" +
+	"\x06result\"\x8b\x04\n" +
 	"\x14DequeueLockedSuccess\x12\x1b\n" +
 	"\titem_json\x18\x01 \x03(\tR\bitemJson\x12\x1a\n" +
 	"\bpriority\x18\x02 \x03(\x05R\bpriority\x12\x17\n" +
@@ -4215,7 +4224,8 @@ const file_daprmq_proto_rawDesc = "" +
 	"\fpayload_size\x18\t \x03(\x03R\vpayloadSize\x12!\n" +
 	"\fcontent_type\x18\n" +
 	" \x03(\tR\vcontentType\x12T\n" +
-	"\x16application_properties\x18\v \x03(\v2\x1d.daprmq.ApplicationPropertiesR\x15applicationProperties\"u\n" +
+	"\x16application_properties\x18\v \x03(\v2\x1d.daprmq.ApplicationPropertiesR\x15applicationProperties\x12%\n" +
+	"\x0edelivery_count\x18\f \x03(\x05R\rdeliveryCount\"u\n" +
 	"\x12AcknowledgeRequest\x12\x19\n" +
 	"\bqueue_id\x18\x01 \x01(\tR\aqueueId\x12\x17\n" +
 	"\alock_id\x18\x02 \x01(\tR\x06lockId\x12\x1e\n" +

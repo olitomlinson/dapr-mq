@@ -35,6 +35,9 @@ public record DequeueLockedItemDto(
 {
     /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
     public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
+
+    /// <summary>How many times the item has been delivered, counting this delivery (1 on the first).</summary>
+    public int DeliveryCount { get; init; } = 1;
 }
 
 public record DequeueLockedResult(IReadOnlyList<DequeueLockedItemDto> Items, bool Locked, string? Message);

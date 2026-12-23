@@ -203,7 +203,7 @@ POST /queue/{queueId}/dequeue
 { "items": [{ "item": { "task": "send_email" }, "priority": 0, "expiryAt": 1811536000, "expiryTtlSeconds": 31536000 }] }
 ```
 
-With `require-ack: true` each item also has `lockId` and `lockExpiresAt`. `expiryAt` and `expiryTtlSeconds` are the message's expiry, not the lock's; items from a dead-letter queue also carry `originalExpiryTtlSeconds`. See [Message Expiry](#message-expiry).
+With `require-ack: true` each item also has `lockId`, `lockExpiresAt` and `deliveryCount` (how many times it has been delivered, counting this delivery: `1` on the first). `expiryAt` and `expiryTtlSeconds` are the message's expiry, not the lock's; items from a dead-letter queue also carry `originalExpiryTtlSeconds`. See [Message Expiry](#message-expiry).
 
 **Response — `204 No Content`** — queue is empty, or every item reached had expired.
 

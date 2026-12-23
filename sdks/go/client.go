@@ -299,6 +299,7 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 			ObjectClaimToken         string          `json:"objectClaimToken"`
 			PayloadSize              int64           `json:"payloadSize"`
 			ContentType              string          `json:"contentType"`
+			DeliveryCount            int             `json:"deliveryCount"`
 
 			ApplicationProperties map[string]string `json:"applicationProperties"`
 		} `json:"items"`
@@ -312,6 +313,7 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 	for i, item := range wire.Items {
 		result.Items[i] = DequeueLockedItem{
 			Item: item.Item, Priority: item.Priority, LockID: item.LockID, LockExpiresAt: unixSeconds(item.LockExpiresAt),
+			DeliveryCount:         item.DeliveryCount,
 			MessageExpiry:         messageExpiry(item.ExpiryAt, item.ExpiryTTLSeconds, item.OriginalExpiryTTLSeconds),
 			Payload:               payloadOf(item.ObjectClaimToken, item.PayloadSize, item.ContentType, c.OpenObject),
 			ApplicationProperties: properties(item.ApplicationProperties),

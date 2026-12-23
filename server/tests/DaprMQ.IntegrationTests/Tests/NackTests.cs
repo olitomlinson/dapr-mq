@@ -111,4 +111,30 @@ public class NackTests(DaprTestFixture fixture)
         Assert.Equal(1, nack.DeliveryCount);
         Assert.Equal(1, IdOf(await DequeueLockedAsync(queueId)));
     }
+
+    [Fact]
+    public async Task DequeueLocked_ReportsTheDeliveryCount_CountingThisDelivery()
+    {
+        var queueId = $"{fixture.QueueId}-nack-count-{Guid.NewGuid():N}";
+        await EnqueueAsync(queueId, 1);
+
+        var first = await DequeueLockedAsync(queueId);
+        Assert.Equal(1, first.DeliveryCount);
+        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/nack", new ApiNackRequest(first.LockId));
+
+        Assert.Equal(2, (await DequeueLockedAsync(queueId)).DeliveryCount);
+    }
+
+    [Fact]
+    public async Task Grpc_DequeueLocked_ReportsTheDeliveryCount_CountingThisDelivery()
+    {
+        var queueId = $"{fixture.QueueId}-nack-count-grpc-{Guid.NewGuid():N}";
+        await EnqueueAsync(queueId, 1);
+        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/nack", new ApiNackRequest((await DequeueLockedAsync(queueId)).LockId));
+
+        var client = new GrpcService.DaprMQClient(GrpcChannel.ForAddress(fixture.GrpcUrl));
+        var response = await client.DequeueLockedAsync(new DequeueLockedRequest { QueueId = queueId, Count = 1, TtlSeconds = 30 });
+
+        Assert.Equal([2], response.Success.DeliveryCount);
+    }
 }

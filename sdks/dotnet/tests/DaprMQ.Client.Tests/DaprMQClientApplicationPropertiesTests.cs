@@ -43,6 +43,18 @@ public class DaprMQClientApplicationPropertiesTests
     }
 
     [Fact]
+    public async Task DequeueLocked_ReturnsEachItemsDeliveryCount()
+    {
+        var handler = new FakeHttpMessageHandler(_ => Task.FromResult(Json("""
+            {"items":[{"item":{},"priority":1,"lockId":"l1","lockExpiresAt":1,"deliveryCount":3}],"locked":false}
+            """)));
+
+        var result = await CreateClient(handler).DequeueLockedAsync("q");
+
+        Assert.Equal(3, result!.Items[0].DeliveryCount);
+    }
+
+    [Fact]
     public async Task EnqueueStream_SendsAPercentEncodedHeaderPerProperty()
     {
         var handler = new FakeHttpMessageHandler(_ => Task.FromResult(Json(Ok)));
