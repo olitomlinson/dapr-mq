@@ -471,6 +471,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     dequeueSuccess.Priority.Add(item.Priority);
                     dequeueSuccess.LockId.Add(item.LockId);
                     dequeueSuccess.LockExpiresAt.Add(item.LockExpiresAt);
+                    dequeueSuccess.DeliveryCount.Add(item.DeliveryCount + 1);
                     dequeueSuccess.ExpiryAt.Add(item.ExpiryAt ?? 0);
                     dequeueSuccess.ExpiryTtlSeconds.Add(item.ExpiryTtlSeconds ?? 0);
                     dequeueSuccess.OriginalExpiryTtlSeconds.Add(item.OriginalExpiryTtlSeconds ?? 0);

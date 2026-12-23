@@ -161,6 +161,8 @@ type DequeueLockedItem struct {
 	Priority      int
 	LockID        string
 	LockExpiresAt time.Time
+	// DeliveryCount is how many times the item has been delivered, counting this delivery (1 on the first).
+	DeliveryCount int
 	MessageExpiry
 	// Payload is set, with Item empty, when the payload is too large to deliver inline: read it
 	// with [Client.OpenObject].

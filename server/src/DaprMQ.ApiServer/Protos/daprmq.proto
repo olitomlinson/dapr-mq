@@ -292,6 +292,9 @@ message DequeueLockedSuccess {
 
   // One entry per item, in step with item_json: empty when the item has none.
   repeated ApplicationProperties application_properties = 11;
+
+  // How many times each item has been delivered, counting this delivery (1 on the first) (parallel array).
+  repeated int32 delivery_count = 12;
 }
 
 // Request to acknowledge and remove a locked item

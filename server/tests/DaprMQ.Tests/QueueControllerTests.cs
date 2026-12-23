@@ -1298,4 +1298,25 @@ public class QueueControllerTests
         var response = Assert.IsType<ApiDequeueLockedResponse>(Assert.IsType<OkObjectResult>(result).Value);
         Assert.Equal(Props, response.Items[0].ApplicationProperties);
     }
+
+    [Fact]
+    public async Task DequeueLocked_ReturnsEachItemsDeliveryCountCountingThisDelivery()
+    {
+        var mockInvoker = new Mock<IQueueActorInvoker>();
+        mockInvoker.Setup(i => i.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(
+                It.IsAny<ActorId>(), "DequeueLocked", It.IsAny<DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DequeueLockedResponse
+            {
+                Items =
+                [
+                    new DequeueLockedItem { ItemJson = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1 },
+                    new DequeueLockedItem { ItemJson = "{}", Priority = 1, LockId = "l2", LockExpiresAt = 1, DeliveryCount = 2 }
+                ]
+            });
+
+        var result = await CreateController(mockInvoker.Object).Dequeue("test-queue", require_ack: true, ttl_seconds: 30);
+
+        var response = Assert.IsType<ApiDequeueLockedResponse>(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.Equal([1, 3], response.Items.Select(i => i.DeliveryCount));
+    }
 }

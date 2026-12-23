@@ -500,6 +500,7 @@ export class DaprMQClient {
         priority: i.priority,
         lockId: i.lockId,
         lockExpiresAt: i.lockExpiresAt,
+        deliveryCount: i.deliveryCount ?? 1,
         ...expiryOf(i),
         applicationProperties: propertiesOf(i),
         ...payloadReference(i.item, i, this.open),

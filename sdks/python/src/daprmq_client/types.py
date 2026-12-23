@@ -47,6 +47,8 @@ class DequeueLockedItem:
     priority: int
     lock_id: str
     lock_expires_at: float
+    delivery_count: int = 1
+    """How many times the item has been delivered, counting this delivery (1 on the first)."""
     expiry_at: float | None = None
     """When the message expires, in Unix seconds; None if it never does."""
     expiry_ttl_seconds: int | None = None

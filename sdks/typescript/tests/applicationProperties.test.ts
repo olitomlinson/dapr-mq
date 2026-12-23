@@ -54,6 +54,17 @@ describe("application properties", () => {
     expect(result!.items[1].applicationProperties).toEqual({});
   });
 
+  it("dequeueLocked also maps each item's delivery count", async () => {
+    const { fetchImpl } = fakeFetch(json({
+      items: [{ item: 1, priority: 1, lockId: "L1", lockExpiresAt: 1, deliveryCount: 3 }],
+      locked: false,
+    }));
+
+    const result = await httpClient(fetchImpl).dequeueLocked("q");
+
+    expect(result!.items[0].deliveryCount).toBe(3);
+  });
+
   it("enqueueStream sends a percent-encoded header per property", async () => {
     const { fetchImpl, requests } = fakeFetch(json(OK));
 

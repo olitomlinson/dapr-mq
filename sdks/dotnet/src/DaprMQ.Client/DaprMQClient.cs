@@ -383,7 +383,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         var result = await ReadRequiredAsync<DequeueLockedResponseWire>(response, ct);
         var items = result.Items
             .Select(i => new DequeueLockedItemDto(i.Item, i.Priority, i.LockId, i.LockExpiresAt, i.ExpiryAt, i.ExpiryTtlSeconds, i.OriginalExpiryTtlSeconds,
-                i.ObjectClaimToken, i.PayloadSize, i.ContentType) { ApplicationProperties = ApplicationPropertyMaps.From(i.ApplicationProperties) })
+                i.ObjectClaimToken, i.PayloadSize, i.ContentType) { ApplicationProperties = ApplicationPropertyMaps.From(i.ApplicationProperties), DeliveryCount = i.DeliveryCount })
             .ToList();
         return new DequeueLockedResult(items, result.Locked, result.Message);
     }

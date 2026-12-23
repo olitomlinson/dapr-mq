@@ -386,4 +386,11 @@ class DaprMQClientTest {
         assertEquals(Map.of("tenant", "acme"), result.items().get(0).applicationProperties());
         assertEquals(Map.of(), result.items().get(1).applicationProperties());
     }
+
+    @Test
+    void dequeueLockedMapsEachItemsDeliveryCount() {
+        server.respondWith(200, "{\"items\":[{\"item\":1,\"priority\":1,\"lockId\":\"L1\",\"lockExpiresAt\":1.0,\"deliveryCount\":3}],\"locked\":false}");
+
+        assertEquals(3, client.dequeueLocked("q", 1, 30, null).items().get(0).deliveryCount());
+    }
 }

@@ -419,7 +419,8 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
                     token == null || token.isEmpty() ? null : token,
                     i.hasNonNull("payloadSize") ? i.get("payloadSize").asLong() : null,
                     Json.textOrNull(i, "contentType"),
-                    propertiesOf(i.path("applicationProperties"))));
+                    propertiesOf(i.path("applicationProperties")),
+                    i.path("deliveryCount").asInt(1)));
         }
         return new DequeueLockedResult(items, result.path("locked").asBoolean(), Json.textOrNull(result, "message"));
     }

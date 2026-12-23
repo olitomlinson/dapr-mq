@@ -11,7 +11,7 @@ internal record DequeueLockedItemWire(
     JsonElement Item, int Priority, string LockId, double LockExpiresAt,
     double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null,
     string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null,
-    Dictionary<string, string>? ApplicationProperties = null);
+    Dictionary<string, string>? ApplicationProperties = null, int DeliveryCount = 1);
 
 internal record DequeueLockedResponseWire(List<DequeueLockedItemWire> Items, bool Locked, string? Message = null);
 
