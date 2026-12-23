@@ -54,6 +54,9 @@ public record SessionMessageContext(
     string QueueId, string SessionId, string LockId, JsonElement Item, int Priority,
     double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null)
 {
+    /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
+    public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
+
     /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
@@ -272,6 +275,7 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
         var context = new SessionMessageContext(_queueId, delivery.SessionId, delivery.LockId, delivery.Item, delivery.Priority,
             delivery.ExpiryAt, delivery.ExpiryTtlSeconds, delivery.OriginalExpiryTtlSeconds)
         {
+            ApplicationProperties = delivery.ApplicationProperties,
             ObjectClaimToken = delivery.ObjectClaimToken,
             PayloadSize = delivery.PayloadSize,
             ContentType = delivery.ContentType,

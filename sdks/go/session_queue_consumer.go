@@ -25,6 +25,8 @@ type SessionMessage struct {
 	MessageExpiry
 	// Payload is set, with Item empty, when the payload is too large to deliver inline.
 	Payload
+	// ApplicationProperties are the producer's string key/value pairs, delivered with the item; nil when none.
+	ApplicationProperties map[string]string
 }
 
 // OpenPayload opens the payload as a stream: fetched by its claim token, or the inline Item's JSON.
@@ -283,7 +285,7 @@ func claimedDespite(err error) bool {
 func (c *SessionQueueConsumer) handle(d *SessionDelivery) (abandon bool) {
 	err := c.handler(c.handlerCtx, SessionMessage{
 		QueueID: c.queueID, SessionID: d.SessionID, LockID: d.LockID, Item: d.Item, Priority: d.Priority,
-		MessageExpiry: d.MessageExpiry, Payload: d.Payload,
+		MessageExpiry: d.MessageExpiry, Payload: d.Payload, ApplicationProperties: d.ApplicationProperties,
 	})
 	if err == nil {
 		_ = d.Ack()

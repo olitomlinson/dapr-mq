@@ -154,7 +154,7 @@ function App() {
               currentPayload={currentPayload}
               isEnqueuing={isEnqueuing}
               lastEnqueueDeduplicated={lastEnqueueDeduplicated}
-              onEnqueue={(priority, payload, idempotencyKey) => enqueueMessage(priority, payload, idempotencyKey)}
+              onEnqueue={enqueueMessage}
             />
 
             {showDequeueSection && (

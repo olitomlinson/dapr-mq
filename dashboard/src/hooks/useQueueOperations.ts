@@ -67,11 +67,11 @@ export const useQueueOperations = (queueId: string) => {
     }
   }, [queueId, dequeuedMessages, messagesDequeued]);
 
-  const enqueueMessage = async (priority: number, payload: QueuePayload, idempotencyKey?: string) => {
+  const enqueueMessage = async (priority: number, payload: QueuePayload, idempotencyKey?: string, applicationProperties?: Record<string, string>) => {
     setIsEnqueuing(true);
     try {
       const response = await queueApi.enqueue(queueId, {
-        items: [{ item: payload, priority, idempotencyKey: idempotencyKey || undefined }],
+        items: [{ item: payload, priority, idempotencyKey: idempotencyKey || undefined, applicationProperties }],
       });
       const deduplicated = (response.itemsDeduplicated ?? 0) > 0;
       setLastEnqueueDeduplicated(deduplicated);
@@ -103,6 +103,7 @@ export const useQueueOperations = (queueId: string) => {
           locked: responseItem.lockId ? true : false,
           lockId: responseItem.lockId,
           lockExpiresAt: responseItem.lockExpiresAt,
+          applicationProperties: responseItem.applicationProperties,
         }));
         setMessagesDequeued(prev => prev + data.items.length);
         setDequeuedMessages(prev => [...newMessages, ...prev]);
@@ -131,6 +132,7 @@ export const useQueueOperations = (queueId: string) => {
           locked: true,
           lockId: responseItem.lockId,
           lockExpiresAt: responseItem.lockExpiresAt,
+          applicationProperties: responseItem.applicationProperties,
         }));
         setMessagesDequeued(prev => prev + data.items.length);
         setDequeuedMessages(prev => [...newMessages, ...prev]);

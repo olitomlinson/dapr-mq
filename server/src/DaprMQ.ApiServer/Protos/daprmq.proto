@@ -83,6 +83,11 @@ service DaprMQ {
 }
 
 // Individual item in an enqueue request
+// An item's application properties, where a map can't be used directly (a repeated field).
+message ApplicationProperties {
+  map<string, string> values = 1;
+}
+
 message EnqueueItem {
   // Item data as JSON string
   string item_json = 1;
@@ -110,6 +115,10 @@ message EnqueueItem {
   // deliver_at, the whole enqueue is scheduled; its other items are delivered about a second later.
   // The item's expiry counts from deliver_at.
   google.protobuf.Timestamp deliver_at = 6;
+
+  // The producer's string key/value pairs, stored and delivered with the item. Keys are case-insensitive HTTP
+  // header names (see pubsub-application-properties.md).
+  map<string, string> application_properties = 7;
 }
 
 // Request to enqueue items to a queue
@@ -201,6 +210,9 @@ message DequeueSuccess {
   repeated string object_claim_token = 6;
   repeated int64 payload_size = 7;
   repeated string content_type = 8;
+
+  // One entry per item, in step with item_json: empty when the item has none.
+  repeated ApplicationProperties application_properties = 9;
 }
 
 // Queue is empty
@@ -277,6 +289,9 @@ message DequeueLockedSuccess {
   repeated string object_claim_token = 8;
   repeated int64 payload_size = 9;
   repeated string content_type = 10;
+
+  // One entry per item, in step with item_json: empty when the item has none.
+  repeated ApplicationProperties application_properties = 11;
 }
 
 // Request to acknowledge and remove a locked item
@@ -629,6 +644,10 @@ message SessionDelivered {
   string object_claim_token = 8;
   int64 payload_size = 9;
   string content_type = 10;
+
+  // The producer's string key/value pairs, stored and delivered with the item. Keys are case-insensitive HTTP
+  // header names (see pubsub-application-properties.md).
+  map<string, string> application_properties = 11;
 }
 
 // Terminal failure - the claim itself never succeeded.
@@ -758,6 +777,10 @@ message ConsumeDelivered {
   string object_claim_token = 9;
   int64 payload_size = 10;
   string content_type = 11;
+
+  // The producer's string key/value pairs, stored and delivered with the item. Keys are case-insensitive HTTP
+  // header names (see pubsub-application-properties.md).
+  map<string, string> application_properties = 12;
 }
 
 message ConsumeSettleFailed {

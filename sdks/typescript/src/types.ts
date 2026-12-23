@@ -19,6 +19,16 @@ export interface EnqueueItem {
    * from deliverAt.
    */
   deliverAt?: Date;
+  /**
+   * String key/value pairs stored and delivered with the item. Keys are case-insensitive HTTP header names;
+   * the server rejects more than 64, or more than 64 KiB in all.
+   */
+  applicationProperties?: Record<string, string>;
+}
+
+/** The producer's application properties, delivered with the item: empty when it has none. */
+export interface ApplicationProperties {
+  applicationProperties: Record<string, string>;
 }
 
 /**
@@ -44,7 +54,7 @@ export interface EnqueueResult {
   scheduleIds?: string[];
 }
 
-export interface DequeueLockedItem extends MessageExpiry, PayloadReference {
+export interface DequeueLockedItem extends MessageExpiry, PayloadReference, ApplicationProperties {
   /** Undefined when the payload came as objectClaimToken. */
   item: unknown;
   priority: number;
@@ -104,7 +114,7 @@ export interface SessionLease {
  * applies it when it calls Acknowledge/DeadLetter/Nack on the caller's behalf), so
  * ack/deadLetter/nack are the only way to resolve this item.
  */
-export interface SessionDelivery extends MessageExpiry, PayloadReference {
+export interface SessionDelivery extends MessageExpiry, PayloadReference, ApplicationProperties {
   sessionId: string;
   lockId: string;
   item: unknown;
@@ -121,7 +131,7 @@ export interface SessionDelivery extends MessageExpiry, PayloadReference {
  * rejected settlement arrives later through `onSettleFailed`; the promises here only cover sending
  * the frame.
  */
-export interface QueueDelivery extends MessageExpiry, PayloadReference {
+export interface QueueDelivery extends MessageExpiry, PayloadReference, ApplicationProperties {
   lockId: string;
   item: unknown;
   priority: number;

@@ -71,6 +71,9 @@ public record QueueMessageContext(
     string QueueId, string LockId, JsonElement Item, int Priority, int DeliveryCount,
     double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null)
 {
+    /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
+    public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
+
     /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
@@ -291,6 +294,7 @@ public sealed class QueueConsumer : IAsyncDisposable
                 await _handler(new QueueMessageContext(_queueId, delivery.LockId, delivery.Item, delivery.Priority, delivery.DeliveryCount,
                     delivery.ExpiryAt, delivery.ExpiryTtlSeconds, delivery.OriginalExpiryTtlSeconds)
                 {
+                    ApplicationProperties = delivery.ApplicationProperties,
                     ObjectClaimToken = delivery.ObjectClaimToken,
                     PayloadSize = delivery.PayloadSize,
                     ContentType = delivery.ContentType,

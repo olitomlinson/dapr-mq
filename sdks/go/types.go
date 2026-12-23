@@ -74,6 +74,9 @@ type EnqueueItem struct {
 	// future DeliverAt, the whole call is scheduled and its other items are delivered about a second
 	// later. The item's expiry then counts from DeliverAt.
 	DeliverAt time.Time
+	// ApplicationProperties are string key/value pairs stored and delivered with the item. Keys are
+	// case-insensitive HTTP header names; the server rejects more than 64, or more than 64 KiB in all.
+	ApplicationProperties map[string]string
 }
 
 // MessageExpiry is a delivered message's expiry, embedded in every delivered type. Zero values mean
@@ -162,6 +165,8 @@ type DequeueLockedItem struct {
 	// Payload is set, with Item empty, when the payload is too large to deliver inline: read it
 	// with [Client.OpenObject].
 	Payload
+	// ApplicationProperties are the producer's string key/value pairs, delivered with the item; nil when none.
+	ApplicationProperties map[string]string
 }
 
 // DequeueLockedResult holds the dequeued items. An empty queue has no items and Locked false;

@@ -31,6 +31,7 @@ export type {
   SessionLease,
   SessionDelivery,
   QueueDelivery,
+  ApplicationProperties,
   MessageExpiry,
   ConsumeOptions,
   NackResult,

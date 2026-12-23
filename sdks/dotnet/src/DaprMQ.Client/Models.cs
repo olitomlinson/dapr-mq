@@ -12,7 +12,9 @@ namespace DaprMQ.Client;
 /// An item to enqueue. DeliverAt: deliver no sooner than this time. If any item in a call has a future
 /// DeliverAt, the whole call is scheduled, and its other items are delivered about a second later.
 /// </summary>
-public record EnqueueItemDto(object Item, int Priority = 1, string? IdempotencyKey = null, string? SessionId = null, int? ExpiryTtlSeconds = null, DateTimeOffset? DeliverAt = null);
+/// <remarks>ApplicationProperties: string key/value pairs stored and delivered with the item (keys are case-insensitive HTTP header names).</remarks>
+public record EnqueueItemDto(object Item, int Priority = 1, string? IdempotencyKey = null, string? SessionId = null, int? ExpiryTtlSeconds = null, DateTimeOffset? DeliverAt = null,
+    IReadOnlyDictionary<string, string>? ApplicationProperties = null);
 
 /// <summary>
 /// ScheduleIds is parallel to the items when the call was scheduled (null otherwise); pass one to
@@ -29,7 +31,11 @@ public record EnqueueResult(bool Success, string Message, int ItemsEnqueued, int
 public record DequeueLockedItemDto(
     JsonElement Item, int Priority, string LockId, double LockExpiresAt,
     double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null,
-    string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null);
+    string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null)
+{
+    /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
+    public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
+}
 
 public record DequeueLockedResult(IReadOnlyList<DequeueLockedItemDto> Items, bool Locked, string? Message);
 
@@ -64,7 +70,8 @@ public class PayloadStream : IAsyncDisposable, IDisposable
 }
 
 /// <summary>The item's fields for <see cref="IDaprMQClient.EnqueueStreamAsync"/>.</summary>
-public record EnqueueStreamOptions(int Priority = 1, string? IdempotencyKey = null, string? SessionId = null, int? ExpiryTtlSeconds = null, DateTimeOffset? DeliverAt = null);
+public record EnqueueStreamOptions(int Priority = 1, string? IdempotencyKey = null, string? SessionId = null, int? ExpiryTtlSeconds = null, DateTimeOffset? DeliverAt = null,
+    IReadOnlyDictionary<string, string>? ApplicationProperties = null);
 
 /// <summary>
 /// A locked item from <see cref="IDaprMQClient.DequeueStreamAsync"/>, its payload streamed as Content.
@@ -81,6 +88,9 @@ public sealed class StreamedItem : PayloadStream
 
     /// <summary>When the message expires, in Unix seconds.</summary>
     public double? ExpiryAt { get; init; }
+
+    /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
+    public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
 }
 
 /// <summary>Item is null when the queue is locked (Locked is true).</summary>
@@ -126,6 +136,9 @@ public record SessionLease(string SessionId, string LeaseId, double LeaseExpires
 /// </summary>
 public sealed class SessionDelivery
 {
+    /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
+    public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
+
     /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
@@ -207,6 +220,9 @@ public record ConsumeOptions
 /// </summary>
 public sealed class QueueDelivery
 {
+    /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
+    public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
+
     /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
@@ -280,4 +296,15 @@ public record DaprMQRetryOptions
     internal TimeSpan InitialBackoff { get; init; } = TimeSpan.FromMilliseconds(100);
 
     internal TimeSpan MaxBackoff { get; init; } = TimeSpan.FromSeconds(2);
+}
+
+internal static class ApplicationPropertyMaps
+{
+    public static readonly IReadOnlyDictionary<string, string> Empty = new Dictionary<string, string>();
+
+    public static IReadOnlyDictionary<string, string> From(IReadOnlyDictionary<string, string>? properties) =>
+        properties is { Count: > 0 } ? properties : Empty;
+
+    public static IReadOnlyDictionary<string, string> From(Google.Protobuf.Collections.MapField<string, string> properties) =>
+        properties.Count > 0 ? new Dictionary<string, string>(properties) : Empty;
 }

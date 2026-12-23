@@ -62,6 +62,12 @@ public record EnqueueItem
     /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
     /// </summary>
     public BlobRef? Blob { get; init; }
+
+    /// <summary>
+    /// String key/value pairs the producer set, stored and delivered with the item. Like ItemJson they belong to the
+    /// producer: DaprMQ never reads or sets a key. Null when there are none. Keys are case-insensitive.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
 }
 
 /// <summary>
@@ -308,6 +314,9 @@ public record DequeueItem
     /// </summary>
     public BlobRef? Blob { get; init; }
 
+    /// <summary>See EnqueueItem.ApplicationProperties.</summary>
+    public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
+
     /// <summary>
     /// When the item expires, in Unix seconds. Stamped by the API server; null means it never expires
     /// (only items queued before message expiry existed, or planted by tests).
@@ -400,6 +409,9 @@ public record DequeueLockedItem
     /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
     /// </summary>
     public BlobRef? Blob { get; init; }
+
+    /// <summary>See EnqueueItem.ApplicationProperties.</summary>
+    public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
 
     /// <summary>
     /// How many earlier deliveries of this item were nacked or lapsed (0 on a first delivery).

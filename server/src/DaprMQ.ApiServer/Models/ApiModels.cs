@@ -15,7 +15,9 @@ public record ApiEnqueueItem(
     string? SessionId = null,
     int? ExpiryTtlSeconds = null,
     // No sooner than this time. A future one sends the whole enqueue to the target's ScheduleActor.
-    DateTimeOffset? DeliverAt = null
+    DateTimeOffset? DeliverAt = null,
+    // The producer's string key/value pairs, stored and delivered with the item.
+    IReadOnlyDictionary<string, string>? ApplicationProperties = null
 );
 
 public record ApiAcknowledgeRequest(
@@ -60,7 +62,8 @@ public record ApiDequeueItem(
     // payload is fetched with GET /object/{ObjectClaimToken}.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties = null
 );
 
 public record ApiDequeueLockedResponse(
@@ -81,7 +84,8 @@ public record ApiDequeueLockedItem(
     // payload is fetched with GET /object/{ObjectClaimToken}.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties = null
 );
 
 public record ApiAcknowledgeResponse(

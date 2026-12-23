@@ -433,4 +433,29 @@ public class TopicControllerTests
         var response = Assert.IsType<ApiListSubscribersResponse>(okResult.Value);
         Assert.Equal(new List<string> { "a", "b" }, response.SubscriberIds);
     }
+
+    [Fact]
+    public async Task Publish_PassesApplicationPropertiesToTheTopic()
+    {
+        var (invoker, captured) = CapturingInvoker();
+        var props = new Dictionary<string, string> { ["tenant"] = "acme" };
+        var request = new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { a = 1 }), ApplicationProperties: props)]);
+
+        await CreateController(invoker.Object).Publish("topic-a", request);
+
+        Assert.Equal(props, Assert.Single(captured()!.Items).ApplicationProperties);
+    }
+
+    [Fact]
+    public async Task Publish_InvalidApplicationProperties_Returns400()
+    {
+        var (invoker, captured) = CapturingInvoker();
+        var request = new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { a = 1 }),
+            ApplicationProperties: new Dictionary<string, string> { [""] = "v" })]);
+
+        var result = await CreateController(invoker.Object).Publish("topic-a", request);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Null(captured());
+    }
 }

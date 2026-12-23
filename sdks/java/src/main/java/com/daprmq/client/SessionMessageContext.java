@@ -4,6 +4,7 @@ import com.daprmq.client.types.MessageExpiry;
 import com.daprmq.client.types.PayloadStream;
 import com.fasterxml.jackson.databind.JsonNode;
 
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
@@ -16,7 +17,16 @@ import java.util.function.Supplier;
  */
 public record SessionMessageContext(String queueId, String sessionId, String lockId, JsonNode item, int priority, MessageExpiry expiry,
                                     String objectClaimToken, Long payloadSize, String contentType,
-                                    Supplier<PayloadStream> openPayload) {
+                                    Supplier<PayloadStream> openPayload, Map<String, String> applicationProperties) {
+    public SessionMessageContext {
+        applicationProperties = applicationProperties == null ? Map.of() : Map.copyOf(applicationProperties);
+    }
+
+    public SessionMessageContext(String queueId, String sessionId, String lockId, JsonNode item, int priority, MessageExpiry expiry,
+                                 String objectClaimToken, Long payloadSize, String contentType, Supplier<PayloadStream> openPayload) {
+        this(queueId, sessionId, lockId, item, priority, expiry, objectClaimToken, payloadSize, contentType, openPayload, null);
+    }
+
     public SessionMessageContext(String queueId, String sessionId, String lockId, JsonNode item, int priority, MessageExpiry expiry) {
         this(queueId, sessionId, lockId, item, priority, expiry, null, null, null,
                 () -> PayloadStream.fromJson(item == null ? null : item.toString()));

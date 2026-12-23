@@ -1236,4 +1236,66 @@ public class QueueControllerTests
         Assert.Equal(1, response.Items[1].Priority);
         Assert.Equal(0, response.Items[2].Priority);
     }
+
+    private static readonly Dictionary<string, string> Props = new() { ["tenant"] = "acme" };
+
+    [Fact]
+    public async Task Enqueue_PassesApplicationPropertiesToTheActor()
+    {
+        EnqueueRequest? captured = null;
+        var mockInvoker = new Mock<IQueueActorInvoker>();
+        mockInvoker.Setup(i => i.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
+                It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<ActorId, string, EnqueueRequest, CancellationToken>((_, _, req, _) => captured = req)
+            .ReturnsAsync(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
+        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }), ApplicationProperties: Props)]);
+
+        await CreateController(mockInvoker.Object).Enqueue("test-queue", request);
+
+        Assert.Equal(Props, captured!.Items[0].ApplicationProperties);
+    }
+
+    [Fact]
+    public async Task Enqueue_InvalidApplicationProperties_Returns400WithoutCallingTheActor()
+    {
+        var mockInvoker = new Mock<IQueueActorInvoker>();
+        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }),
+            ApplicationProperties: new Dictionary<string, string> { ["has space"] = "v" })]);
+
+        var result = await CreateController(mockInvoker.Object).Enqueue("test-queue", request);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        mockInvoker.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Dequeue_ReturnsApplicationProperties()
+    {
+        var mockInvoker = new Mock<IQueueActorInvoker>();
+        mockInvoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(
+                It.IsAny<ActorId>(), "Dequeue", It.IsAny<DequeueRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { ItemJson = "{}", Priority = 1, ApplicationProperties = Props }] });
+
+        var result = await CreateController(mockInvoker.Object).Dequeue("test-queue", require_ack: false);
+
+        var response = Assert.IsType<ApiDequeueResponse>(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.Equal(Props, response.Items[0].ApplicationProperties);
+    }
+
+    [Fact]
+    public async Task DequeueLocked_ReturnsApplicationProperties()
+    {
+        var mockInvoker = new Mock<IQueueActorInvoker>();
+        mockInvoker.Setup(i => i.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(
+                It.IsAny<ActorId>(), "DequeueLocked", It.IsAny<DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DequeueLockedResponse
+            {
+                Items = [new DequeueLockedItem { ItemJson = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1, ApplicationProperties = Props }]
+            });
+
+        var result = await CreateController(mockInvoker.Object).Dequeue("test-queue", require_ack: true, ttl_seconds: 30);
+
+        var response = Assert.IsType<ApiDequeueLockedResponse>(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.Equal(Props, response.Items[0].ApplicationProperties);
+    }
 }

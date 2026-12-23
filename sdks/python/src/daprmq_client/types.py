@@ -24,6 +24,9 @@ class EnqueueItem:
     """Deliver no sooner than this time (timezone-aware). If any item in a call has a future deliver_at,
     the whole call is scheduled and its other items are delivered about a second later. The item's
     expiry then counts from deliver_at."""
+    application_properties: dict[str, str] | None = None
+    """String key/value pairs stored and delivered with the item. Keys are case-insensitive HTTP header
+    names; the server rejects more than 64, or more than 64 KiB in all."""
 
 
 @dataclass
@@ -50,6 +53,8 @@ class DequeueLockedItem:
     """The time to live expiry_at was computed from."""
     original_expiry_ttl_seconds: int | None = None
     """On an item from a dead-letter queue, the producer's original time to live; None otherwise."""
+    application_properties: dict[str, str] = field(default_factory=dict)
+    """The producer's application properties: string key/value pairs delivered with the item."""
     object_claim_token: str | None = None
     """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
     isn't JSON; read it with ``open_payload()``."""
@@ -138,6 +143,8 @@ class SessionDelivery:
     """The time to live expiry_at was computed from."""
     original_expiry_ttl_seconds: int | None = None
     """On an item from a dead-letter queue, the producer's original time to live; None otherwise."""
+    application_properties: dict[str, str] = field(default_factory=dict)
+    """The producer's application properties: string key/value pairs delivered with the item."""
     object_claim_token: str | None = None
     """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
     isn't JSON; read it with ``open_payload()``."""
@@ -174,6 +181,8 @@ class QueueDelivery:
     """The time to live expiry_at was computed from."""
     original_expiry_ttl_seconds: int | None = None
     """On an item from a dead-letter queue, the producer's original time to live; None otherwise."""
+    application_properties: dict[str, str] = field(default_factory=dict)
+    """The producer's application properties: string key/value pairs delivered with the item."""
     object_claim_token: str | None = None
     """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
     isn't JSON; read it with ``open_payload()``."""

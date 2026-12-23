@@ -42,6 +42,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     internal TimeSpan SettleTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
     private readonly ActorModels.IPayloadStore _payloads;
+    private readonly ApplicationPropertiesConfig _propertiesConfig;
 
     public DaprMQGrpcService(
         ILogger<DaprMQGrpcService> logger,
@@ -50,8 +51,10 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         SessionReleaseHandoff? releaseHandoff = null,
         MessageExpiryStamper? expiryStamper = null,
         ActorModels.IScheduleActorInvoker? scheduleActorInvoker = null,
-        ActorModels.IPayloadStore? payloads = null)
+        ActorModels.IPayloadStore? payloads = null,
+        ApplicationPropertiesConfig? propertiesConfig = null)
     {
+        _propertiesConfig = propertiesConfig ?? new ApplicationPropertiesConfig();
         _payloads = payloads ?? ActorModels.PassThroughPayloadStore.Instance;
         _logger = logger;
         _queueActorInvoker = queueActorInvoker;
@@ -95,6 +98,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 {
                     throw new RpcException(new Status(StatusCode.InvalidArgument, expiryError));
                 }
+
+                if (ApplicationPropertiesValidator.Validate(item.ApplicationProperties, _propertiesConfig) is string propertiesError)
+                {
+                    throw new RpcException(new Status(StatusCode.InvalidArgument, propertiesError));
+                }
             }
 
             _logger.LogDebug($"gRPC Enqueue request for queue {request.QueueId} with {request.Items.Count} items");
@@ -103,7 +111,8 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             {
                 ItemJson = grpcItem.ItemJson,
                 Priority = grpcItem.Priority,
-                IdempotencyKey = grpcItem.HasIdempotencyKey ? grpcItem.IdempotencyKey : null
+                IdempotencyKey = grpcItem.HasIdempotencyKey ? grpcItem.IdempotencyKey : null,
+                ApplicationProperties = ToActorProperties(grpcItem.ApplicationProperties)
             }, grpcItem.HasExpiryTtlSeconds ? grpcItem.ExpiryTtlSeconds : null, grpcItem.DeliverAt?.ToDateTimeOffset())).ToList();
 
             var deliverAt = request.Items.Select(i => i.DeliverAt?.ToDateTimeOffset()).ToList();
@@ -343,6 +352,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
                     dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
                     dequeueSuccess.ContentType.Add(payload.ContentType ?? string.Empty);
+                    dequeueSuccess.ApplicationProperties.Add(ToGrpcProperties(item.ApplicationProperties));
                     dequeueSuccess.Priority.Add(item.Priority);
                     dequeueSuccess.ExpiryAt.Add(item.ExpiryAt ?? 0);
                     dequeueSuccess.ExpiryTtlSeconds.Add(item.ExpiryTtlSeconds ?? 0);
@@ -457,6 +467,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
                     dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
                     dequeueSuccess.ContentType.Add(payload.ContentType ?? string.Empty);
+                    dequeueSuccess.ApplicationProperties.Add(ToGrpcProperties(item.ApplicationProperties));
                     dequeueSuccess.Priority.Add(item.Priority);
                     dequeueSuccess.LockId.Add(item.LockId);
                     dequeueSuccess.LockExpiresAt.Add(item.LockExpiresAt);
@@ -1209,6 +1220,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                             if (item.ExpiryAt is double expiryAt) delivered.ExpiryAt = expiryAt;
                             if (item.ExpiryTtlSeconds is int expiryTtlSeconds) delivered.ExpiryTtlSeconds = expiryTtlSeconds;
                             if (item.OriginalExpiryTtlSeconds is int originalExpiryTtlSeconds) delivered.OriginalExpiryTtlSeconds = originalExpiryTtlSeconds;
+                            CopyProperties(item.ApplicationProperties, delivered.ApplicationProperties);
                             await WriteAsync(new ConsumeSessionResponse { Delivered = delivered });
                         }
 
@@ -1590,6 +1602,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     if (item.ExpiryAt is double expiryAt) delivered.ExpiryAt = expiryAt;
                     if (item.ExpiryTtlSeconds is int expiryTtlSeconds) delivered.ExpiryTtlSeconds = expiryTtlSeconds;
                     if (item.OriginalExpiryTtlSeconds is int originalExpiryTtlSeconds) delivered.OriginalExpiryTtlSeconds = originalExpiryTtlSeconds;
+                    CopyProperties(item.ApplicationProperties, delivered.ApplicationProperties);
                     await WriteAsync(new ConsumeResponse { Delivered = delivered });
                 }
             }
@@ -1853,6 +1866,26 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>A proto map as the actor's ApplicationProperties: null when empty, so an item without any stores nothing.</summary>
+    private static IReadOnlyDictionary<string, string>? ToActorProperties(IDictionary<string, string> properties) =>
+        properties.Count == 0 ? null : new Dictionary<string, string>(properties);
+
+    /// <summary>One entry of a repeated application_properties field: empty when the item has none.</summary>
+    private static ApplicationProperties ToGrpcProperties(IReadOnlyDictionary<string, string>? properties)
+    {
+        var result = new ApplicationProperties();
+        CopyProperties(properties, result.Values);
+        return result;
+    }
+
+    private static void CopyProperties(IReadOnlyDictionary<string, string>? from, Google.Protobuf.Collections.MapField<string, string> to)
+    {
+        foreach (var (key, value) in from ?? new Dictionary<string, string>())
+        {
+            to[key] = value;
         }
     }
 }

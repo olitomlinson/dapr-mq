@@ -21,6 +21,7 @@ export interface DequeueLockedItemWire {
   expiryAt?: number;
   expiryTtlSeconds?: number;
   originalExpiryTtlSeconds?: number;
+  applicationProperties?: Record<string, string>;
 }
 
 export interface DequeueLockedResponseWire {

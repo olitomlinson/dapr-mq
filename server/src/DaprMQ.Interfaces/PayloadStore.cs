@@ -54,6 +54,20 @@ public partial class PayloadStoreConfig
     /// <summary>An item's bytes against TurnInlineMaxBytes. An offloaded item's are not in the actor.</summary>
     public static int InlineSize(string itemJson) => itemJson.Length == 0 ? 0 : ItemJsonConverter.StoredSize(itemJson);
 
+    /// <summary>The quotes around a property's key and value, its colon and its comma.</summary>
+    public const int PropertyOverheadBytes = 6;
+
+    /// <summary>
+    /// An item's ApplicationProperties as stored: escaped JSON of each key and value. Always inline, so they count
+    /// toward the segment and turn budgets beside InlineSize, even when the payload is offloaded.
+    /// </summary>
+    public static int PropertiesSize(IReadOnlyDictionary<string, string>? properties) =>
+        properties == null ? 0 : properties.Sum(p => InlineSize(p.Key) + InlineSize(p.Value) + PropertyOverheadBytes);
+
+    /// <summary>An item's inline bytes: its JSON, if not offloaded, plus its properties.</summary>
+    public static int InlineSize(string itemJson, IReadOnlyDictionary<string, string>? properties) =>
+        InlineSize(itemJson) + PropertiesSize(properties);
+
     /// <summary>
     /// Throws unless the largest save, actor response and delivery these settings allow fit the sidecar's
     /// body limit and the SDKs' receive limit.

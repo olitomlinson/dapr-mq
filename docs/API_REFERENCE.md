@@ -14,6 +14,7 @@ Most endpoints are scoped to a queue via `{queueId}` in the path — each distin
 - [Extend Lock](#extend-lock)
 - [Nack](#nack)
 - [Dead Letter](#dead-letter)
+- [Application Properties](#application-properties)
 - [Message Expiry](#message-expiry)
 - [Scheduled Delivery](#scheduled-delivery)
 - [Consume (gRPC stream)](#consume-grpc-stream)
@@ -48,6 +49,7 @@ Content-Type: application/json
 - `idempotencyKey` — optional. If set and this queue has dedup enabled (the default), an item is silently skipped instead of being enqueued again if the same key was already used within the configured TTL window (`IDEMPOTENCY_KEY_TTL_SECONDS`, default 24h). Max 128 characters, no control characters (including NUL).
 - `expiryTtlSeconds` — optional, per-item. The message's time to live in seconds; omitted, the server's default applies (one year). An item still waiting in the queue past its expiry is never delivered. See [Message Expiry](#message-expiry).
 - `deliverAt` — optional, per-item. ISO 8601 time; the item is delivered no sooner than it. A request with any future `deliverAt` is scheduled as a whole. See [Scheduled Delivery](#scheduled-delivery).
+- `applicationProperties` — optional, per-item. String key/value pairs stored and delivered with the item. See [Application Properties](#application-properties).
 - `sessionId` — optional, per-item. Routes this item to the session-scoped queue `{queueId}-session-{sessionId}` instead of `{queueId}` — see [Sessions](#sessions). All items in one request must have the same `sessionId` (or all have none), so one enqueue targets one queue and commits as a whole; a request that mixes them gets `400`. To enqueue to several sessions, make one call per session.
 - Up to 1000 items per request.
 
@@ -125,7 +127,8 @@ POST /queue/{queueId}/enqueue-stream
 ```
 
 Enqueues one item. Its fields are headers: `Content-Type` (default `application/octet-stream`),
-`priority`, `idempotency-key`, `session-id`, `deliver-at`, `expiry-ttl-seconds`. JSON
+`priority`, `idempotency-key`, `session-id`, `deliver-at`, `expiry-ttl-seconds`, and one
+`app-property-{key}` per [application property](#application-properties). JSON
 (`application/json`) no larger than `DAPRMQ_INLINE_MAX_BYTES` is stored inline, as with `enqueue`;
 anything else goes to the Binary Store. The response is the same as `enqueue`.
 
@@ -146,7 +149,8 @@ POST /queue/{queueId}/dequeue-stream
 
 Dequeues one item and returns its payload as the body, with its `Content-Type` and `Content-Length`.
 Takes the `dequeue` headers except `count`. Its fields come back as headers: `priority`, `expiry-at`,
-and in locked mode `lock-id`, `lock-expires-at` and `delivery-count` (1 on the first delivery). Other
+one `app-property-{key}` per [application property](#application-properties), and in locked mode
+`lock-id`, `lock-expires-at` and `delivery-count` (1 on the first delivery). Other
 responses match `dequeue`: `204` empty, `423` locked, `410` lease expired, `503`, `504`.
 
 If the connection breaks part-way through the body, a locked item comes back when its lock expires; a
@@ -433,6 +437,42 @@ The dead letter queue is itself a normal queue — dequeue from `{queueId}-deadl
 - Its items expire after the dead-letter period (`DAPRMQ_DEADLETTER_EXPIRY_TTL_SECONDS`, 28 days by default), counted from when they were dead-lettered; each keeps the producer's time to live as `originalExpiryTtlSeconds`. See [Message Expiry](#message-expiry).
 - Nothing in it can be dead-lettered again: `deadletter` on a dead-letter queue returns `400` with `errorCode: "DEADLETTER_NOT_ALLOWED"` and leaves the lock as it was.
 - The max delivery count doesn't apply: a nack or a lapsed lock always returns the item to the queue.
+
+---
+
+## Application Properties
+
+String key/value pairs a producer attaches to an item, alongside `item`. Like `item` they belong to the producer:
+DaprMQ stores them and delivers them with the item, and never reads or sets a key. They survive every move:
+nack, lock expiry, dead-letter, topic fan-out and scheduled delivery. They are always stored inline, so they are
+delivered even when the payload comes back as a claim token.
+
+```json
+{ "items": [{ "item": { "task": "send_email" }, "applicationProperties": { "tenant": "acme" } }] }
+```
+
+| Rule | Limit |
+|---|---|
+| Properties per item | 64 (`DAPRMQ_PROPERTIES_MAX_COUNT`) |
+| Keys and values together, UTF-8 | 64 KiB (`DAPRMQ_PROPERTIES_MAX_BYTES`) |
+| Key | 1–256 HTTP header-name characters: letters, digits and ``!#$%&'*+-.^_`|~`` |
+| Keys differing only in case | not allowed: keys are case-insensitive |
+
+A request that breaks a rule gets `400` (gRPC `INVALID_ARGUMENT`). Keys follow header-name rules so that any item
+can be delivered by `dequeue-stream`.
+
+**Where they appear**
+
+- `enqueue`, `publish`, `dequeue` (both modes) and the HTTP sink's POST body: `applicationProperties` on each item,
+  left out when there are none.
+- gRPC: `application_properties` on `EnqueueItem`, `ConsumeDelivered` and `SessionDelivered`. `DequeueSuccess`
+  and `DequeueLockedSuccess` carry a repeated `ApplicationProperties` in step with `item_json`, empty for an item
+  without any.
+- `enqueue-stream` and `dequeue-stream`: one `app-property-{key}` header per property, its value percent-encoded
+  as UTF-8 (`héllo ✓` is `h%C3%A9llo%20%E2%9C%93`). A value that isn't percent-encoded is refused with `400`,
+  which also catches two headers whose keys differ only in case. HTTP/2 sends header names in lowercase, so a
+  key can arrive in lowercase. At the limits, properties need up to about 200 KiB of headers: the API server
+  accepts that, and a client or proxy in front of it may need its header limits raised.
 
 ---
 

@@ -231,4 +231,28 @@ class DaprMQClientStreamingTest {
         DaprMQException ex = assertThrows(DaprMQException.class, () -> client.openObject("tok"));
         assertEquals(expected, ex.getClass().getSimpleName());
     }
+
+    @Test
+    void enqueueStreamSendsEachApplicationPropertyAsAPercentEncodedHeader() throws IOException {
+        DaprMQClient client = clientFor(json(200, OK));
+
+        client.enqueueStream("q", new ByteArrayInputStream(new byte[]{1}), "text/plain",
+                EnqueueStreamOptions.defaults().withApplicationProperties(Map.of("tenant", "acme", "greeting", "h\u00e9llo \u2713")));
+
+        Map<String, String> headers = seen.get(0).headers();
+        assertEquals("acme", headers.get("app-property-tenant"));
+        assertEquals("h%C3%A9llo%20%E2%9C%93", headers.get("app-property-greeting"));
+    }
+
+    @Test
+    void dequeueStreamDecodesApplicationPropertyHeaders() throws IOException {
+        DaprMQClient client = clientFor(exchange -> respond(exchange, 200, "x", Map.of(
+                "content-type", "text/plain", "lock-id", "L1",
+                "app-property-tenant", "acme", "app-property-greeting", "h%C3%A9llo%20%E2%9C%93")));
+
+        DequeueStreamResult result = client.dequeueStream("q");
+
+        assertEquals(Map.of("tenant", "acme", "greeting", "h\u00e9llo \u2713"), result.item().applicationProperties());
+        result.item().close();
+    }
 }

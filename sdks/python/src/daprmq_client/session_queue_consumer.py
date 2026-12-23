@@ -60,6 +60,8 @@ class SessionMessageContext:
     expiry_ttl_seconds: int | None = None
     original_expiry_ttl_seconds: int | None = None
     """On a message from a dead-letter queue, the producer's original time to live."""
+    application_properties: dict[str, str] = field(default_factory=dict)
+    """The producer's application properties: string key/value pairs delivered with the item."""
     object_claim_token: str | None = None
     """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
     isn't JSON; read it with ``open_payload()``."""
@@ -227,6 +229,7 @@ class SessionQueueConsumer:
             expiry_at=delivery.expiry_at,
             expiry_ttl_seconds=delivery.expiry_ttl_seconds,
             original_expiry_ttl_seconds=delivery.original_expiry_ttl_seconds,
+            application_properties=delivery.application_properties,
             object_claim_token=delivery.object_claim_token,
             payload_size=delivery.payload_size,
             content_type=delivery.content_type,

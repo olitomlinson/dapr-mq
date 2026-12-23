@@ -68,7 +68,7 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
     private static string HourKey(long hour) => $"sched_hour_{hour}";
 
     private SegmentedQueue<ScheduledItem> List(long second) => new(StateManager, $"sched_{second}", SegmentSize, Logger,
-        _payloadConfig.SegmentMaxBytes, i => PayloadStoreConfig.InlineSize(i.Item?.ItemJson ?? string.Empty));
+        _payloadConfig.SegmentMaxBytes, i => PayloadStoreConfig.InlineSize(i.Item?.ItemJson ?? string.Empty, i.Item?.ApplicationProperties));
 
     private double Now => _time.GetUtcNow().ToUnixTimeMilliseconds() / 1000.0;
 

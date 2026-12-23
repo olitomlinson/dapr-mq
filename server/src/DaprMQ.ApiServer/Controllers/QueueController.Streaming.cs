@@ -54,12 +54,18 @@ public partial class QueueController
             {
                 return BadRequest(new ApiErrorResponse(expiryError));
             }
+            var (properties, headerError) = ApplicationPropertyHeaders.Read(Request.Headers);
+            if ((headerError ?? ApplicationPropertiesValidator.Validate(properties, _propertiesConfig)) is string propertiesError)
+            {
+                return BadRequest(new ApiErrorResponse(propertiesError));
+            }
 
             var item = _expiryStamper.Stamp(new EnqueueItem
             {
                 ItemJson = string.Empty,
                 Priority = priority,
-                IdempotencyKey = idempotency_key
+                IdempotencyKey = idempotency_key,
+                ApplicationProperties = properties
             }, expiry_ttl_seconds, deliver_at);
 
             StoredPayload stored;
@@ -145,7 +151,7 @@ public partial class QueueController
                 }
                 var item = result.Items[0];
                 (itemJson, blob) = (item.ItemJson, item.Blob);
-                SetItemHeaders(item.Priority, item.ExpiryAt);
+                SetItemHeaders(item.Priority, item.ExpiryAt, item.ApplicationProperties);
                 Response.Headers["lock-id"] = item.LockId;
                 Response.Headers["lock-expires-at"] = item.LockExpiresAt.ToString(CultureInfo.InvariantCulture);
                 Response.Headers["delivery-count"] = (item.DeliveryCount + 1).ToString(CultureInfo.InvariantCulture);
@@ -159,7 +165,7 @@ public partial class QueueController
                 }
                 var item = result.Items[0];
                 (itemJson, blob) = (item.ItemJson, item.Blob);
-                SetItemHeaders(item.Priority, item.ExpiryAt);
+                SetItemHeaders(item.Priority, item.ExpiryAt, item.ApplicationProperties);
             }
 
             if (blob == null)
@@ -182,8 +188,9 @@ public partial class QueueController
         }
     }
 
-    private void SetItemHeaders(int priority, double? expiryAt)
+    private void SetItemHeaders(int priority, double? expiryAt, IReadOnlyDictionary<string, string>? properties)
     {
+        ApplicationPropertyHeaders.Write(Response.Headers, properties);
         Response.Headers["priority"] = priority.ToString(CultureInfo.InvariantCulture);
         if (expiryAt is double at)
         {

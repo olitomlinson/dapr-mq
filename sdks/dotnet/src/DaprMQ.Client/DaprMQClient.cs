@@ -77,11 +77,28 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
     public const int MaxReceiveMessageBytes = 16 * 1024 * 1024;
 
     /// <summary>
+    /// The response header limit of the HttpClient the options constructor builds, in KiB. dequeue-stream returns
+    /// application properties as percent-encoded headers: up to about 200 KiB at the server's limits, past
+    /// HttpClient's 64 KiB default. A caller passing its own HttpClient should raise it the same way.
+    /// </summary>
+    public const int MaxResponseHeadersKiB = 1024;
+
+    private const string ApplicationPropertyHeaderPrefix = "app-property-";
+
+    private static IReadOnlyDictionary<string, string> PropertiesFromHeaders(HttpResponseMessage response)
+    {
+        var properties = response.Headers
+            .Where(h => h.Key.StartsWith(ApplicationPropertyHeaderPrefix, StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(h => h.Key[ApplicationPropertyHeaderPrefix.Length..], h => Uri.UnescapeDataString(h.Value.First()));
+        return ApplicationPropertyMaps.From(properties);
+    }
+
+    /// <summary>
     /// Convenience constructor that builds both the HttpClient and GrpcChannel internally.
     /// Disposed by this instance's DisposeAsync.
     /// </summary>
     public DaprMQClient(DaprMQClientOptions options)
-        : this(new HttpClient { BaseAddress = options.HttpBaseAddress },
+        : this(new HttpClient(new HttpClientHandler { MaxResponseHeadersLength = MaxResponseHeadersKiB }) { BaseAddress = options.HttpBaseAddress },
             GrpcChannel.ForAddress(options.GrpcAddress, new GrpcChannelOptions { MaxReceiveMessageSize = MaxReceiveMessageBytes }),
             options.Retry)
     {
@@ -104,7 +121,8 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                 idempotencyKey = i.IdempotencyKey,
                 sessionId = i.SessionId,
                 expiryTtlSeconds = i.ExpiryTtlSeconds,
-                deliverAt = i.DeliverAt?.ToUniversalTime()
+                deliverAt = i.DeliverAt?.ToUniversalTime(),
+                applicationProperties = i.ApplicationProperties
             })
         };
         var keys = keyed.Select(i => i.IdempotencyKey).ToList();
@@ -173,6 +191,10 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
             if (options.DeliverAt is DateTimeOffset at)
             {
                 request.Headers.Add("deliver-at", at.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            }
+            foreach (var (key, value) in options.ApplicationProperties ?? ApplicationPropertyMaps.Empty)
+            {
+                request.Headers.Add(ApplicationPropertyHeaderPrefix + key, Uri.EscapeDataString(value));
             }
             return request;
         }
@@ -247,6 +269,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                 LockExpiresAt = double.Parse(Header(response, "lock-expires-at") ?? "0", CultureInfo.InvariantCulture),
                 DeliveryCount = int.Parse(Header(response, "delivery-count") ?? "1", CultureInfo.InvariantCulture),
                 ExpiryAt = Header(response, "expiry-at") is string at ? double.Parse(at, CultureInfo.InvariantCulture) : null,
+                ApplicationProperties = PropertiesFromHeaders(response),
                 Owner = response
             };
             return new DequeueStreamResult(item, false, null);
@@ -360,7 +383,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         var result = await ReadRequiredAsync<DequeueLockedResponseWire>(response, ct);
         var items = result.Items
             .Select(i => new DequeueLockedItemDto(i.Item, i.Priority, i.LockId, i.LockExpiresAt, i.ExpiryAt, i.ExpiryTtlSeconds, i.OriginalExpiryTtlSeconds,
-                i.ObjectClaimToken, i.PayloadSize, i.ContentType))
+                i.ObjectClaimToken, i.PayloadSize, i.ContentType) { ApplicationProperties = ApplicationPropertyMaps.From(i.ApplicationProperties) })
             .ToList();
         return new DequeueLockedResult(items, result.Locked, result.Message);
     }
@@ -603,6 +626,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                             ExpiryAt = delivered.HasExpiryAt ? delivered.ExpiryAt : null,
                             ExpiryTtlSeconds = delivered.HasExpiryTtlSeconds ? delivered.ExpiryTtlSeconds : null,
                             OriginalExpiryTtlSeconds = delivered.HasOriginalExpiryTtlSeconds ? delivered.OriginalExpiryTtlSeconds : null,
+                            ApplicationProperties = ApplicationPropertyMaps.From(delivered.ApplicationProperties),
                             AckAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeSessionRequest
                             {
                                 Ack = new global::DaprMQ.ApiServer.Grpc.ConsumeSessionAck { LockId = delivered.LockId }
@@ -743,6 +767,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                             ExpiryAt = delivered.HasExpiryAt ? delivered.ExpiryAt : null,
                             ExpiryTtlSeconds = delivered.HasExpiryTtlSeconds ? delivered.ExpiryTtlSeconds : null,
                             OriginalExpiryTtlSeconds = delivered.HasOriginalExpiryTtlSeconds ? delivered.OriginalExpiryTtlSeconds : null,
+                            ApplicationProperties = ApplicationPropertyMaps.From(delivered.ApplicationProperties),
                             StartedAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
                             {
                                 Started = new global::DaprMQ.ApiServer.Grpc.ConsumeStarted { LockIds = { delivered.LockId } }

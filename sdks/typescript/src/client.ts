@@ -84,6 +84,8 @@ export interface EnqueueStreamOptions {
   sessionId?: string;
   expiryTtlSeconds?: number;
   deliverAt?: Date;
+  /** Sent as percent-encoded app-property-{key} headers. */
+  applicationProperties?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -168,6 +170,27 @@ export interface DaprMQClientOptions {
   retry?: RetryOptions;
 }
 
+const PROPERTY_HEADER_PREFIX = "app-property-";
+
+/** A copy of a delivered item's application properties: {} when it has none. */
+function propertiesOf(source: { applicationProperties?: Record<string, string> }): Record<string, string> {
+  return { ...(source.applicationProperties ?? {}) };
+}
+
+/**
+ * dequeue-stream's app-property-{key} headers, values percent-decoded. Node's fetch caps response headers at
+ * --max-http-header-size (16 KiB by default): raise it to read properties near the server's 64 KiB limit.
+ */
+function propertiesFromHeaders(headers: Headers): Record<string, string> {
+  const properties: Record<string, string> = {};
+  headers.forEach((value, name) => {
+    if (name.toLowerCase().startsWith(PROPERTY_HEADER_PREFIX)) {
+      properties[name.slice(PROPERTY_HEADER_PREFIX.length)] = decodeURIComponent(value);
+    }
+  });
+  return properties;
+}
+
 /** Copies a delivered item's message expiry, leaving absent fields undefined. */
 function expiryOf(source: MessageExpiry): MessageExpiry {
   return {
@@ -238,6 +261,7 @@ export class DaprMQClient {
         sessionId: i.sessionId,
         expiryTtlSeconds: i.expiryTtlSeconds,
         deliverAt: i.deliverAt?.toISOString(),
+        applicationProperties: i.applicationProperties,
       })),
     };
 
@@ -290,6 +314,9 @@ export class DaprMQClient {
     }
     if (options.deliverAt !== undefined) {
       headers["deliver-at"] = options.deliverAt.toISOString();
+    }
+    for (const [name, value] of Object.entries(options.applicationProperties ?? {})) {
+      headers[PROPERTY_HEADER_PREFIX + name] = encodeURIComponent(value);
     }
 
     const { body, replayable } = streamBody(content);
@@ -370,6 +397,7 @@ export class DaprMQClient {
         headerNumber(h, "lock-expires-at") ?? 0,
         headerNumber(h, "delivery-count") ?? 1,
         headerNumber(h, "expiry-at"),
+        propertiesFromHeaders(h),
       ),
     };
   }
@@ -473,6 +501,7 @@ export class DaprMQClient {
         lockId: i.lockId,
         lockExpiresAt: i.lockExpiresAt,
         ...expiryOf(i),
+        applicationProperties: propertiesOf(i),
         ...payloadReference(i.item, i, this.open),
       })),
       locked: result.locked,
@@ -754,6 +783,7 @@ export class DaprMQClient {
               priority: delivered.priority,
               lockExpiresAt: delivered.lockExpiresAt,
               ...expiryOf(delivered),
+              applicationProperties: propertiesOf(delivered),
               ...payloadReference(inlineItem(delivered.itemJson), delivered, this.open),
               ack: () => settle({ ack: { lockId: delivered.lockId } }),
               deadLetter: () => settle({ deadLetter: { lockId: delivered.lockId } }),
@@ -865,6 +895,7 @@ export class DaprMQClient {
               lockExpiresAt: delivered.lockExpiresAt,
               deliveryCount: delivered.deliveryCount,
               ...expiryOf(delivered),
+              applicationProperties: propertiesOf(delivered),
               ...payloadReference(inlineItem(delivered.itemJson), delivered, this.open),
               ack: () => settle({ ack: { lockId: delivered.lockId } }),
               nack: () => settle({ nack: { lockId: delivered.lockId } }),

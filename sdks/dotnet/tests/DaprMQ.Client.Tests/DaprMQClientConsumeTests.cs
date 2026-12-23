@@ -358,4 +358,24 @@ public class DaprMQClientConsumeTests
             return Task.CompletedTask;
         }
     }
+
+    [Fact]
+    public async Task ConsumeAsync_DeliveriesCarryTheirApplicationProperties()
+    {
+        var (client, _, responses) = CreateClientWithFakeStream();
+        var withProps = Delivered("L1");
+        withProps.Delivered.ApplicationProperties.Add("tenant", "acme");
+        responses.Add(withProps);
+        responses.Add(Delivered("L2"));
+        responses.Complete();
+
+        var deliveries = new List<QueueDelivery>();
+        await foreach (var delivery in client.ConsumeAsync("q"))
+        {
+            deliveries.Add(delivery);
+        }
+
+        Assert.Equal(new Dictionary<string, string> { ["tenant"] = "acme" }, deliveries[0].ApplicationProperties);
+        Assert.Empty(deliveries[1].ApplicationProperties);
+    }
 }
