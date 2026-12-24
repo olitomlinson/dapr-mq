@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261224T125037Z_python_ci-ubuntu-latest_live-publish",
+  "timestampUtc": "2026-12-24T12:50:37.040436+00:00",
+  "sdk": {
+    "name": "python",
+    "version": "0.0.0a0",
+    "runtime": "CPython 3.12.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "2d63841662d9b1531b6072f5cf43d28a3567e3a3",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 1,
+    "schedulerReplicas": 3,
+    "loadBalancer": false,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "pr",
+  "scenario": {
+    "id": "P-04",
+    "name": "session-drain",
+    "profile": "live-publish",
+    "key": "20x50@100ms/20slots+concurrent+pub200ms~100ms+idle1s",
+    "params": {
+      "sessions": 20,
+      "messagesPerSession": 50,
+      "settleMs": 100,
+      "maxConcurrentSessions": 20,
+      "prefetchCount": 10,
+      "leaseSeconds": 30,
+      "sessionIdleTimeoutSeconds": 1,
+      "publishMode": "concurrent",
+      "publishIntervalMs": 200,
+      "publishJitterMs": 100
+    }
+  },
+  "metrics": {
+    "seedSeconds": 13.047231805999957,
+    "wallClockSeconds": 13.283692040999995,
+    "idealSeconds": 12.6,
+    "efficiency": 0.9485314746164104,
+    "timeToFirstMessageSeconds": 1.041358828,
+    "tailSeconds": 12.098053866999978,
+    "peak": {
+      "startSeconds": 1.041358828,
+      "endSeconds": 1.1856381740000188,
+      "capacitySlotSeconds": 2.885586920000378,
+      "handlingSeconds": 1.3928403860004437,
+      "claimSeconds": 1.4883247939998228,
+      "inSessionWaitSeconds": 0.00442174000011164,
+      "drainWaitSeconds": 0.0,
+      "betweenStreamsSeconds": 0.0,
+      "idleSlotSeconds": 1.4927465339999344,
+      "utilization": 0.4826887647523233
+    },
+    "overall": {
+      "startSeconds": 0.0,
+      "endSeconds": 13.283692040999995,
+      "capacitySlotSeconds": 265.67384081999995,
+      "handlingSeconds": 100.68336541200021,
+      "claimSeconds": 2.35580871800005,
+      "inSessionWaitSeconds": 135.33105327499973,
+      "drainWaitSeconds": 5.557697603000126,
+      "betweenStreamsSeconds": 21.74591581199982,
+      "idleSlotSeconds": 164.99047540799972,
+      "utilization": 0.3789735756491565
+    },
+    "claimLatencyMs": {
+      "count": 20,
+      "mean": 84.32768839999767,
+      "p50": 81.32738599999811,
+      "p95": 142.87814799996568,
+      "p99": 146.63861200000383,
+      "max": 146.63861200000383
+    },
+    "drainWaitMs": {
+      "count": 20,
+      "mean": 292.2260514000046,
+      "p50": 300.6757129999769,
+      "p95": 503.310363000026,
+      "p99": 503.4840800000202,
+      "max": 503.4840800000202
+    },
+    "interMessageGapMs": {
+      "count": 980,
+      "mean": 138.09265530204044,
+      "p50": 103.28101599998263,
+      "p95": 304.83717900000374,
+      "p99": 307.6122839999589,
+      "max": 312.76942599998847
+    },
+    "deliveryLatencyMs": {
+      "count": 1000,
+      "mean": 174.441,
+      "p50": 123,
+      "p95": 743,
+      "p99": 1066,
+      "max": 1101
+    },
+    "streams": 50,
+    "failedClaims": 30,
+    "sessionsClaimedMoreThanOnce": 0,
+    "messagesHandled": 1000,
+    "duplicates": 0,
+    "missing": 0,
+    "fifoViolations": 0
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "busySlots": [
+        0.0,
+        14.818,
+        7.944,
+        7.447,
+        7.881,
+        7.563,
+        7.928,
+        7.874,
+        7.783,
+        8.236,
+        7.503,
+        8.048,
+        7.084,
+        0.574
+      ]
+    }
+  }
+}
