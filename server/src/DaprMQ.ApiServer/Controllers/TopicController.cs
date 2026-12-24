@@ -9,7 +9,7 @@ namespace DaprMQ.ApiServer.Controllers;
 
 [ApiController]
 [Route("topic")]
-public class TopicController : ControllerBase
+public partial class TopicController : ControllerBase
 {
     private readonly ILogger<TopicController> _logger;
     private readonly ITopicActorInvoker _actorInvoker;
@@ -65,46 +65,7 @@ public class TopicController : ControllerBase
                 ApplicationProperties = apiItem.ApplicationProperties is { Count: > 0 } props ? props : null
             }, apiItem.ExpiryTtlSeconds, apiItem.DeliverAt)).ToList();
 
-            // Large payloads are uploaded once, as Shared blobs: every subscriber's copy references the
-            // same blob, so settling one copy leaves it and only its deletion at expiry removes it.
-            var ownerId = $"topic:{topicId}";
-            if (request.Items.Any(i => _expiryStamper.IsFuture(i.DeliverAt)))
-            {
-                var scheduled = await OffloadedEnqueue.RunAsync(_payloads, ownerId, actorItems,
-                    stored => _scheduleActorInvoker.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(
-                        new ActorId(ScheduleActorIds.ForTopic(topicId)),
-                        ActorMethodNames.Schedule,
-                        new ScheduleRequest
-                        {
-                            Items = stored.Select((item, i) => new ScheduleItem { Item = item, DeliverAt = QueueController.ToUnixSeconds(request.Items[i].DeliverAt) }).ToList()
-                        }),
-                    r => OffloadedEnqueue.Unkept(r, actorItems.Count),
-                    shared: true);
-
-                if (!scheduled.Success)
-                {
-                    DeliveryFailures.ThrowIfNotPerformed(scheduled.ErrorCode, scheduled.ErrorMessage);
-                    return BadRequest(new ApiErrorResponse(scheduled.ErrorMessage ?? "Failed to schedule"));
-                }
-
-                // The topic hasn't received the items yet, so there is no publish id or sequence.
-                return StatusCode(202, new ApiScheduledPublishResponse(true, scheduled.ScheduleIds));
-            }
-
-            var result = await OffloadedEnqueue.RunAsync(_payloads, ownerId, actorItems,
-                stored => _actorInvoker.InvokeMethodAsync<PublishRequest, PublishResponse>(
-                    new ActorId(topicId),
-                    ActorMethodNames.Publish,
-                    new PublishRequest { Items = stored }),
-                r => OffloadedEnqueue.Unkept(r, actorItems.Count),
-                shared: true);
-
-            if (!result.Accepted)
-            {
-                return BadRequest(new ApiErrorResponse(result.ErrorMessage ?? "Failed to publish"));
-            }
-
-            return StatusCode(202, new ApiPublishResponse(result.Accepted, result.PublishId, result.Sequence));
+            return await PublishItemsAsync(topicId, actorItems, request.Items.Select(i => i.DeliverAt).ToList());
         }
         catch (ActorCallException ex)
         {
@@ -132,6 +93,56 @@ public class TopicController : ControllerBase
             return StatusCode(500, new ApiErrorResponse($"Internal error: {ex.Message}"));
         }
     }
+
+    /// <summary>
+    /// Publishes the items, or schedules them all when any has a future deliverAt. Large payloads are
+    /// uploaded once, as Shared blobs: every subscriber's copy references the same blob, so settling one
+    /// copy leaves it and only its deletion at expiry removes it. Items already stored pass through.
+    /// </summary>
+    private async Task<IActionResult> PublishItemsAsync(string topicId, List<EnqueueItem> actorItems, List<DateTimeOffset?> deliverAts)
+    {
+        var ownerId = OwnerId(topicId);
+        if (deliverAts.Any(_expiryStamper.IsFuture))
+        {
+            var scheduled = await OffloadedEnqueue.RunAsync(_payloads, ownerId, actorItems,
+                stored => _scheduleActorInvoker.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(
+                    new ActorId(ScheduleActorIds.ForTopic(topicId)),
+                    ActorMethodNames.Schedule,
+                    new ScheduleRequest
+                    {
+                        Items = stored.Select((item, i) => new ScheduleItem { Item = item, DeliverAt = QueueController.ToUnixSeconds(deliverAts[i]) }).ToList()
+                    }),
+                r => OffloadedEnqueue.Unkept(r, actorItems.Count),
+                shared: true);
+
+            if (!scheduled.Success)
+            {
+                DeliveryFailures.ThrowIfNotPerformed(scheduled.ErrorCode, scheduled.ErrorMessage);
+                return BadRequest(new ApiErrorResponse(scheduled.ErrorMessage ?? "Failed to schedule"));
+            }
+
+            // The topic hasn't received the items yet, so there is no publish id or sequence.
+            return StatusCode(202, new ApiScheduledPublishResponse(true, scheduled.ScheduleIds));
+        }
+
+        var result = await OffloadedEnqueue.RunAsync(_payloads, ownerId, actorItems,
+            stored => _actorInvoker.InvokeMethodAsync<PublishRequest, PublishResponse>(
+                new ActorId(topicId),
+                ActorMethodNames.Publish,
+                new PublishRequest { Items = stored }),
+            r => OffloadedEnqueue.Unkept(r, actorItems.Count),
+            shared: true);
+
+        if (!result.Accepted)
+        {
+            return BadRequest(new ApiErrorResponse(result.ErrorMessage ?? "Failed to publish"));
+        }
+
+        return StatusCode(202, new ApiPublishResponse(result.Accepted, result.PublishId, result.Sequence));
+    }
+
+    /// <summary>The owner a topic's shared blobs are stored under.</summary>
+    private static string OwnerId(string topicId) => $"topic:{topicId}";
 
     /// <summary>Cancel a scheduled publish before it is delivered.</summary>
     [HttpDelete("{topicId}/scheduled/{scheduleId}")]

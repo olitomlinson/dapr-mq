@@ -316,6 +316,35 @@ public class PayloadStoreTests
     }
 
     [Fact]
+    public async Task StoreSharedStream_IsUploadedUnderTheOwnersPrefix_AndShared()
+    {
+        string? prefix = null;
+        _store.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), "application/pdf", It.IsAny<CancellationToken>()))
+            .Returns(async (string p, string o, Stream content, string? _, CancellationToken _) =>
+            {
+                await content.CopyToAsync(Stream.Null);
+                prefix = p;
+                return $"{p}/{o}";
+            });
+
+        var stored = await Create().StoreSharedStreamAsync("topic:t", Bytes(4), "application/pdf", null);
+
+        Assert.Equal("topic_t", prefix);
+        Assert.StartsWith("topic_t/", stored.Blob!.Key);
+        Assert.True(stored.Blob.Shared);
+        Assert.Equal(4, stored.Blob.Size);
+    }
+
+    [Fact]
+    public async Task StoreSharedStream_SmallJson_IsInline()
+    {
+        var stored = await Create().StoreSharedStreamAsync("topic:t", Body("{\"n\":1}"), "application/json", null);
+
+        Assert.Equal("{\"n\":1}", stored.ItemJson);
+        Assert.Null(stored.Blob);
+    }
+
+    [Fact]
     public async Task Offload_MeasuresTheSizeAsStored()
     {
         // Under the limit as sent, over it once its quotes are escaped inside the actor's state.

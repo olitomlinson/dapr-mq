@@ -1,8 +1,11 @@
 # Topic publish stream
 
-**Status:** proposed (2026-12-23). Not yet implemented. Builds on
-[large-payload-offload.md](../done/large-payload-offload.md). Independent of
-[typed-items.md](typed-items.md), and either can land first.
+**Status:** done (2026-12-23). Builds on
+[large-payload-offload.md](large-payload-offload.md). Independent of
+[typed-items.md](../open/typed-items.md), and either can land first.
+
+**As built:** only the Go SDK got `PublishStream`. The other four SDKs have no topic API (no
+`publish` or `subscribe`), so they get `publishStream` when they get one.
 
 ## Context
 
@@ -89,14 +92,14 @@ token.
 
 - `publish`, `enqueue-stream`, `TopicActor`, `ScheduleActor`, shared-blob reaping and claim tokens.
 - Batches. A stream carries one payload. Streaming several in one call would need multipart and
-  all-or-nothing semantics, and nothing needs that yet. [typed-items.md](typed-items.md) covers
+  all-or-nothing semantics, and nothing needs that yet. [typed-items.md](../open/typed-items.md) covers
   raw bytes in batches for payloads held in memory.
 
 ## Alternatives considered
 
 - **Upload with `enqueue-stream` to one queue, then fan out.** Subscriber queues aren't the
   producer's to target, and the blob wouldn't be shared.
-- **gRPC streaming.** It's dropped for queues too (see large-payload-offload.md, "No gRPC
+- **gRPC streaming.** It's dropped for queues too (see [large-payload-offload.md](large-payload-offload.md), "No gRPC
   streaming"). HTTP is the streaming transport.
 
 ## Plan

@@ -42,6 +42,18 @@ type EnqueueStreamOptions struct {
 	ApplicationProperties map[string]string
 }
 
+// PublishStreamOptions are the options of [Client.PublishStream]: [EnqueueStreamOptions] without a
+// session, which a topic doesn't have.
+type PublishStreamOptions struct {
+	// Priority defaults to PriorityNormal (1).
+	Priority       *int
+	IdempotencyKey string
+	ExpiryTTL      time.Duration
+	DeliverAt      time.Time
+	// ApplicationProperties are sent as percent-encoded app-property-{key} headers.
+	ApplicationProperties map[string]string
+}
+
 // DequeueStreamOptions are the options of [Client.DequeueStream].
 type DequeueStreamOptions struct {
 	// LockTTL is the lock's time to live, in whole seconds (default 30). It starts when DequeueStream
@@ -87,25 +99,9 @@ func (c *Client) EnqueueStream(ctx context.Context, queueID string, content io.R
 	if key == "" && c.retry.AutoIdempotencyKeys {
 		key = newKey()
 	}
-	priority := PriorityNormal
-	if options.Priority != nil {
-		priority = *options.Priority
-	}
-	headers := map[string]string{"priority": strconv.Itoa(priority)}
-	if key != "" {
-		headers["idempotency-key"] = key
-	}
+	headers := streamItemHeaders(options.Priority, key, options.ExpiryTTL, options.DeliverAt, options.ApplicationProperties)
 	if options.SessionID != "" {
 		headers["session-id"] = options.SessionID
-	}
-	if ttl := expiryTTLSeconds(options.ExpiryTTL); ttl != nil {
-		headers["expiry-ttl-seconds"] = strconv.Itoa(*ttl)
-	}
-	if at := deliverAt(options.DeliverAt); at != "" {
-		headers["deliver-at"] = at
-	}
-	for name, value := range options.ApplicationProperties {
-		headers[propertyHeaderPrefix+name] = percentEncode(value)
 	}
 	var keys []string
 	if key != "" {
@@ -129,6 +125,58 @@ func (c *Client) EnqueueStream(ctx context.Context, queueID string, content io.R
 	}
 	var result EnqueueResult
 	return result, decode(resp, &result)
+}
+
+// PublishStream streams one item's payload to a topic, for relay to every subscriber's queue, up to
+// the server's object limit (1 GiB by default), in any content type. The server stores it once and
+// every subscriber's copy shares it. A nil error means accepted, not delivered, as for [Client.Publish].
+// An [io.ReadSeeker] is rewound and retried after an attempt that certainly wasn't performed; an
+// outcome that is unknown is not retried, as the topic doesn't de-duplicate.
+func (c *Client) PublishStream(ctx context.Context, topicID string, content io.Reader, contentType string, options *PublishStreamOptions) (PublishResult, error) {
+	if options == nil {
+		options = &PublishStreamOptions{}
+	}
+	headers := streamItemHeaders(options.Priority, options.IdempotencyKey, options.ExpiryTTL, options.DeliverAt, options.ApplicationProperties)
+
+	resp, err := c.send(ctx, request{
+		operation: "PublishStream", path: topicPath(topicID, "publish-stream"), headers: headers,
+		content: content, contentType: contentType,
+	})
+	if err != nil {
+		return PublishResult{}, err
+	}
+	switch {
+	case resp.status == http.StatusRequestEntityTooLarge:
+		return PublishResult{}, &Error{Code: CodePayloadTooLarge, Message: errorMessage(resp.status, resp.body), StatusCode: resp.status}
+	case resp.status == http.StatusInsufficientStorage:
+		return PublishResult{}, &Error{Code: CodeObjectStoreFull, Message: errorMessage(resp.status, resp.body), StatusCode: resp.status}
+	case !resp.ok():
+		return PublishResult{}, genericError(resp)
+	}
+	var result PublishResult
+	return result, decode(resp, &result)
+}
+
+// streamItemHeaders are a streamed item's fields as the headers enqueue-stream and publish-stream take.
+func streamItemHeaders(priority *int, idempotencyKey string, expiryTTL time.Duration, at time.Time, properties map[string]string) map[string]string {
+	p := PriorityNormal
+	if priority != nil {
+		p = *priority
+	}
+	headers := map[string]string{"priority": strconv.Itoa(p)}
+	if idempotencyKey != "" {
+		headers["idempotency-key"] = idempotencyKey
+	}
+	if ttl := expiryTTLSeconds(expiryTTL); ttl != nil {
+		headers["expiry-ttl-seconds"] = strconv.Itoa(*ttl)
+	}
+	if v := deliverAt(at); v != "" {
+		headers["deliver-at"] = v
+	}
+	for name, value := range properties {
+		headers[propertyHeaderPrefix+name] = percentEncode(value)
+	}
+	return headers
 }
 
 // DequeueStream locks one item and returns its payload as a stream, however large. It returns once

@@ -23,7 +23,7 @@ Producers with other formats pay for this:
 - **Text and binary data has to be wrapped.** A producer base64-encodes it into JSON, paying a third
   more, and the consumer has to know to decode it.
 - **Topics and batches can't carry raw bytes.** `enqueue-stream` takes one item, and only on a
-  queue. [topic-publish-stream.md](topic-publish-stream.md) adds the topic form for one large
+  queue. [topic-publish-stream.md](../done/topic-publish-stream.md) adds the topic form for one large
   payload. Nothing gives a batch, or a topic payload held in memory, raw bytes.
 - **The pub/sub component works around it with special cases.** It has an `envelope` (`data`,
   `dataBase64`, `contentType`), and its large-payload design gained a rule for each format.

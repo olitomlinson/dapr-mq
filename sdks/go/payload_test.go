@@ -68,6 +68,72 @@ func TestEnqueueStreamMapsFailures(t *testing.T) {
 	}
 }
 
+func TestPublishStreamSendsTheBodyAndOptionsAsHeaders(t *testing.T) {
+	transport := newSequence(respond(202, map[string]any{"accepted": true, "publishId": "p1", "sequence": 7}, nil))
+	at := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	result, err := newTestClient(t, transport, fastRetry).PublishStream(context.Background(), "my topic", strings.NewReader("abcd"), "application/pdf",
+		&PublishStreamOptions{Priority: Ptr(0), IdempotencyKey: "k1", ExpiryTTL: 10 * time.Minute, DeliverAt: at,
+			ApplicationProperties: map[string]string{"tenant": "a b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := transport.requests[0]
+	if req.URL.EscapedPath() != "/topic/my%20topic/publish-stream" || transport.bodies[0] != "abcd" {
+		t.Fatalf("path %s body %q", req.URL.EscapedPath(), transport.bodies[0])
+	}
+	for header, want := range map[string]string{
+		"Content-Type": "application/pdf", "priority": "0", "idempotency-key": "k1",
+		"expiry-ttl-seconds": "600", "deliver-at": deliverAt(at),
+	} {
+		if got := req.Header.Get(header); got != want {
+			t.Errorf("%s: got %q, want %q", header, got, want)
+		}
+	}
+	if got := strings.Join(req.Header["app-property-tenant"], ","); got != "a%20b" {
+		t.Errorf("app-property-tenant: got %q", got)
+	}
+	if req.Header.Get("session-id") != "" {
+		t.Error("session-id sent")
+	}
+	if result.PublishID != "p1" || result.Sequence != 7 {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestPublishStreamScheduledReturnsTheScheduleIDs(t *testing.T) {
+	transport := newSequence(respond(202, map[string]any{"success": true, "scheduleIds": []string{"s1"}}, nil))
+
+	result, err := newTestClient(t, transport, fastRetry).PublishStream(context.Background(), "t", strings.NewReader("x"), "text/plain",
+		&PublishStreamOptions{DeliverAt: time.Now().Add(time.Hour)})
+	if err != nil || len(result.ScheduleIDs) != 1 || result.ScheduleIDs[0] != "s1" {
+		t.Fatalf("result %+v, err %v", result, err)
+	}
+}
+
+func TestPublishStreamOutcomeUnknownIsNotRetried(t *testing.T) {
+	transport := newSequence(unknown, respond(202, map[string]any{"accepted": true, "publishId": "p1"}, nil))
+
+	_, err := newTestClient(t, transport, fastRetry).PublishStream(context.Background(), "t", bytes.NewReader([]byte("x")), "text/plain", nil)
+
+	requireCode(t, err, CodeDeliveryUnknown)
+	if transport.count() != 1 {
+		t.Fatalf("attempts %d", transport.count())
+	}
+}
+
+func TestPublishStreamMapsFailures(t *testing.T) {
+	for status, want := range map[int]Code{413: CodePayloadTooLarge, 507: CodeObjectStoreFull, 400: CodeValidation} {
+		transport := newSequence(respond(status, map[string]any{"message": "no"}, nil))
+		_, err := newTestClient(t, transport, fastRetry).PublishStream(context.Background(), "t", strings.NewReader("x"), "text/plain", nil)
+		var e *Error
+		if !errors.As(err, &e) || e.Code != want {
+			t.Errorf("%d: got %v, want %s", status, err, want)
+		}
+	}
+}
+
 func TestDequeueStreamReturnsOnTheHeadersBeforeTheBodyIsSent(t *testing.T) {
 	body, writer := io.Pipe()
 	transport := newSequence(func(req *http.Request) (*http.Response, error) {
