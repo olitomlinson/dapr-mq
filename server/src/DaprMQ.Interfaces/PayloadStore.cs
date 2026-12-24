@@ -176,6 +176,12 @@ public interface IPayloadStore
     /// </summary>
     Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// StoreStreamAsync for a topic publish-stream: the blob goes under ownerId's prefix and is marked
+    /// Shared, as every subscriber's copy references it.
+    /// </summary>
+    Task<StoredPayload> StoreSharedStreamAsync(string ownerId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default);
+
     /// <summary>Why these items can't be saved in one go, and what to change, or null if they can (SaveLimit).</summary>
     string? CheckRequestSize(IReadOnlyList<EnqueueItem> items);
 
@@ -285,7 +291,13 @@ public partial class PayloadStore(
     public Task<Stream> OpenAsync(BlobRef blob, CancellationToken cancellationToken = default) =>
         objectStore.DownloadAsync(blob.Key, cancellationToken);
 
-    public async Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default)
+    public Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default) =>
+        StoreStreamAsync(queueId, body, contentType, expiryAt, shared: false, cancellationToken);
+
+    public Task<StoredPayload> StoreSharedStreamAsync(string ownerId, Stream body, string? contentType, double? expiryAt, CancellationToken cancellationToken = default) =>
+        StoreStreamAsync(ownerId, body, contentType, expiryAt, shared: true, cancellationToken);
+
+    private async Task<StoredPayload> StoreStreamAsync(string queueId, Stream body, string? contentType, double? expiryAt, bool shared, CancellationToken cancellationToken)
     {
         var mediaType = NormalizeContentType(contentType);
         var isJson = mediaType == JsonContentType;
@@ -330,7 +342,7 @@ public partial class PayloadStore(
             await DeleteAsync([new BlobRef(key, content.BytesRead, mediaType)]);
             throw;
         }
-        return new StoredPayload(string.Empty, new BlobRef(stored, content.BytesRead, mediaType));
+        return new StoredPayload(string.Empty, new BlobRef(stored, content.BytesRead, mediaType, shared));
     }
 
     /// <summary>The media type without parameters, lower-cased; application/octet-stream when none was given.</summary>

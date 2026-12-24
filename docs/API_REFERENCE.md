@@ -130,7 +130,8 @@ Enqueues one item. Its fields are headers: `Content-Type` (default `application/
 `priority`, `idempotency-key`, `session-id`, `deliver-at`, `expiry-ttl-seconds`, and one
 `app-property-{key}` per [application property](#application-properties). JSON
 (`application/json`) no larger than `DAPRMQ_INLINE_MAX_BYTES` is stored inline, as with `enqueue`;
-anything else goes to the Binary Store. The response is the same as `enqueue`.
+anything else goes to the Binary Store. The response is the same as `enqueue`. To stream one payload
+to a topic, use [`publish-stream`](#publish-stream).
 
 ```bash
 curl -X POST http://localhost:8080/queue/my-queue/enqueue-stream \
@@ -676,6 +677,26 @@ A large item is stored as on [Enqueue](#enqueue), but once for all subscribers: 
 
 ```json
 { "accepted": true, "publishId": "3f9a...", "sequence": 0 }
+```
+
+### Publish Stream
+
+```
+POST /topic/{topicId}/publish-stream
+```
+
+Publishes one item whose payload is the raw request body, of any content type, up to
+`DAPRMQ_OBJECT_MAX_BYTES` (default 1 GiB): [`enqueue-stream`](#stream-a-payload-in-or-out) for a
+topic. It takes the same headers except `session-id` (topics have no sessions; sending it is `400`),
+and the same `413` and `507` rules. The payload is stored once and shared by every subscriber's copy,
+as on [Publish](#publish), and JSON small enough to stay inline stays inline. The response is
+Publish's: `202` with `publishId` and `sequence`, or with `scheduleIds` for a future `deliver-at`.
+Subscribers read it like any large item: `dequeue-stream` returns the bytes, buffered calls inline them
+or return a claim token.
+
+```bash
+curl -X POST http://localhost:8080/topic/orders/publish-stream \
+  -H "Content-Type: application/pdf" -H "Expect: 100-continue" --data-binary @invoice.pdf
 ```
 
 ### Subscribe

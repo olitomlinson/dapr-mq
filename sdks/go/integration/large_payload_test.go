@@ -240,3 +240,52 @@ func TestLP_QueueConsumer_Handler_Opens_A_Large_Payload(t *testing.T) {
 		t.Fatal("no message handled")
 	}
 }
+
+func TestLP_PublishStream_Reaches_Every_Subscriber_With_The_Same_Bytes(t *testing.T) {
+	ctx := context.Background()
+	client := newClient(t, nil)
+	topicID := "topic-" + newQueueID()
+	for _, subscriber := range []string{"a", "b"} {
+		if _, err := client.Subscribe(ctx, topicID, subscriber, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload := make([]byte, fiveMiB)
+	r := rand.New(rand.NewPCG(3, 4))
+	for i := range payload {
+		payload[i] = byte(r.IntN(256))
+	}
+
+	published, err := client.PublishStream(ctx, topicID, bytes.NewReader(payload), "application/pdf",
+		&daprmq.PublishStreamOptions{Priority: daprmq.Ptr(2), ApplicationProperties: map[string]string{"tenant": "acme"}})
+	if err != nil || published.PublishID == "" {
+		t.Fatalf("PublishStream: %+v %v", published, err)
+	}
+
+	for _, subscriber := range []string{"a", "b"} {
+		queueID := daprmq.TopicSubscriberQueueID(topicID, subscriber)
+		deadline := time.Now().Add(30 * time.Second)
+		var item *daprmq.StreamedItem
+		for item == nil {
+			result, err := client.DequeueStream(ctx, queueID, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if item = result.Item; item == nil {
+				if time.Now().After(deadline) {
+					t.Fatalf("%s never received the publish", subscriber)
+				}
+				time.Sleep(250 * time.Millisecond)
+			}
+		}
+		if item.ContentType != "application/pdf" || item.Length != fiveMiB || item.Priority != 2 || item.ApplicationProperties["tenant"] != "acme" {
+			t.Fatalf("%s: type %q length %d priority %d properties %v", subscriber, item.ContentType, item.Length, item.Priority, item.ApplicationProperties)
+		}
+		if got := readAll(t, &item.PayloadStream, nil); !bytes.Equal(got, payload) {
+			t.Fatalf("%s: payload differs", subscriber)
+		}
+		if err := client.Acknowledge(ctx, queueID, item.LockID, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

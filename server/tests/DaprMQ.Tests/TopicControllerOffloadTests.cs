@@ -15,7 +15,7 @@ namespace DaprMQ.Tests;
 /// Open question 2 of large-payload-offload.md: publish uploads a large payload once, as a shared blob
 /// under the topic's prefix, before the topic actor call, and deletes it when nothing kept it.
 /// </summary>
-public class TopicControllerOffloadTests
+public partial class TopicControllerOffloadTests
 {
     private static readonly BlobRef Shared = new("topic_t/a", 100_000, "application/json", Shared: true);
     private readonly Mock<ITopicActorInvoker> _topic = new();
