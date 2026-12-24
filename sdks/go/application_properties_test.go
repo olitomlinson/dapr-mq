@@ -9,7 +9,7 @@ import (
 	"github.com/olitomlinson/dapr-mq/sdks/go/internal/pb"
 )
 
-// Application properties (proposals/open/pubsub-application-properties.md): set on enqueue and
+// Application properties (proposals/done/pubsub-application-properties.md): set on enqueue and
 // publish, delivered with the item on every path.
 
 var wantProps = map[string]string{"tenant": "acme", "greeting": "héllo ✓"}

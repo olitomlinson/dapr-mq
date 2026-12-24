@@ -1,4 +1,4 @@
-// Application properties (proposals/open/pubsub-application-properties.md): set on enqueue, delivered on every path.
+// Application properties (proposals/done/pubsub-application-properties.md): set on enqueue, delivered on every path.
 import { describe, expect, it } from "vitest";
 import { DaprMQClient, type RetryOptions } from "../src/client.js";
 import type { DaprMQGrpcClient } from "../src/grpc/daprmqGrpcClient.js";
