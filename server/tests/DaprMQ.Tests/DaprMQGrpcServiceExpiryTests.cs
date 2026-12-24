@@ -35,7 +35,7 @@ public class DaprMQGrpcServiceExpiryTests
 
     private static ApiServer.Grpc.EnqueueRequest Request(int? expiryTtlSeconds)
     {
-        var item = new ApiServer.Grpc.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 };
+        var item = new ApiServer.Grpc.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 };
         if (expiryTtlSeconds is int ttl)
         {
             item.ExpiryTtlSeconds = ttl;
@@ -96,8 +96,8 @@ public class DaprMQGrpcServiceExpiryTests
             {
                 Items =
                 [
-                    new ActorModels.DequeueItem { ItemJson = "{\"id\":1}", Priority = 1, ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600, OriginalExpiryTtlSeconds = 60 },
-                    new ActorModels.DequeueItem { ItemJson = "{\"id\":2}", Priority = 1 }
+                    new ActorModels.DequeueItem { Payload = "{\"id\":1}", Priority = 1, ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600, OriginalExpiryTtlSeconds = 60 },
+                    new ActorModels.DequeueItem { Payload = "{\"id\":2}", Priority = 1 }
                 ]
             });
 
@@ -135,7 +135,7 @@ public class DaprMQGrpcServiceExpiryTests
                 [
                     new ActorModels.DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":1}", Priority = 1, LockId = "lock", LockExpiresAt = 1_800_000_030,
+                        Payload = "{\"id\":1}", Priority = 1, LockId = "lock", LockExpiresAt = 1_800_000_030,
                         ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600
                     }
                 ]

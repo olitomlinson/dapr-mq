@@ -57,7 +57,7 @@ public class HttpSinkActorBlobOffloadTests
                 {
                     new()
                     {
-                        ItemJson = string.Empty,
+                        Payload = string.Empty,
                         Blob = new BlobRef("test-queue/obj-123", 12, "application/json"),
                         LockId = "lock-1",
                         Priority = 1,
@@ -132,7 +132,7 @@ public class HttpSinkActorBlobOffloadTests
                 {
                     new()
                     {
-                        ItemJson = string.Empty,
+                        Payload = string.Empty,
                         Blob = new BlobRef("test-queue/obj-123", 12, "application/json"),
                         LockId = "lock-1",
                         Priority = 1,
@@ -207,7 +207,7 @@ public class HttpSinkActorBlobOffloadTests
                 {
                     new()
                     {
-                        ItemJson = "{\"task\":\"send_email\"}",
+                        Payload = "{\"task\":\"send_email\"}",
                         LockId = "lock-2",
                         Priority = 1,
                         LockExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds()
@@ -271,7 +271,7 @@ public class HttpSinkActorBlobOffloadTests
                 {
                     new()
                     {
-                        ItemJson = "{\"task\":\"send_email\"}",
+                        Payload = "{\"task\":\"send_email\"}",
                         LockId = "lock-2",
                         ApplicationProperties = new Dictionary<string, string> { ["tenant"] = "acme" },
                         Priority = 1,

@@ -125,7 +125,7 @@ public class MessageExpiryTests(DaprTestFixture fixture)
 
     private static Rpc.EnqueueRequest GrpcEnqueue(string queueId, int id, int? expiryTtlSeconds)
     {
-        var item = new Rpc.EnqueueItem { ItemJson = $"{{\"id\":{id}}}", Priority = 1 };
+        var item = new Rpc.EnqueueItem { Payload = $"{{\"id\":{id}}}", Priority = 1 };
         if (expiryTtlSeconds is int ttl)
         {
             item.ExpiryTtlSeconds = ttl;

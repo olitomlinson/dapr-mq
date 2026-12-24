@@ -75,7 +75,7 @@ public class ConsumeTests(DaprTestFixture fixture)
             Assert.NotEqual(ConsumeResponse.PayloadOneofCase.SettleFailed, call.ResponseStream.Current.PayloadCase);
         }
 
-        Assert.Equal(new[] { 1, 2, 3 }, delivered.Select(d => JsonDocument.Parse(d.ItemJson).RootElement.GetProperty("seq").GetInt32()));
+        Assert.Equal(new[] { 1, 2, 3 }, delivered.Select(d => JsonDocument.Parse(d.Payload).RootElement.GetProperty("seq").GetInt32()));
         Assert.All(delivered, d => Assert.Equal(1, d.DeliveryCount));
 
         var dequeue = await fixture.ApiClient.PostAsync($"/queue/{queueId}/dequeue", null);
@@ -97,7 +97,7 @@ public class ConsumeTests(DaprTestFixture fixture)
         await call.RequestStream.WriteAsync(new ConsumeRequest { Ack = new ConsumeAck { LockId = second.LockId } });
         await call.RequestStream.CompleteAsync();
 
-        Assert.Equal(first.ItemJson, second.ItemJson);
+        Assert.Equal(first.Payload, second.Payload);
         Assert.Equal(1, first.DeliveryCount);
         Assert.Equal(2, second.DeliveryCount);
     }

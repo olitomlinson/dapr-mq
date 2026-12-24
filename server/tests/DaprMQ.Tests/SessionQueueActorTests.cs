@@ -171,7 +171,7 @@ public class SessionQueueActorTests
     // --- After every method: observe; registration is the reporter's, never a call from the turn ---
 
     private static Task<EnqueueResponse> EnqueueOneAsync(QueueActor actor) =>
-        actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 } } });
+        actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 } } });
 
 
     [Fact]
@@ -419,7 +419,7 @@ public class SessionQueueActorTests
         var actor = await CreateActorAsync(mockStateManager, actorId: "orders-session-order-42", reporter: reporter.Object);
         await SeedActiveLeaseAsync(actor, "live-lease", FutureExpiry());
 
-        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 } } });
+        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 } } });
         await actor.AfterActorMethodAsync("Enqueue");
 
         reporter.Verify(r => r.ResetReported(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
@@ -607,14 +607,14 @@ public class SessionQueueActorTests
     {
         var (mockStateManager, _) = CreateMockStateManager();
         var actor = await CreateActorAsync(mockStateManager, actorId: "orders-session-order-42");
-        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 } } });
+        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 } } });
         await SeedActiveLeaseAsync(actor, "correct-lease", FutureExpiry());
 
         var result = await actor.Dequeue(new DequeueRequest { Count = 1, LeaseId = "correct-lease" });
 
         Assert.Null(result.ErrorCode);
         Assert.False(result.IsEmpty);
-        Assert.Equal("{\"id\":1}", result.Items[0].ItemJson);
+        Assert.Equal("{\"id\":1}", result.Items[0].Payload);
     }
 
     [Fact]
@@ -646,7 +646,7 @@ public class SessionQueueActorTests
     {
         var (mockStateManager, _) = CreateMockStateManager();
         var actor = await CreateActorAsync(mockStateManager, actorId: "orders-session-order-42");
-        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 } } });
+        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 } } });
         await SeedActiveLeaseAsync(actor, "correct-lease", FutureExpiry());
 
         var result = await actor.DequeueLocked(new DequeueLockedRequest { LeaseId = "correct-lease" });
@@ -687,7 +687,7 @@ public class SessionQueueActorTests
     {
         var (mockStateManager, _) = CreateMockStateManager();
         var actor = await CreateActorAsync(mockStateManager, actorId: "orders-session-order-42");
-        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 } } });
+        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 } } });
         await SeedActiveLeaseAsync(actor, "correct-lease", FutureExpiry());
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { LeaseId = "correct-lease" });
 
@@ -727,7 +727,7 @@ public class SessionQueueActorTests
     {
         var (mockStateManager, _) = CreateMockStateManager();
         var actor = await CreateActorAsync(mockStateManager, actorId: "orders-session-order-42");
-        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 } } });
+        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 } } });
         await SeedActiveLeaseAsync(actor, "correct-lease", FutureExpiry());
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { LeaseId = "correct-lease" });
 
@@ -767,7 +767,7 @@ public class SessionQueueActorTests
     {
         var (mockStateManager, _) = CreateMockStateManager();
         var actor = await CreateActorAsync(mockStateManager, actorId: "orders-session-order-42");
-        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 } } });
+        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 } } });
         await SeedActiveLeaseAsync(actor, "correct-lease", FutureExpiry());
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { LeaseId = "correct-lease" });
 
@@ -798,7 +798,7 @@ public class SessionQueueActorTests
         await SeedActiveLeaseAsync(actor, "lease-1", FutureExpiry());
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = Enumerable.Range(0, 7).Select(n => new EnqueueItem { ItemJson = $"\"{n}{new string('a', 3 * 1024 * 1024)}\"" }).ToList()
+            Items = Enumerable.Range(0, 7).Select(n => new EnqueueItem { Payload = $"\"{n}{new string('a', 3 * 1024 * 1024)}\"" }).ToList()
         });
         while ((await actor.DequeueLocked(new DequeueLockedRequest { Count = 7, LeaseId = "lease-1", AllowCompetingConsumers = true })).Items.Count > 0)
         {
@@ -816,7 +816,7 @@ public class SessionQueueActorTests
         var items = new List<string>();
         for (var i = 0; i < 7; i++)
         {
-            items.Add((await actor.Dequeue(new DequeueRequest { Count = 1, LeaseId = "lease-2" })).Items.Single().ItemJson[1..2]);
+            items.Add((await actor.Dequeue(new DequeueRequest { Count = 1, LeaseId = "lease-2" })).Items.Single().Payload[1..2]);
         }
         Assert.Equal(["0", "1", "2", "3", "4", "5", "6"], items);
     }
@@ -829,7 +829,7 @@ public class SessionQueueActorTests
         await SeedActiveLeaseAsync(actor, "lease-1", FutureExpiry());
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = Enumerable.Range(0, 7).Select(n => new EnqueueItem { ItemJson = $"\"{n}{new string('a', 3 * 1024 * 1024)}\"" }).ToList()
+            Items = Enumerable.Range(0, 7).Select(n => new EnqueueItem { Payload = $"\"{n}{new string('a', 3 * 1024 * 1024)}\"" }).ToList()
         });
         while ((await actor.DequeueLocked(new DequeueLockedRequest { Count = 7, LeaseId = "lease-1", AllowCompetingConsumers = true })).Items.Count > 0)
         {
@@ -863,7 +863,7 @@ public class SessionQueueActorTests
         // 100 KB each, so 250 of them take three saves and three segments; 50 more stay queued behind.
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = Enumerable.Range(0, 300).Select(n => new EnqueueItem { ItemJson = $"\"{n:D3}{new string('a', 100_000)}\"" }).ToList()
+            Items = Enumerable.Range(0, 300).Select(n => new EnqueueItem { Payload = $"\"{n:D3}{new string('a', 100_000)}\"" }).ToList()
         });
         for (var locked = 0; locked < (session ? 250 : 200); locked += 50)
         {
@@ -886,7 +886,7 @@ public class SessionQueueActorTests
         {
             var batch = await actor.Dequeue(new DequeueRequest { Count = 1000, LeaseId = lease });
             Assert.NotEmpty(batch.Items);
-            order.AddRange(batch.Items.Select(i => int.Parse(i.ItemJson[1..4])));
+            order.AddRange(batch.Items.Select(i => int.Parse(i.Payload[1..4])));
         }
         Assert.Equal(Enumerable.Range(0, 300), order);
         Assert.Equal(0, ((ActorMetadata)stateData["metadata"]).LockCount);

@@ -62,7 +62,7 @@ public partial class QueueController
 
             var item = _expiryStamper.Stamp(new EnqueueItem
             {
-                ItemJson = string.Empty,
+                Payload = string.Empty,
                 Priority = priority,
                 IdempotencyKey = idempotency_key,
                 ApplicationProperties = properties
@@ -82,7 +82,7 @@ public partial class QueueController
                 throw new ActorCallException(DeliveryOutcome.NotDelivered, ex);
             }
 
-            List<EnqueueItem> items = [item with { ItemJson = stored.ItemJson, Blob = stored.Blob }];
+            List<EnqueueItem> items = [item with { Payload = stored.Payload, Blob = stored.Blob }];
             if (_expiryStamper.IsFuture(deliver_at))
             {
                 return await ScheduleItemsAsync(queueId, session_id, items, [deliver_at]);
@@ -150,7 +150,7 @@ public partial class QueueController
                     return refusal;
                 }
                 var item = result.Items[0];
-                (itemJson, blob) = (item.ItemJson, item.Blob);
+                (itemJson, blob) = (item.Payload, item.Blob);
                 SetItemHeaders(item.Priority, item.ExpiryAt, item.ApplicationProperties);
                 Response.Headers["lock-id"] = item.LockId;
                 Response.Headers["lock-expires-at"] = item.LockExpiresAt.ToString(CultureInfo.InvariantCulture);
@@ -164,7 +164,7 @@ public partial class QueueController
                     return refusal;
                 }
                 var item = result.Items[0];
-                (itemJson, blob) = (item.ItemJson, item.Blob);
+                (itemJson, blob) = (item.Payload, item.Blob);
                 SetItemHeaders(item.Priority, item.ExpiryAt, item.ApplicationProperties);
             }
 

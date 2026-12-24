@@ -109,7 +109,7 @@ public class WorkerOutageTests(SplitTopologyFixture fixture)
         using var channel = GrpcChannel.ForAddress(fixture.Environment.ApiServerGrpcUrl);
         var client = new GrpcService.DaprMQClient(channel);
         var request = new EnqueueRequest { QueueId = $"outage-{Guid.NewGuid():N}" };
-        request.Items.Add(new EnqueueItem { ItemJson = "{\"n\":1}", Priority = 1 });
+        request.Items.Add(new EnqueueItem { Payload = "{\"n\":1}", Priority = 1 });
 
         var ex = await Assert.ThrowsAsync<RpcException>(() =>
             client.EnqueueAsync(request, deadline: DateTime.UtcNow.AddSeconds(8)).ResponseAsync);

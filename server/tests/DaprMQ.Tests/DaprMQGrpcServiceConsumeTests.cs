@@ -112,7 +112,7 @@ public class DaprMQGrpcServiceConsumeTests
 
     /// <summary>A delivered item whose lock expires <paramref name="expiresIn"/> seconds from now (default 30).</summary>
     private static ActorModels.DequeueLockedItem Item(string lockId, int deliveryCount = 0, double expiresIn = 30) =>
-        new() { ItemJson = $"{{\"id\":\"{lockId}\"}}", Priority = 1, LockId = lockId, LockExpiresAt = UnixNow() + expiresIn, DeliveryCount = deliveryCount };
+        new() { Payload = $"{{\"id\":\"{lockId}\"}}", Priority = 1, LockId = lockId, LockExpiresAt = UnixNow() + expiresIn, DeliveryCount = deliveryCount };
 
     /// <summary>
     /// DequeueLocked answers with the given batches in turn, then an empty queue. Records every request.

@@ -14,7 +14,7 @@ public partial class ScheduleActorTests
 
         Assert.True(response.Success);
         Assert.Equal(3, response.ScheduleIds.Count);
-        Assert.Equal(["a", "b"], Segment(T0 + 300, 0).Select(i => i.Item!.ItemJson.Trim('"')));
+        Assert.Equal(["a", "b"], Segment(T0 + 300, 0).Select(i => i.Item!.Payload.Trim('"')));
         Assert.Equal([(T0 + 300) / 3600, (T0 + 4800) / 3600], (List<long>)_state["sched_hours"]);
         Assert.Equal(3, Metadata!.Count);
     }

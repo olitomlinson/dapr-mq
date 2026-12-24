@@ -223,7 +223,7 @@ public class ScheduledDeliveryTests(DaprTestFixture fixture)
         var request = new Rpc.EnqueueRequest { QueueId = queueId };
         request.Items.Add(new Rpc.EnqueueItem
         {
-            ItemJson = "{\"id\":1}",
+            Payload = "{\"id\":1}",
             Priority = 1,
             DeliverAt = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow.AddMinutes(5))
         });

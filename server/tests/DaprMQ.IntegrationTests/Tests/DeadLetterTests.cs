@@ -212,7 +212,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         var enqueueRequest = new EnqueueRequest { QueueId = queueId };
         enqueueRequest.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"test\":\"grpc-dlq-item\"}",
+            Payload = "{\"test\":\"grpc-dlq-item\"}",
             Priority = 1
         });
         await client.EnqueueAsync(enqueueRequest);
@@ -266,7 +266,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         var enqueueRequest2 = new EnqueueRequest { QueueId = queueId };
         enqueueRequest2.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"test\":\"item\"}",
+            Payload = "{\"test\":\"item\"}",
             Priority = 1
         });
         await client.EnqueueAsync(enqueueRequest2);

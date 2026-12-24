@@ -16,7 +16,7 @@ public partial class ApplicationPropertiesTests
 
     private static global::DaprMQ.ApiServer.Grpc.EnqueueItem GrpcItem(IDictionary<string, string>? props = null)
     {
-        var item = new global::DaprMQ.ApiServer.Grpc.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 };
+        var item = new global::DaprMQ.ApiServer.Grpc.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 };
         if (props != null) item.ApplicationProperties.Add(props);
         return item;
     }

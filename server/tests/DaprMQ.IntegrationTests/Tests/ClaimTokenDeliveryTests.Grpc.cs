@@ -46,7 +46,7 @@ public partial class ClaimTokenDeliveryTests
         var response = await client.DequeueAsync(new DequeueRequest { QueueId = queueId, Count = 1 });
 
         Assert.Equal(DequeueResponse.ResultOneofCase.Success, response.ResultCase);
-        Assert.Equal(string.Empty, Assert.Single(response.Success.ItemJson));
+        Assert.Equal(ItemPayload.BodyOneofCase.None, Assert.Single(response.Success.Payload).BodyCase);
         Assert.Equal(json.Length, Assert.Single(response.Success.PayloadSize));
         Assert.Equal("application/json", Assert.Single(response.Success.ContentType));
         var (payload, contentType, size) = await GetObjectAsync(client, Assert.Single(response.Success.ObjectClaimToken));
@@ -66,7 +66,7 @@ public partial class ClaimTokenDeliveryTests
         var response = await client.DequeueLockedAsync(new DequeueLockedRequest { QueueId = queueId, TtlSeconds = 30, Count = 1 });
 
         Assert.Equal(DequeueLockedResponse.ResultOneofCase.Success, response.ResultCase);
-        Assert.Equal(string.Empty, Assert.Single(response.Success.ItemJson));
+        Assert.Equal(ItemPayload.BodyOneofCase.None, Assert.Single(response.Success.Payload).BodyCase);
         var (payload, _, _) = await GetObjectAsync(client, Assert.Single(response.Success.ObjectClaimToken));
         Assert.Equal(json, payload);
     }
@@ -88,7 +88,7 @@ public partial class ClaimTokenDeliveryTests
         Assert.True(await call.ResponseStream.MoveNext(cts.Token), "Consume stream ended unexpectedly");
         var delivered = call.ResponseStream.Current.Delivered;
 
-        Assert.Equal(string.Empty, delivered.ItemJson);
+        Assert.Equal(string.Empty, delivered.Payload);
         Assert.Equal(json.Length, delivered.PayloadSize);
         Assert.Equal("application/json", delivered.ContentType);
         var (payload, _, _) = await GetObjectAsync(client, delivered.ObjectClaimToken);

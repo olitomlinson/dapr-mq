@@ -41,7 +41,7 @@ public class DaprMQGrpcServiceScheduleTests
 
     private static Rpc.EnqueueItem Item(DateTimeOffset? deliverAt = null, string? sessionId = null, int? expiryTtlSeconds = null)
     {
-        var item = new Rpc.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 };
+        var item = new Rpc.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 };
         if (deliverAt is { } at) item.DeliverAt = Timestamp.FromDateTimeOffset(at);
         if (sessionId != null) item.SessionId = sessionId;
         if (expiryTtlSeconds is int ttl) item.ExpiryTtlSeconds = ttl;

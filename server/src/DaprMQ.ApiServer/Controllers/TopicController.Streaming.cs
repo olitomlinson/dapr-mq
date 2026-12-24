@@ -60,7 +60,7 @@ public partial class TopicController
             // Stamped once, here, as on publish: every subscriber's copy expires at the same moment.
             var item = _expiryStamper.Stamp(new EnqueueItem
             {
-                ItemJson = string.Empty,
+                Payload = string.Empty,
                 Priority = priority,
                 IdempotencyKey = idempotency_key,
                 ApplicationProperties = properties
@@ -80,7 +80,7 @@ public partial class TopicController
                 throw new ActorCallException(DeliveryOutcome.NotDelivered, ex);
             }
 
-            return await PublishItemsAsync(topicId, [item with { ItemJson = stored.ItemJson, Blob = stored.Blob }], [deliver_at]);
+            return await PublishItemsAsync(topicId, [item with { Payload = stored.Payload, Blob = stored.Blob }], [deliver_at]);
         }
         catch (ActorCallException ex)
         {

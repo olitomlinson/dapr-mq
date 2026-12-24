@@ -12,10 +12,10 @@ public class TransportBoundsTests
 {
     private static readonly string Escapes = "{\"d\":\"<>&'+é\\n中😀\"}";
 
-    private static EnqueueItem[] ItemWith(string json) => [new() { ItemJson = json }];
+    private static EnqueueItem[] ItemWith(string json) => [new() { Payload = json }];
 
     [Fact]
-    public void ItemJson_IsWrittenWithMinimalEscaping_EvenWhenTheWriterUsesTheDefaultEncoder()
+    public void Payload_IsWrittenWithMinimalEscaping_EvenWhenTheWriterUsesTheDefaultEncoder()
     {
         // Dapr's state provider writes through its own Utf8JsonWriter, which ignores the options' encoder.
         using var stream = new MemoryStream();
@@ -28,13 +28,13 @@ public class TransportBoundsTests
     }
 
     [Fact]
-    public void ItemJson_RoundTripsUnchanged_AndReadsTheOldEscaping()
+    public void Payload_RoundTripsUnchanged_AndReadsTheOldEscaping()
     {
         var written = JsonSerializer.Serialize(ItemWith(Escapes));
-        var old = "[{\"ItemJson\":" + JsonSerializer.Serialize(Escapes) + "}]";
+        var old = "[{\"Payload\":" + JsonSerializer.Serialize(Escapes) + "}]";
 
-        Assert.Equal(Escapes, JsonSerializer.Deserialize<EnqueueItem[]>(written)![0].ItemJson);
-        Assert.Equal(Escapes, JsonSerializer.Deserialize<EnqueueItem[]>(old)![0].ItemJson);
+        Assert.Equal(Escapes, JsonSerializer.Deserialize<EnqueueItem[]>(written)![0].Payload);
+        Assert.Equal(Escapes, JsonSerializer.Deserialize<EnqueueItem[]>(old)![0].Payload);
     }
 
     [Theory]
@@ -43,10 +43,10 @@ public class TransportBoundsTests
     [InlineData(typeof(DequeueLockedItem))]
     [InlineData(typeof(QueueSegmentItem))]
     [InlineData(typeof(LockState))]
-    public void EveryTypeCarryingItemJson_UsesTheConverter(Type type)
+    public void EveryTypeCarryingPayload_UsesTheConverter(Type type)
     {
-        var attribute = type.GetProperty("ItemJson")!.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonConverterAttribute), false);
-        Assert.Equal(typeof(ItemJsonConverter), ((System.Text.Json.Serialization.JsonConverterAttribute)Assert.Single(attribute)).ConverterType);
+        var attribute = type.GetProperty("Payload")!.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonConverterAttribute), false);
+        Assert.Equal(typeof(PayloadConverter), ((System.Text.Json.Serialization.JsonConverterAttribute)Assert.Single(attribute)).ConverterType);
     }
 
     [Theory]
@@ -54,13 +54,13 @@ public class TransportBoundsTests
     [InlineData("\"<é>\"", 8)]      // each quote escaped to two bytes
     [InlineData("\"😀\"", 16)]      // always written as a surrogate pair of escapes
     public void StoredSize_IsTheEscapedSize(string json, int expected) =>
-        Assert.Equal(expected, ItemJsonConverter.StoredSize(json));
+        Assert.Equal(expected, PayloadConverter.StoredSize(json));
 
     /// <summary>The gateway receives this through its sidecar, so an item sent twice halves the largest one it can hold.</summary>
     [Fact]
     public void ALockedDequeueResponse_HoldsEachItemOnce()
     {
-        var response = new DequeueLockedResponse { Items = [new DequeueLockedItem { ItemJson = "\"needle\"", Priority = 1, LockId = "l", LockExpiresAt = 1 }] };
+        var response = new DequeueLockedResponse { Items = [new DequeueLockedItem { Payload = "\"needle\"", Priority = 1, LockId = "l", LockExpiresAt = 1 }] };
 
         var json = System.Text.Json.JsonSerializer.Serialize(response);
 

@@ -12,7 +12,7 @@ public class SizeRejectionTests
 {
     private const int MiB = 1024 * 1024;
     private static PayloadStoreConfig Config(int inline = 65536, long body = 16 * MiB) => new() { InlineMaxBytes = inline, DaprMaxBodyBytes = body };
-    private static EnqueueItem Item(int bytes) => new() { ItemJson = new string('1', bytes) };
+    private static EnqueueItem Item(int bytes) => new() { Payload = new string('1', bytes) };
     private static List<EnqueueItem> Items(int count, int bytes) => Enumerable.Range(0, count).Select(_ => Item(bytes)).ToList();
 
     [Fact]
@@ -24,7 +24,7 @@ public class SizeRejectionTests
 
     [Fact]
     public void Escaping_Counts() =>
-        Assert.NotNull(SaveLimit.CheckRequest(Config(0), [new EnqueueItem { ItemJson = "[" + string.Join(",", Enumerable.Repeat("\"\"", 3_500_000)) + "]" }]));
+        Assert.NotNull(SaveLimit.CheckRequest(Config(0), [new EnqueueItem { Payload = "[" + string.Join(",", Enumerable.Repeat("\"\"", 3_500_000)) + "]" }]));
 
     [Fact]
     public void TooLarge_SaysTheSizesAndHowToRaiseTheLimit()
@@ -56,7 +56,7 @@ public class SizeRejectionTests
     [Fact]
     public void ALargeTail_IsReportedSeparately()
     {
-        var message = SaveLimit.CheckAppend(Config(0), Items(5, MiB), Items(1, 12 * MiB).Select(i => i.ItemJson))!;
+        var message = SaveLimit.CheckAppend(Config(0), Items(5, MiB), Items(1, 12 * MiB).Select(i => i.Payload))!;
 
         Assert.Contains("12.0 MiB", message);
         Assert.Contains("once consumers have taken", message);

@@ -51,7 +51,7 @@ public class TransportLimitTests(DaprTestFixture fixture)
         Assert.Equal(4 * OneMiB - 11, Assert.Single(items).GetProperty("data").GetString()!.Length);
     }
 
-    // ItemJson crosses the sidecar as a JSON string, so its escaped size is what counts. This is just
+    // Payload crosses the sidecar as a JSON string, so its escaped size is what counts. This is just
     // under the 64 KiB inline limit, leaving room for the item's own quotes to be escaped.
     private const int InlineItem = 65_000;
 

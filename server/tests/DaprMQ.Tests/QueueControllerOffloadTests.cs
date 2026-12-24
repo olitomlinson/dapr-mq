@@ -26,7 +26,7 @@ public partial class QueueControllerOffloadTests
         // Offload every item: item i gets BlobA for i = 0, BlobB otherwise.
         _payloads.Setup(p => p.OffloadAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<EnqueueItem>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, IReadOnlyList<EnqueueItem> items, CancellationToken _) =>
-                items.Select((item, i) => item with { ItemJson = string.Empty, Blob = i == 0 ? BlobA : BlobB }).ToList());
+                items.Select((item, i) => item with { Payload = string.Empty, Blob = i == 0 ? BlobA : BlobB }).ToList());
         _payloads.Setup(p => p.DeleteAsync(It.IsAny<IEnumerable<BlobRef?>>()))
             .Callback((IEnumerable<BlobRef?> blobs) => _deleted.AddRange(blobs))
             .Returns(Task.CompletedTask);

@@ -287,7 +287,7 @@ public class DaprMQGrpcServiceConsumeSessionTests
                     {
                         Items = new List<ActorModels.DequeueLockedItem>
                         {
-                            new() { ItemJson = "{\"a\":1}", Priority = 1, LockId = "lock-1", LockExpiresAt = 999 }
+                            new() { Payload = "{\"a\":1}", Priority = 1, LockId = "lock-1", LockExpiresAt = 999 }
                         }
                     };
                 }
@@ -356,7 +356,7 @@ public class DaprMQGrpcServiceConsumeSessionTests
                 {
                     Items = new List<ActorModels.DequeueLockedItem>
                     {
-                        new() { ItemJson = "{\"a\":1}", Priority = 1, LockId = "lock-1", LockExpiresAt = 999 }
+                        new() { Payload = "{\"a\":1}", Priority = 1, LockId = "lock-1", LockExpiresAt = 999 }
                     }
                 }
                 : new ActorModels.DequeueLockedResponse { IsEmpty = true });
@@ -550,7 +550,7 @@ public class DaprMQGrpcServiceConsumeSessionTests
                 {
                     Items = new List<ActorModels.DequeueLockedItem>
                     {
-                        new() { ItemJson = "{}", Priority = 1, LockId = $"lock-{dequeueCallCount}", LockExpiresAt = 999 }
+                        new() { Payload = "{}", Priority = 1, LockId = $"lock-{dequeueCallCount}", LockExpiresAt = 999 }
                     }
                 };
             });
@@ -661,7 +661,7 @@ public class DaprMQGrpcServiceConsumeSessionTests
                 It.IsAny<ActorId>(), "DequeueLocked", It.IsAny<ActorModels.DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new ActorModels.DequeueLockedResponse
             {
-                Items = [new() { ItemJson = "{}", Priority = 1, LockId = $"lock-{Interlocked.Increment(ref next)}", LockExpiresAt = 999 }]
+                Items = [new() { Payload = "{}", Priority = 1, LockId = $"lock-{Interlocked.Increment(ref next)}", LockExpiresAt = 999 }]
             });
 
         // Every ack is rejected, so the reader writes an error frame for each one.
@@ -715,7 +715,7 @@ public class DaprMQGrpcServiceConsumeSessionTests
                 1 => new ActorModels.DequeueLockedResponse { ExpiredMore = true },
                 2 => new ActorModels.DequeueLockedResponse
                 {
-                    Items = [new() { ItemJson = "{}", Priority = 1, LockId = "lock-1", LockExpiresAt = 999, ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600, OriginalExpiryTtlSeconds = 60 }]
+                    Items = [new() { Payload = "{}", Priority = 1, LockId = "lock-1", LockExpiresAt = 999, ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600, OriginalExpiryTtlSeconds = 60 }]
                 },
                 _ => new ActorModels.DequeueLockedResponse { IsEmpty = true }
             });
@@ -753,7 +753,7 @@ public class DaprMQGrpcServiceConsumeSessionTests
             .ReturnsAsync(() => Interlocked.Increment(ref call) switch
             {
                 1 => new ActorModels.DequeueLockedResponse { ErrorCode = "UNAVAILABLE" },
-                2 => new ActorModels.DequeueLockedResponse { Items = [new() { ItemJson = "{}", Priority = 1, LockId = "lock-1", LockExpiresAt = 999 }] },
+                2 => new ActorModels.DequeueLockedResponse { Items = [new() { Payload = "{}", Priority = 1, LockId = "lock-1", LockExpiresAt = 999 }] },
                 _ => new ActorModels.DequeueLockedResponse { IsEmpty = true }
             });
 
@@ -798,7 +798,7 @@ public class DaprMQGrpcServiceConsumeSessionTests
                         return new ActorModels.DequeueLockedResponse
                         {
                             Items = Enumerable.Range(1, firstBatchSize)
-                                .Select(n => new ActorModels.DequeueLockedItem { ItemJson = "{}", Priority = 1, LockId = $"lock-{n}", LockExpiresAt = 999 })
+                                .Select(n => new ActorModels.DequeueLockedItem { Payload = "{}", Priority = 1, LockId = $"lock-{n}", LockExpiresAt = 999 })
                                 .ToList()
                         };
                     }

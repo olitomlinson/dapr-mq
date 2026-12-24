@@ -146,7 +146,7 @@ public partial class QueueController : ControllerBase
 
             var actorItems = request.Items.Select(apiItem => _expiryStamper.Stamp(new EnqueueItem
             {
-                ItemJson = apiItem.Item.GetRawText(),
+                Payload = apiItem.Item.GetRawText(),
                 Priority = apiItem.Priority,
                 IdempotencyKey = apiItem.IdempotencyKey,
                 ApplicationProperties = apiItem.ApplicationProperties is { Count: > 0 } props ? props : null
@@ -329,7 +329,7 @@ public partial class QueueController : ControllerBase
                 var apiItems = new List<ApiDequeueLockedItem>();
                 foreach (var item in result.Items)
                 {
-                    var payload = await _payloads.DeliverAsync(queueId, item.ItemJson, item.Blob, cancellationToken);
+                    var payload = await _payloads.DeliverAsync(queueId, item.Payload, item.Blob, cancellationToken);
                     apiItems.Add(new ApiDequeueLockedItem(
                         ToItemElement(payload),
                         item.Priority,
@@ -360,7 +360,7 @@ public partial class QueueController : ControllerBase
                 var apiItems = new List<ApiDequeueItem>();
                 foreach (var item in result.Items)
                 {
-                    var payload = await _payloads.DeliverAsync(queueId, item.ItemJson, item.Blob, cancellationToken);
+                    var payload = await _payloads.DeliverAsync(queueId, item.Payload, item.Blob, cancellationToken);
                     apiItems.Add(new ApiDequeueItem(
                         ToItemElement(payload),
                         item.Priority,

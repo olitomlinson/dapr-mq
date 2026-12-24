@@ -17,7 +17,7 @@ public partial class QueueControllerOffloadTests
     {
         BlobContains(BlobA, "{\"big\":true}");
         _invoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<DequeueRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { ItemJson = string.Empty, Priority = 1, Blob = BlobA }] });
+            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { Payload = string.Empty, Priority = 1, Blob = BlobA }] });
 
         var result = Assert.IsType<OkObjectResult>(await Controller().Dequeue("q", require_ack: false));
 
@@ -32,7 +32,7 @@ public partial class QueueControllerOffloadTests
         _invoker.Setup(i => i.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DequeueLockedResponse
             {
-                Items = [new DequeueLockedItem { ItemJson = string.Empty, Priority = 1, Blob = BlobA, LockId = "l1", LockExpiresAt = 1 }]
+                Items = [new DequeueLockedItem { Payload = string.Empty, Priority = 1, Blob = BlobA, LockId = "l1", LockExpiresAt = 1 }]
             });
 
         var result = Assert.IsType<OkObjectResult>(await Controller().Dequeue("q", require_ack: true));
@@ -47,7 +47,7 @@ public partial class QueueControllerOffloadTests
         _payloads.Setup(p => p.DeliverAsync(It.IsAny<string>(), It.IsAny<string>(), BlobA, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new ObjectNotFoundException(BlobA.Key));
         _invoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<DequeueRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { ItemJson = string.Empty, Priority = 1, Blob = BlobA }] });
+            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { Payload = string.Empty, Priority = 1, Blob = BlobA }] });
 
         var result = await Controller().Dequeue("q", require_ack: false);
 
@@ -60,7 +60,7 @@ public partial class QueueControllerOffloadTests
         _payloads.Setup(p => p.DeliverAsync("q", It.IsAny<string>(), BlobA, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DeliveredPayload(null, "token-a", 5_000_000, "application/json"));
         _invoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<DequeueRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { ItemJson = string.Empty, Priority = 1, Blob = BlobA }] });
+            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { Payload = string.Empty, Priority = 1, Blob = BlobA }] });
 
         var result = Assert.IsType<OkObjectResult>(await Controller().Dequeue("q", require_ack: false));
 
@@ -79,7 +79,7 @@ public partial class QueueControllerOffloadTests
         _invoker.Setup(i => i.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DequeueLockedResponse
             {
-                Items = [new DequeueLockedItem { ItemJson = string.Empty, Priority = 1, Blob = BlobA, LockId = "l1", LockExpiresAt = 1 }]
+                Items = [new DequeueLockedItem { Payload = string.Empty, Priority = 1, Blob = BlobA, LockId = "l1", LockExpiresAt = 1 }]
             });
 
         var result = Assert.IsType<OkObjectResult>(await Controller().Dequeue("q", require_ack: true));

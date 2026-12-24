@@ -647,7 +647,7 @@ public class TopicActor : Actor, ITopicActor, IRemindable
                 if (isMember)
                 {
                     // The sidecar refuses a call over its body limit, on every retry. An item over the cap goes alone.
-                    int size = PayloadStoreConfig.InlineSize(topicItem.Item.ItemJson, topicItem.Item.ApplicationProperties);
+                    int size = PayloadStoreConfig.InlineSize(topicItem.Item.Payload, topicItem.Item.ApplicationProperties);
                     if (batch.Count > 0 && inlineBytes + size > _payloadConfig.TurnInlineMaxBytes)
                     {
                         break;

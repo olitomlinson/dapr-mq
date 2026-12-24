@@ -20,8 +20,8 @@ public record EnqueueItem
     /// <summary>
     /// The item to enqueue (as JSON string).
     /// </summary>
-    [JsonConverter(typeof(ItemJsonConverter))]
-    public string ItemJson { get; init; } = string.Empty;
+    [JsonConverter(typeof(PayloadConverter))]
+    public string Payload { get; init; } = string.Empty;
 
     /// <summary>
     /// Priority level (0 = highest priority, default: 1).
@@ -58,13 +58,13 @@ public record EnqueueItem
     public int? OriginalExpiryTtlSeconds { get; init; }
 
     /// <summary>
-    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// Where the payload is stored when it was too big to keep inline; Payload is then empty. Set only
     /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
     /// </summary>
     public BlobRef? Blob { get; init; }
 
     /// <summary>
-    /// String key/value pairs the producer set, stored and delivered with the item. Like ItemJson they belong to the
+    /// String key/value pairs the producer set, stored and delivered with the item. Like Payload they belong to the
     /// producer: DaprMQ never reads or sets a key. Null when there are none. Keys are case-insensitive.
     /// </summary>
     public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
@@ -300,8 +300,8 @@ public record DequeueItem
     /// <summary>
     /// The item (as JSON string).
     /// </summary>
-    [JsonConverter(typeof(ItemJsonConverter))]
-    public required string ItemJson { get; init; }
+    [JsonConverter(typeof(PayloadConverter))]
+    public required string Payload { get; init; }
 
     /// <summary>
     /// Priority of the item.
@@ -309,7 +309,7 @@ public record DequeueItem
     public required int Priority { get; init; }
 
     /// <summary>
-    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// Where the payload is stored when it was too big to keep inline; Payload is then empty. Set only
     /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
     /// </summary>
     public BlobRef? Blob { get; init; }
@@ -386,8 +386,8 @@ public record DequeueLockedItem
     /// <summary>
     /// The item (as JSON string).
     /// </summary>
-    [JsonConverter(typeof(ItemJsonConverter))]
-    public required string ItemJson { get; init; }
+    [JsonConverter(typeof(PayloadConverter))]
+    public required string Payload { get; init; }
 
     /// <summary>
     /// Priority of the item.
@@ -405,7 +405,7 @@ public record DequeueLockedItem
     public required double LockExpiresAt { get; init; }
 
     /// <summary>
-    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// Where the payload is stored when it was too big to keep inline; Payload is then empty. Set only
     /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
     /// </summary>
     public BlobRef? Blob { get; init; }
@@ -480,10 +480,10 @@ public record DequeueLockedResponse
 
     // Legacy properties for backward compatibility (deprecated). Not serialized: they would send the first item twice.
     /// <summary>
-    /// [DEPRECATED] Use Items[0].ItemJson. The dequeued item (as JSON string), or null if queue is empty or locked.
+    /// [DEPRECATED] Use Items[0].Payload. The dequeued item (as JSON string), or null if queue is empty or locked.
     /// </summary>
     [JsonIgnore]
-    public string? ItemJson => Items.Count > 0 ? Items[0].ItemJson : null;
+    public string? Payload => Items.Count > 0 ? Items[0].Payload : null;
 
     /// <summary>
     /// [DEPRECATED] Use Items[0].Priority. Priority of the dequeued item (null if no item was dequeued).

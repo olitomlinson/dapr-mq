@@ -20,7 +20,7 @@ public class DaprMQGrpcServiceApplicationPropertiesTests
 
     private static G.EnqueueRequest EnqueueRequest(IDictionary<string, string> props)
     {
-        var item = new G.EnqueueItem { ItemJson = "{}", Priority = 1 };
+        var item = new G.EnqueueItem { Payload = "{}", Priority = 1 };
         item.ApplicationProperties.Add(props);
         return new G.EnqueueRequest { QueueId = "q", Items = { item } };
     }
@@ -70,7 +70,7 @@ public class DaprMQGrpcServiceApplicationPropertiesTests
                 It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActorModels.DequeueResponse
             {
-                Items = [new() { ItemJson = "{}", Priority = 1, ApplicationProperties = Props }, new() { ItemJson = "{}", Priority = 1 }]
+                Items = [new() { Payload = "{}", Priority = 1, ApplicationProperties = Props }, new() { Payload = "{}", Priority = 1 }]
             });
 
         var response = await Service().Dequeue(new G.DequeueRequest { QueueId = "q", Count = 2 }, _context);
@@ -87,7 +87,7 @@ public class DaprMQGrpcServiceApplicationPropertiesTests
                 It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActorModels.DequeueLockedResponse
             {
-                Items = [new() { ItemJson = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1, ApplicationProperties = Props }]
+                Items = [new() { Payload = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1, ApplicationProperties = Props }]
             });
 
         var response = await Service().DequeueLocked(new G.DequeueLockedRequest { QueueId = "q", Count = 1, TtlSeconds = 30 }, _context);
@@ -104,8 +104,8 @@ public class DaprMQGrpcServiceApplicationPropertiesTests
             {
                 Items =
                 [
-                    new() { ItemJson = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1 },
-                    new() { ItemJson = "{}", Priority = 1, LockId = "l2", LockExpiresAt = 1, DeliveryCount = 2 }
+                    new() { Payload = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1 },
+                    new() { Payload = "{}", Priority = 1, LockId = "l2", LockExpiresAt = 1, DeliveryCount = 2 }
                 ]
             });
 

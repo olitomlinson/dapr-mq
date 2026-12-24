@@ -81,7 +81,7 @@ public class HttpSinkActorExpiryTests
                 [
                     new DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":1}", Priority = 1, LockId = "lock-1", LockExpiresAt = 1_800_000_030,
+                        Payload = "{\"id\":1}", Priority = 1, LockId = "lock-1", LockExpiresAt = 1_800_000_030,
                         ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600, OriginalExpiryTtlSeconds = 60
                     }
                 ]

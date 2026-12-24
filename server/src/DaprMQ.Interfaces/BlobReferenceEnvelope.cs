@@ -4,8 +4,8 @@ using System.Text.Json.Serialization;
 namespace DaprMQ.Interfaces;
 
 /// <summary>
-/// Sentinel JSON envelope used in place of ItemJson when an enqueued item's payload has been
-/// offloaded to an external object store. QueueActor never parses ordinary ItemJson content -
+/// Sentinel JSON envelope used in place of Payload when an enqueued item's payload has been
+/// offloaded to an external object store. QueueActor never parses ordinary Payload content -
 /// this is the one exception, used only to detect the offload marker.
 /// </summary>
 public record BlobReferenceEnvelope

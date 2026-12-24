@@ -110,7 +110,7 @@ public partial class QueueControllerOffloadTests
                 It.Is<DequeueLockedRequest>(r => r.Count == 1), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DequeueLockedResponse
             {
-                Items = [new DequeueLockedItem { ItemJson = string.Empty, Priority = 2, Blob = blob, LockId = "l1", LockExpiresAt = 1234.5, DeliveryCount = 1 }]
+                Items = [new DequeueLockedItem { Payload = string.Empty, Priority = 2, Blob = blob, LockId = "l1", LockExpiresAt = 1234.5, DeliveryCount = 1 }]
             });
         var controller = StreamingController([], "application/octet-stream");
 
@@ -129,7 +129,7 @@ public partial class QueueControllerOffloadTests
     {
         _invoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(),
                 It.Is<DequeueRequest>(r => r.Count == 1), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { ItemJson = "{\"n\":7}", Priority = 1 }] });
+            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { Payload = "{\"n\":7}", Priority = 1 }] });
         var controller = StreamingController([], "application/octet-stream");
 
         var result = Assert.IsType<ContentResult>(await controller.DequeueStream("q"));

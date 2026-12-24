@@ -75,7 +75,7 @@ public partial class ScheduleActorTests
 
     private static ScheduleItem Item(string json, double? deliverAt, int priority = 1, string? key = null, string? itemJson = null) => new()
     {
-        Item = new EnqueueItem { ItemJson = itemJson ?? $"\"{json}\"", Priority = priority, IdempotencyKey = key },
+        Item = new EnqueueItem { Payload = itemJson ?? $"\"{json}\"", Priority = priority, IdempotencyKey = key },
         DeliverAt = deliverAt
     };
 
@@ -92,5 +92,5 @@ public partial class ScheduleActorTests
     private List<ScheduledItem> Segment(long second, int segment) =>
         ((Queue<ScheduledItem>)_state[$"sched_{second}_seg_{segment}"]).ToList();
 
-    private List<string> Delivered => _enqueued.SelectMany(r => r.Items).Select(i => i.ItemJson.Trim('"')).ToList();
+    private List<string> Delivered => _enqueued.SelectMany(r => r.Items).Select(i => i.Payload.Trim('"')).ToList();
 }

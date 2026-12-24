@@ -187,7 +187,7 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
             var result = new List<SinkItem>(dequeueResult.Items.Count);
             foreach (var item in dequeueResult.Items)
             {
-                var payload = await _payloads.DeliverAsync(state.QueueActorId, item.ItemJson, item.Blob);
+                var payload = await _payloads.DeliverAsync(state.QueueActorId, item.Payload, item.Blob);
                 result.Add(new SinkItem(
                     payload.Json == null ? null : JsonDocument.Parse(payload.Json).RootElement,
                     item.Priority,

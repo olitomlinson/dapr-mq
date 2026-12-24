@@ -108,7 +108,7 @@ public class QueueActorExpiryTests
     }
 
     private static EnqueueItem Item(int n, double? expiryAt, int? expiryTtlSeconds = 3600) =>
-        new() { ItemJson = $"{{\"n\":{n}}}", Priority = 1, ExpiryAt = expiryAt, ExpiryTtlSeconds = expiryTtlSeconds };
+        new() { Payload = $"{{\"n\":{n}}}", Priority = 1, ExpiryAt = expiryAt, ExpiryTtlSeconds = expiryTtlSeconds };
 
     private static EnqueueItem Expired(int n) => Item(n, Now() - 10);
     private static EnqueueItem Live(int n) => Item(n, Now() + 3600);
@@ -138,7 +138,7 @@ public class QueueActorExpiryTests
             ExpiresAt = lockExpiresAt,
             Priority = 1,
             HeadSegment = 0,
-            ItemJson = "{\"n\":1}",
+            Payload = "{\"n\":1}",
             CompetingConsumerMode = true,
             DeliveryCount = deliveryCount,
             Sequence = sequence,
@@ -163,7 +163,7 @@ public class QueueActorExpiryTests
 
         var result = await h.Actor.Dequeue(new DequeueRequest());
 
-        Assert.Equal("{\"n\":3}", Assert.Single(result.Items).ItemJson);
+        Assert.Equal("{\"n\":3}", Assert.Single(result.Items).Payload);
         Assert.False(result.ExpiredMore);
         Assert.Equal(0, QueuedCount(h.State));
         h.StateManager.Verify(m => m.SaveStateAsync(It.IsAny<CancellationToken>()), Times.Once);
@@ -190,7 +190,7 @@ public class QueueActorExpiryTests
 
         var result = await h.Actor.Dequeue(new DequeueRequest { Count = 2 });
 
-        Assert.Equal(["{\"n\":1}", "{\"n\":3}"], result.Items.Select(i => i.ItemJson));
+        Assert.Equal(["{\"n\":1}", "{\"n\":3}"], result.Items.Select(i => i.Payload));
     }
 
     [Fact]
@@ -211,7 +211,7 @@ public class QueueActorExpiryTests
 
         var second = await h.Actor.Dequeue(new DequeueRequest());
 
-        Assert.Equal("{\"n\":6}", Assert.Single(second.Items).ItemJson);
+        Assert.Equal("{\"n\":6}", Assert.Single(second.Items).Payload);
         Assert.False(second.ExpiredMore);
     }
 
@@ -223,7 +223,7 @@ public class QueueActorExpiryTests
 
         var result = await h.Actor.Dequeue(new DequeueRequest { Count = 2 });
 
-        Assert.Equal("{\"n\":1}", Assert.Single(result.Items).ItemJson);
+        Assert.Equal("{\"n\":1}", Assert.Single(result.Items).Payload);
         Assert.False(result.ExpiredMore);
         Assert.Equal(1, QueuedCount(h.State));
     }
@@ -265,7 +265,7 @@ public class QueueActorExpiryTests
         var result = await h.Actor.DequeueLocked(new DequeueLockedRequest { AllowCompetingConsumers = true });
 
         var item = Assert.Single(result.Items);
-        Assert.Equal("{\"n\":2}", item.ItemJson);
+        Assert.Equal("{\"n\":2}", item.Payload);
         Assert.Equal(expiryAt, item.ExpiryAt);
         Assert.Equal(3600, item.ExpiryTtlSeconds);
         var lockState = (LockState)h.State[$"{item.LockId}-lock"];
@@ -292,7 +292,7 @@ public class QueueActorExpiryTests
 
         var second = await h.Actor.DequeueLocked(new DequeueLockedRequest { AllowCompetingConsumers = true });
 
-        Assert.Equal("{\"n\":4}", Assert.Single(second.Items).ItemJson);
+        Assert.Equal("{\"n\":4}", Assert.Single(second.Items).Payload);
     }
 
     [Fact]
@@ -425,12 +425,12 @@ public class QueueActorExpiryTests
         h.State["lockexpired-lock"] = new LockState
         {
             LockId = "lockexpired", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
-            ItemJson = "{\"n\":1}", CompetingConsumerMode = false, Sequence = 0, ExpiryAt = Now() - 10, ExpiryTtlSeconds = 3600
+            Payload = "{\"n\":1}", CompetingConsumerMode = false, Sequence = 0, ExpiryAt = Now() - 10, ExpiryTtlSeconds = 3600
         };
         h.State["lockalivexx-lock"] = new LockState
         {
             LockId = "lockalivexx", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
-            ItemJson = "{\"n\":2}", CompetingConsumerMode = false, Sequence = 1, ExpiryAt = Now() + 3600, ExpiryTtlSeconds = 3600
+            Payload = "{\"n\":2}", CompetingConsumerMode = false, Sequence = 1, ExpiryAt = Now() + 3600, ExpiryTtlSeconds = 3600
         };
         h.State["locks_session"] = new List<string> { "lockexpired", "lockalivexx" };
         var metadata = (ActorMetadata)h.State["metadata"];
@@ -589,7 +589,7 @@ public class QueueActorExpiryTests
         h.State["lockalivexx-lock"] = new LockState
         {
             LockId = "lockalivexx", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
-            ItemJson = "{\"n\":1}", CompetingConsumerMode = false, ExpiryAt = Now() + 3600, ExpiryTtlSeconds = 3600
+            Payload = "{\"n\":1}", CompetingConsumerMode = false, ExpiryAt = Now() + 3600, ExpiryTtlSeconds = 3600
         };
         h.State["locks_session"] = new List<string> { "lockalivexx" };
         var metadata = (ActorMetadata)h.State["metadata"];
@@ -631,9 +631,9 @@ public class QueueActorExpiryTests
 
         var result = await h.Actor.Dequeue(new DequeueRequest());
 
-        Assert.Equal("{\"n\":3}", Assert.Single(result.Items).ItemJson);
+        Assert.Equal("{\"n\":3}", Assert.Single(result.Items).Payload);
         var request = Assert.Single(captured);
-        Assert.Equal(["{\"n\":1}", "{\"n\":2}"], request.Items.Select(i => i.ItemJson));
+        Assert.Equal(["{\"n\":1}", "{\"n\":2}"], request.Items.Select(i => i.Payload));
         AssertDeadLetterExpiry(request.Items[0], originalExpiryTtlSeconds: 3600);
         Assert.Equal(["dead-letter", "save"], events);
     }
@@ -647,8 +647,8 @@ public class QueueActorExpiryTests
 
         var result = await h.Actor.DequeueLocked(new DequeueLockedRequest { AllowCompetingConsumers = true });
 
-        Assert.Equal("{\"n\":2}", Assert.Single(result.Items).ItemJson);
-        Assert.Equal("{\"n\":1}", Assert.Single(Assert.Single(captured).Items).ItemJson);
+        Assert.Equal("{\"n\":2}", Assert.Single(result.Items).Payload);
+        Assert.Equal("{\"n\":1}", Assert.Single(Assert.Single(captured).Items).Payload);
     }
 
     [Fact]
@@ -736,12 +736,12 @@ public class QueueActorExpiryTests
         h.State["lockexpired-lock"] = new LockState
         {
             LockId = "lockexpired", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
-            ItemJson = "{\"n\":1}", CompetingConsumerMode = false, Sequence = 0, ExpiryAt = Now() - 10, ExpiryTtlSeconds = 3600
+            Payload = "{\"n\":1}", CompetingConsumerMode = false, Sequence = 0, ExpiryAt = Now() - 10, ExpiryTtlSeconds = 3600
         };
         h.State["lockalivexx-lock"] = new LockState
         {
             LockId = "lockalivexx", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
-            ItemJson = "{\"n\":2}", CompetingConsumerMode = false, Sequence = 1, ExpiryAt = Now() + 3600, ExpiryTtlSeconds = 3600
+            Payload = "{\"n\":2}", CompetingConsumerMode = false, Sequence = 1, ExpiryAt = Now() + 3600, ExpiryTtlSeconds = 3600
         };
         h.State["locks_session"] = new List<string> { "lockexpired", "lockalivexx" };
         var metadata = (ActorMetadata)h.State["metadata"];
@@ -749,7 +749,7 @@ public class QueueActorExpiryTests
 
         await h.Actor.SetSessionLease(new SetSessionLeaseRequest { LeaseId = "lease2", ExpiresAt = Now() + 60 });
 
-        Assert.Equal("{\"n\":1}", Assert.Single(Assert.Single(captured).Items).ItemJson);
+        Assert.Equal("{\"n\":1}", Assert.Single(Assert.Single(captured).Items).Payload);
         Assert.False(h.State.ContainsKey("lockexpired-lock"));
         Assert.False(h.State.ContainsKey("locks_session"));
         Assert.Equal(0, LockCount(h.State));

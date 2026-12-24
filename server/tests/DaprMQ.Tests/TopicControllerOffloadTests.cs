@@ -31,7 +31,7 @@ public partial class TopicControllerOffloadTests
         _payloads.Setup(p => p.OffloadSharedAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<EnqueueItem>>(), It.IsAny<CancellationToken>()))
             .Callback((string prefix, IReadOnlyList<EnqueueItem> _, CancellationToken _) => _prefix = prefix)
             .ReturnsAsync((string _, IReadOnlyList<EnqueueItem> items, CancellationToken _) =>
-                items.Select(item => item with { ItemJson = string.Empty, Blob = Shared }).ToList());
+                items.Select(item => item with { Payload = string.Empty, Blob = Shared }).ToList());
         _payloads.Setup(p => p.DeleteAsync(It.IsAny<IEnumerable<BlobRef?>>()))
             .Callback((IEnumerable<BlobRef?> blobs) => _deleted.AddRange(blobs))
             .Returns(Task.CompletedTask);

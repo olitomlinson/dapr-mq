@@ -371,7 +371,7 @@ public class AdminReadService : IAdminReadService
 
     /// <summary>
     /// Downloads an offloaded payload, up to MaxPayloadBytes. Only the server-owned Blob says an item is
-    /// offloaded: ItemJson is producer-controlled, so it is never parsed for a reference. NotFound for an
+    /// offloaded: Payload is producer-controlled, so it is never parsed for a reference. NotFound for an
     /// inline item or a missing blob.
     /// </summary>
     private async Task<AdminReadResult<AdminPayload>> ReadPayloadAsync(BlobRef? blob, CancellationToken cancellationToken)
@@ -406,7 +406,7 @@ public class AdminReadService : IAdminReadService
 
     private static AdminMessage ToMessage(MessageLocation location, int priority, QueueSegmentItem item, int maxChars)
     {
-        var (text, truncated) = Cap(item.ItemJson, maxChars);
+        var (text, truncated) = Cap(item.Payload, maxChars);
         return new AdminMessage
         {
             Location = location.ToString(),
@@ -416,7 +416,7 @@ public class AdminReadService : IAdminReadService
             ExpiryAt = item.ExpiryAt,
             ExpiryTtlSeconds = item.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = item.OriginalExpiryTtlSeconds,
-            SizeBytes = item.Blob?.Size ?? Encoding.UTF8.GetByteCount(item.ItemJson),
+            SizeBytes = item.Blob?.Size ?? Encoding.UTF8.GetByteCount(item.Payload),
             Text = text,
             TextTruncated = truncated,
             IsBlobReference = item.Blob != null,
@@ -427,7 +427,7 @@ public class AdminReadService : IAdminReadService
 
     private static AdminLock ToLock(LockState lockState, int maxChars)
     {
-        var (text, truncated) = Cap(lockState.ItemJson, maxChars);
+        var (text, truncated) = Cap(lockState.Payload, maxChars);
         return new AdminLock
         {
             LockId = lockState.LockId,
@@ -440,7 +440,7 @@ public class AdminReadService : IAdminReadService
             ExpiryTtlSeconds = lockState.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = lockState.OriginalExpiryTtlSeconds,
             CompetingConsumerMode = lockState.CompetingConsumerMode,
-            SizeBytes = lockState.Blob?.Size ?? Encoding.UTF8.GetByteCount(lockState.ItemJson),
+            SizeBytes = lockState.Blob?.Size ?? Encoding.UTF8.GetByteCount(lockState.Payload),
             Text = text,
             TextTruncated = truncated,
             IsBlobReference = lockState.Blob != null,

@@ -7,7 +7,7 @@ namespace DaprMQ.Interfaces;
 /// <summary>Storage rule of large-payload-offload.md: JSON over InlineMaxBytes goes to the Binary Store.</summary>
 public partial class PayloadStoreConfig
 {
-    /// <summary>Largest JSON kept inline, in bytes as stored (ItemJsonConverter.StoredSize). 0 turns offload off.</summary>
+    /// <summary>Largest JSON kept inline, in bytes as stored (PayloadConverter.StoredSize). 0 turns offload off.</summary>
     public int InlineMaxBytes { get; init; } = 65536;
 
     /// <summary>Largest payload a buffered call returns inline; a larger one gets a claim token.</summary>
@@ -52,7 +52,7 @@ public partial class PayloadStoreConfig
     public const long SdkReceiveMaxBytes = 16L * 1024 * 1024;
 
     /// <summary>An item's bytes against TurnInlineMaxBytes. An offloaded item's are not in the actor.</summary>
-    public static int InlineSize(string itemJson) => itemJson.Length == 0 ? 0 : ItemJsonConverter.StoredSize(itemJson);
+    public static int InlineSize(string itemJson) => itemJson.Length == 0 ? 0 : PayloadConverter.StoredSize(itemJson);
 
     /// <summary>The quotes around a property's key and value, its colon and its comma.</summary>
     public const int PropertyOverheadBytes = 6;
@@ -145,8 +145,8 @@ public record DeliveredPayload(string? Json, string? ObjectClaimToken = null, lo
 
 public enum ClaimStatus { Ok, Invalid, Expired, NotFound }
 
-/// <summary>A streamed payload as stored: inline JSON, or a Blob with ItemJson empty.</summary>
-public record StoredPayload(string ItemJson, BlobRef? Blob);
+/// <summary>A streamed payload as stored: inline JSON, or a Blob with Payload empty.</summary>
+public record StoredPayload(string Payload, BlobRef? Blob);
 
 /// <summary>A claim token redeemed: on Ok, the payload's content (the caller disposes it), type and size.</summary>
 public record ClaimedObject(ClaimStatus Status, Stream? Content = null, string? ContentType = null, long? Size = null);
@@ -245,7 +245,7 @@ public partial class PayloadStore(
         }
 
         var large = Enumerable.Range(0, result.Count)
-            .Where(i => result[i].Blob == null && ItemJsonConverter.StoredSize(result[i].ItemJson) > config.InlineMaxBytes)
+            .Where(i => result[i].Blob == null && PayloadConverter.StoredSize(result[i].Payload) > config.InlineMaxBytes)
             .ToList();
         if (large.Count == 0)
         {
@@ -265,7 +265,7 @@ public partial class PayloadStore(
                     var key = $"{prefix}/{objectId}";
                     // Scheduled first: a blob that exists always has a deletion coming.
                     await BlobReaping.ScheduleDeletionAsync(reaper, key, BlobReaping.DelayUntilExpiryGrace(item.ExpiryAt, time));
-                    var bytes = Encoding.UTF8.GetBytes(item.ItemJson);
+                    var bytes = Encoding.UTF8.GetBytes(item.Payload);
                     using var content = new MemoryStream(bytes);
                     var stored = await objectStore.UploadAsync(prefix, objectId, content, JsonContentType, ct);
                     uploaded[i] = new BlobRef(stored, bytes.Length, JsonContentType, shared);
@@ -279,7 +279,7 @@ public partial class PayloadStore(
 
         foreach (var i in large)
         {
-            result[i] = result[i] with { ItemJson = string.Empty, Blob = uploaded[i] };
+            result[i] = result[i] with { Payload = string.Empty, Blob = uploaded[i] };
         }
         return result;
     }
@@ -319,7 +319,7 @@ public partial class PayloadStore(
             // Escaping only adds bytes, so a payload already over the limit needn't be measured.
             if (config.InlineMaxBytes > 0 && prefixLength <= config.InlineMaxBytes
                 && Encoding.UTF8.GetString(prefix, 0, prefixLength) is var json
-                && ItemJsonConverter.StoredSize(json) <= config.InlineMaxBytes)
+                && PayloadConverter.StoredSize(json) <= config.InlineMaxBytes)
             {
                 return new StoredPayload(json, null);
             }

@@ -109,7 +109,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
             var actorItems = request.Items.Select(grpcItem => _expiryStamper.Stamp(new ActorModels.EnqueueItem
             {
-                ItemJson = grpcItem.ItemJson,
+                Payload = grpcItem.Payload,
                 Priority = grpcItem.Priority,
                 IdempotencyKey = grpcItem.HasIdempotencyKey ? grpcItem.IdempotencyKey : null,
                 ApplicationProperties = ToActorProperties(grpcItem.ApplicationProperties)
@@ -347,8 +347,8 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 var dequeueSuccess = new DequeueSuccess();
                 foreach (var item in result.Items)
                 {
-                    var payload = await _payloads.DeliverAsync(request.QueueId, item.ItemJson, item.Blob, context.CancellationToken);
-                    dequeueSuccess.ItemJson.Add(payload.Json ?? string.Empty);
+                    var payload = await _payloads.DeliverAsync(request.QueueId, item.Payload, item.Blob, context.CancellationToken);
+                    dequeueSuccess.Payload.Add(new ItemPayload { Payload = payload.Json ?? string.Empty });
                     dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
                     dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
                     dequeueSuccess.ContentType.Add(payload.ContentType ?? string.Empty);
@@ -462,8 +462,8 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 var dequeueSuccess = new DequeueLockedSuccess();
                 foreach (var item in result.Items)
                 {
-                    var payload = await _payloads.DeliverAsync(request.QueueId, item.ItemJson, item.Blob, context.CancellationToken);
-                    dequeueSuccess.ItemJson.Add(payload.Json ?? string.Empty);
+                    var payload = await _payloads.DeliverAsync(request.QueueId, item.Payload, item.Blob, context.CancellationToken);
+                    dequeueSuccess.Payload.Add(new ItemPayload { Payload = payload.Json ?? string.Empty });
                     dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
                     dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
                     dequeueSuccess.ContentType.Add(payload.ContentType ?? string.Empty);
@@ -1207,11 +1207,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                         foreach (var item in dequeueResult.Items)
                         {
                             Interlocked.Increment(ref outstanding);
-                            var payload = await _payloads.DeliverAsync(start.QueueId, item.ItemJson, item.Blob, context.CancellationToken);
+                            var payload = await _payloads.DeliverAsync(start.QueueId, item.Payload, item.Blob, context.CancellationToken);
                             var delivered = new SessionDelivered
                             {
                                 LockId = item.LockId,
-                                ItemJson = payload.Json ?? string.Empty,
+                                Payload = payload.Json ?? string.Empty,
                                 ObjectClaimToken = payload.ObjectClaimToken ?? string.Empty,
                                 PayloadSize = payload.PayloadSize ?? 0,
                                 ContentType = payload.ContentType ?? string.Empty,
@@ -1588,11 +1588,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 foreach (var item in dequeueResult.Items)
                 {
                     outstanding[item.LockId] = new OutstandingLock(item.LockExpiresAt);
-                    var payload = await _payloads.DeliverAsync(start.QueueId, item.ItemJson, item.Blob, context.CancellationToken);
+                    var payload = await _payloads.DeliverAsync(start.QueueId, item.Payload, item.Blob, context.CancellationToken);
                     var delivered = new ConsumeDelivered
                     {
                         LockId = item.LockId,
-                        ItemJson = payload.Json ?? string.Empty,
+                        Payload = payload.Json ?? string.Empty,
                         ObjectClaimToken = payload.ObjectClaimToken ?? string.Empty,
                         PayloadSize = payload.PayloadSize ?? 0,
                         ContentType = payload.ContentType ?? string.Empty,

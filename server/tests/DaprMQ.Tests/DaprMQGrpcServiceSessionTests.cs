@@ -217,7 +217,7 @@ public class DaprMQGrpcServiceSessionTests
 
         var service = CreateService(queueActorInvoker: mockInvoker.Object);
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "test-queue" };
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{}", Priority = 1, SessionId = "s1" });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{}", Priority = 1, SessionId = "s1" });
 
         await service.Enqueue(request, _mockContext.Object);
 
@@ -236,7 +236,7 @@ public class DaprMQGrpcServiceSessionTests
 
         var service = CreateService(queueActorInvoker: mockInvoker.Object);
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "test-queue" };
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{}", Priority = 1 });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{}", Priority = 1 });
 
         await service.Enqueue(request, _mockContext.Object);
 
@@ -255,8 +255,8 @@ public class DaprMQGrpcServiceSessionTests
 
         var service = CreateService(queueActorInvoker: mockInvoker.Object);
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "test-queue" };
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{}", Priority = 1, SessionId = "s1" });
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{}", Priority = 1, SessionId = "s1" });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{}", Priority = 1, SessionId = "s1" });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{}", Priority = 1, SessionId = "s1" });
 
         var response = await service.Enqueue(request, _mockContext.Object);
 
@@ -272,8 +272,8 @@ public class DaprMQGrpcServiceSessionTests
         var mockInvoker = new Mock<IQueueActorInvoker>();
         var service = CreateService(queueActorInvoker: mockInvoker.Object);
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "test-queue" };
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{}", Priority = 1, SessionId = "s1" });
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{}", Priority = 1, SessionId = "s2" });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{}", Priority = 1, SessionId = "s1" });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{}", Priority = 1, SessionId = "s2" });
 
         var ex = await Assert.ThrowsAsync<RpcException>(() => service.Enqueue(request, _mockContext.Object));
 
@@ -287,8 +287,8 @@ public class DaprMQGrpcServiceSessionTests
         var mockInvoker = new Mock<IQueueActorInvoker>();
         var service = CreateService(queueActorInvoker: mockInvoker.Object);
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "test-queue" };
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{}", Priority = 1 });
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{}", Priority = 1, SessionId = "s1" });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{}", Priority = 1 });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{}", Priority = 1, SessionId = "s1" });
 
         var ex = await Assert.ThrowsAsync<RpcException>(() => service.Enqueue(request, _mockContext.Object));
 

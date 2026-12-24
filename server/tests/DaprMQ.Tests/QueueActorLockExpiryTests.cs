@@ -137,7 +137,7 @@ public class QueueActorLockExpiryTests
         {
             await actor.Enqueue(new EnqueueRequest
             {
-                Items = [new EnqueueItem { ItemJson = item, Priority = 1 }]
+                Items = [new EnqueueItem { Payload = item, Priority = 1 }]
             });
         }
     }
@@ -156,7 +156,7 @@ public class QueueActorLockExpiryTests
             ExpiresAt = expiresAt,
             Priority = priority,
             HeadSegment = 0,
-            ItemJson = itemJson,
+            Payload = itemJson,
             CompetingConsumerMode = true
         };
 
@@ -231,7 +231,7 @@ public class QueueActorLockExpiryTests
         var result = await actor.Dequeue(new DequeueRequest());
 
         Assert.Single(result.Items);
-        Assert.Contains("\"id\":\"A\"", result.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"A\"", result.Items[0].Payload);
         Assert.False(state.ContainsKey("lockaaaaaaa-lock"));
         Assert.False(state.ContainsKey(bucketKey));
 
@@ -313,10 +313,10 @@ public class QueueActorLockExpiryTests
         {
             Items =
             [
-                new EnqueueItem { ItemJson = "{\"n\":1}", Priority = 0 },
-                new EnqueueItem { ItemJson = "{\"n\":2}", Priority = 0 },
-                new EnqueueItem { ItemJson = "{\"n\":3}", Priority = 1 },
-                new EnqueueItem { ItemJson = "{\"n\":4}", Priority = 1 }
+                new EnqueueItem { Payload = "{\"n\":1}", Priority = 0 },
+                new EnqueueItem { Payload = "{\"n\":2}", Priority = 0 },
+                new EnqueueItem { Payload = "{\"n\":3}", Priority = 1 },
+                new EnqueueItem { Payload = "{\"n\":4}", Priority = 1 }
             ]
         });
 
@@ -344,7 +344,7 @@ public class QueueActorLockExpiryTests
         await actor.Enqueue(new EnqueueRequest
         {
             Items = Enumerable.Range(1, 200)
-                .Select(n => new EnqueueItem { ItemJson = $"{{\"n\":{n}}}", Priority = 1 })
+                .Select(n => new EnqueueItem { Payload = $"{{\"n\":{n}}}", Priority = 1 })
                 .ToList()
         });
 
@@ -392,7 +392,7 @@ public class QueueActorLockExpiryTests
                 continue;
             }
 
-            served.Add(int.Parse(next.Items[0].ItemJson.Split(':')[1].TrimEnd('}')));
+            served.Add(int.Parse(next.Items[0].Payload.Split(':')[1].TrimEnd('}')));
         }
 
         Assert.Equal(count, served.Count);
@@ -438,7 +438,7 @@ public class QueueActorLockExpiryTests
         var result = await actor.Dequeue(new DequeueRequest());
 
         Assert.Single(result.Items);
-        Assert.Contains("\"id\":\"A\"", result.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"A\"", result.Items[0].Payload);
     }
 
     [Fact]
@@ -906,8 +906,8 @@ public class QueueActorLockExpiryTests
         {
             Items =
             [
-                new EnqueueItem { ItemJson = "{\"id\":\"A\"}", Priority = 1, IdempotencyKey = "k1" },
-                new EnqueueItem { ItemJson = "{\"id\":\"B\"}", Priority = 1, IdempotencyKey = "k2" }
+                new EnqueueItem { Payload = "{\"id\":\"A\"}", Priority = 1, IdempotencyKey = "k1" },
+                new EnqueueItem { Payload = "{\"id\":\"B\"}", Priority = 1, IdempotencyKey = "k2" }
             ]
         });
 
@@ -928,8 +928,8 @@ public class QueueActorLockExpiryTests
         {
             Items =
             [
-                new EnqueueItem { ItemJson = "{\"id\":\"A\"}", Priority = 0 },
-                new EnqueueItem { ItemJson = "{\"id\":\"B\"}", Priority = 1 }
+                new EnqueueItem { Payload = "{\"id\":\"A\"}", Priority = 0 },
+                new EnqueueItem { Payload = "{\"id\":\"B\"}", Priority = 1 }
             ]
         });
 
@@ -1225,7 +1225,7 @@ public class QueueActorLockExpiryTests
         {
             TtlSeconds = 30, LeaseId = "lease-1", AllowCompetingConsumers = true
         });
-        Assert.Equal("{\"n\":1}", next.Items[0].ItemJson);
+        Assert.Equal("{\"n\":1}", next.Items[0].Payload);
     }
 
     [Fact]
@@ -1263,7 +1263,7 @@ public class QueueActorLockExpiryTests
         for (int i = 0; i < 3; i++)
         {
             var next = await actor.Dequeue(new DequeueRequest { LeaseId = "lease-2" });
-            served.Add(next.Items[0].ItemJson);
+            served.Add(next.Items[0].Payload);
         }
 
         Assert.Collection(served,
@@ -1344,7 +1344,7 @@ public class QueueActorLockExpiryTests
         var items = Enumerable.Range(0, 150).Select(i => $"{{\"n\":{i}}}").ToArray();
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = items.Select(i => new EnqueueItem { ItemJson = i, Priority = 1 }).ToList()
+            Items = items.Select(i => new EnqueueItem { Payload = i, Priority = 1 }).ToList()
         });
 
         await LeaseAndLockAsync(actor, "lease-1", Now() + 60, 150);
@@ -1359,7 +1359,7 @@ public class QueueActorLockExpiryTests
         for (int i = 0; i < 150; i++)
         {
             var next = await actor.Dequeue(new DequeueRequest { LeaseId = "lease-2" });
-            served.Add(next.Items[0].ItemJson);
+            served.Add(next.Items[0].Payload);
         }
 
         Assert.Equal(items, served);
@@ -1389,9 +1389,9 @@ public class QueueActorLockExpiryTests
         // A later enqueue appends after the restored item and rolls upward from there.
         await EnqueueAsync(actor, "{\"id\":\"B\"}");
         var first = await actor.Dequeue(new DequeueRequest { LeaseId = "lease-2" });
-        Assert.Contains("\"id\":\"A\"", first.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"A\"", first.Items[0].Payload);
         var second = await actor.Dequeue(new DequeueRequest { LeaseId = "lease-2" });
-        Assert.Contains("\"id\":\"B\"", second.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"B\"", second.Items[0].Payload);
     }
 
     [Theory]

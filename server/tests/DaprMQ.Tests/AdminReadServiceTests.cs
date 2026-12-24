@@ -53,7 +53,7 @@ public class AdminReadServiceTests
         _reader.State[("QueueActor", queueId, $"queue_{priority}_seg_{segment}")] = items.ToList();
 
     private static QueueSegmentItem Item(long sequence, string json = "{}", int deliveryCount = 0) =>
-        new() { Sequence = sequence, ItemJson = json, DeliveryCount = deliveryCount };
+        new() { Sequence = sequence, Payload = json, DeliveryCount = deliveryCount };
 
     private static ActorMetadata Meta(params (int Priority, int Head, int Tail, int Count)[] queues) => new()
     {
@@ -63,7 +63,7 @@ public class AdminReadServiceTests
     private void Lock(string queueId, string lockId, long sequence, string json = "{}") =>
         _reader.State[("QueueActor", queueId, $"{lockId}-lock")] = new LockState
         {
-            LockId = lockId, CreatedAt = 1, ExpiresAt = 2, Priority = 1, HeadSegment = 0, ItemJson = json,
+            LockId = lockId, CreatedAt = 1, ExpiresAt = 2, Priority = 1, HeadSegment = 0, Payload = json,
             CompetingConsumerMode = true, Sequence = sequence, DeliveryCount = 3
         };
 
@@ -242,7 +242,7 @@ public class AdminReadServiceTests
     [Fact]
     public async Task MessagePayload_ForABlobReferenceLookalike_IsNotFound()
     {
-        // A producer controls ItemJson, so it must not be able to point the console at someone else's blob.
+        // A producer controls Payload, so it must not be able to point the console at someone else's blob.
         Queue("orders", Meta((1, 0, 0, 1)));
         Segment("orders", 1, 0, Item(1, "{\"__daprmq_blob_ref__\":\"victim/ref-1\"}"));
 

@@ -43,13 +43,13 @@ public static class SaveLimit
         long overhead = (long)ItemOverheadBytes * (items.Count + held.Count) + 2L * items.Sum(i => (long)(i.IdempotencyKey?.Length ?? 0));
 
         // Most batches are far under the limit: skip measuring them exactly.
-        long chars = items.Sum(i => (long)i.ItemJson.Length + PropertyChars(i.ApplicationProperties)) + held.Sum(j => (long)j.Length);
+        long chars = items.Sum(i => (long)i.Payload.Length + PropertyChars(i.ApplicationProperties)) + held.Sum(j => (long)j.Length);
         if (chars * MaxBytesPerChar + overhead <= limit)
         {
             return null;
         }
 
-        long added = items.Sum(i => (long)PayloadStoreConfig.InlineSize(i.ItemJson, i.ApplicationProperties));
+        long added = items.Sum(i => (long)PayloadStoreConfig.InlineSize(i.Payload, i.ApplicationProperties));
         long present = held.Sum(j => (long)PayloadStoreConfig.InlineSize(j));
         if (added + present + overhead <= limit)
         {

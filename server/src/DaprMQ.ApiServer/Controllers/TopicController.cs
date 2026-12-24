@@ -59,7 +59,7 @@ public partial class TopicController : ControllerBase
             // expires at the same moment however late a subscriber is reached.
             var actorItems = request.Items.Select(apiItem => _expiryStamper.Stamp(new EnqueueItem
             {
-                ItemJson = apiItem.Item.GetRawText(),
+                Payload = apiItem.Item.GetRawText(),
                 Priority = apiItem.Priority,
                 IdempotencyKey = apiItem.IdempotencyKey,
                 ApplicationProperties = apiItem.ApplicationProperties is { Count: > 0 } props ? props : null

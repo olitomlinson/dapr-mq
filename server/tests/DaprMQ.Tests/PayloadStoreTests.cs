@@ -39,15 +39,15 @@ public class PayloadStoreTests
             new BlobReapConfig { BackstopSeconds = 30, PostDownloadSeconds = 60 }, _time, NullLogger<PayloadStore>.Instance);
 
     private static EnqueueItem Item(int bytes, double? expiryAt = 1_000_100) =>
-        new() { ItemJson = $"\"{new string('a', bytes - 2)}\"", ExpiryAt = expiryAt };
+        new() { Payload = $"\"{new string('a', bytes - 2)}\"", ExpiryAt = expiryAt };
 
     [Fact]
     public async Task Offload_AtTheLimit_StaysInline()
     {
-        var result = await Create().OffloadAsync("q", [new EnqueueItem { ItemJson = new string('1', Limit) }]);
+        var result = await Create().OffloadAsync("q", [new EnqueueItem { Payload = new string('1', Limit) }]);
 
         Assert.Null(result[0].Blob);
-        Assert.Equal(Limit, result[0].ItemJson.Length);
+        Assert.Equal(Limit, result[0].Payload.Length);
         Assert.Empty(_calls);
     }
 
@@ -60,7 +60,7 @@ public class PayloadStoreTests
         Assert.StartsWith("orders_eu_1/", blob.Key);
         Assert.Equal(Limit + 1, blob.Size);
         Assert.Equal("application/json", blob.ContentType);
-        Assert.Equal(string.Empty, result[0].ItemJson);
+        Assert.Equal(string.Empty, result[0].Payload);
         // Expiry 100s away plus the grace period, scheduled before the upload.
         Assert.Equal([$"schedule {blob.Key} {100 + BlobReaping.ExpiryGraceSeconds}", $"upload {blob.Key}"], _calls);
     }
@@ -68,7 +68,7 @@ public class PayloadStoreTests
     [Fact]
     public async Task Offload_CountsUtf8Bytes()
     {
-        var item = new EnqueueItem { ItemJson = $"\"{new string('é', 50)}\"" }; // 102 bytes, 52 chars
+        var item = new EnqueueItem { Payload = $"\"{new string('é', 50)}\"" }; // 102 bytes, 52 chars
 
         var result = await Create().OffloadAsync("q", [item]);
 
@@ -232,7 +232,7 @@ public class PayloadStoreTests
     {
         var stored = await Create().StoreStreamAsync("q", Body("{\"n\":1}"), "application/json; charset=utf-8", null);
 
-        Assert.Equal("{\"n\":1}", stored.ItemJson);
+        Assert.Equal("{\"n\":1}", stored.Payload);
         Assert.Null(stored.Blob);
         Assert.Empty(_calls);
     }
@@ -259,7 +259,7 @@ public class PayloadStoreTests
 
         var stored = await Create().StoreStreamAsync("q", Body(json), "application/json", 1_000_100);
 
-        Assert.Equal(string.Empty, stored.ItemJson);
+        Assert.Equal(string.Empty, stored.Payload);
         Assert.Equal(json.Length, stored.Blob!.Size);
         Assert.Equal("application/json", stored.Blob.ContentType);
         Assert.Equal(json, Encoding.UTF8.GetString(uploaded!));
@@ -340,7 +340,7 @@ public class PayloadStoreTests
     {
         var stored = await Create().StoreSharedStreamAsync("topic:t", Body("{\"n\":1}"), "application/json", null);
 
-        Assert.Equal("{\"n\":1}", stored.ItemJson);
+        Assert.Equal("{\"n\":1}", stored.Payload);
         Assert.Null(stored.Blob);
     }
 
@@ -350,7 +350,7 @@ public class PayloadStoreTests
         // Under the limit as sent, over it once its quotes are escaped inside the actor's state.
         var json = "[" + string.Join(",", Enumerable.Repeat("\"a\"", 24)) + "]"; // 97 bytes
 
-        Assert.NotNull((await Create().OffloadAsync("q", [new EnqueueItem { ItemJson = json }]))[0].Blob);
+        Assert.NotNull((await Create().OffloadAsync("q", [new EnqueueItem { Payload = json }]))[0].Blob);
         Assert.NotNull((await Create().StoreStreamAsync("q", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), "application/json", null)).Blob);
     }
 }

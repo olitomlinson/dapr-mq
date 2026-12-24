@@ -221,7 +221,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         {
             enqueueRequest.Items.Add(new EnqueueItem
             {
-                ItemJson = $"{{\"id\":{i}}}",
+                Payload = $"{{\"id\":{i}}}",
                 Priority = 1
             });
         }
@@ -236,13 +236,13 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Assert
         Assert.Equal(DequeueResponse.ResultOneofCase.Success, dequeueResponse.ResultCase);
-        Assert.Equal(10, dequeueResponse.Success.ItemJson.Count);
+        Assert.Equal(10, dequeueResponse.Success.Payload.Count);
         Assert.Equal(10, dequeueResponse.Success.Priority.Count);
 
         // Verify FIFO order
         for (int i = 0; i < 10; i++)
         {
-            Assert.Contains($"\"id\":{i}", dequeueResponse.Success.ItemJson[i]);
+            Assert.Contains($"\"id\":{i}", dequeueResponse.Success.Payload[i].Payload);
         }
     }
 
@@ -258,7 +258,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         {
             enqueueRequest.Items.Add(new EnqueueItem
             {
-                ItemJson = $"{{\"id\":{i}}}",
+                Payload = $"{{\"id\":{i}}}",
                 Priority = 1
             });
         }
@@ -274,7 +274,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Assert
         Assert.Equal(DequeueLockedResponse.ResultOneofCase.Success, dequeueResponse.ResultCase);
-        Assert.Equal(5, dequeueResponse.Success.ItemJson.Count);
+        Assert.Equal(5, dequeueResponse.Success.Payload.Count);
         Assert.Equal(5, dequeueResponse.Success.LockId.Count);
         Assert.Equal(5, dequeueResponse.Success.LockExpiresAt.Count);
 
