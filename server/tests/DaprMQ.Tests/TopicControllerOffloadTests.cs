@@ -17,7 +17,7 @@ namespace DaprMQ.Tests;
 /// </summary>
 public partial class TopicControllerOffloadTests
 {
-    private static readonly BlobRef Shared = new("topic_t/a", 100_000, "application/json", Shared: true);
+    private static readonly BlobRef Shared = new("topic_t/a", 100_000, IsText: true, Shared: true);
     private readonly Mock<ITopicActorInvoker> _topic = new();
     private readonly Mock<IScheduleActorInvoker> _schedule = new();
     private readonly Mock<IPayloadStore> _payloads = new();
@@ -51,7 +51,7 @@ public partial class TopicControllerOffloadTests
             .ThrowsAsync(new ActorCallException(outcome, new Exception("boom")));
 
     private static ApiPublishRequest OneItem(DateTimeOffset? deliverAt = null) =>
-        new([new ApiEnqueueItem(JsonDocument.Parse("{\"n\":1}").RootElement, DeliverAt: deliverAt)]);
+        new([new ApiEnqueueItem(JsonDocument.Parse("{\"n\":1}").RootElement.GetRawText(), DeliverAt: deliverAt)]);
 
     private static int StatusOf(IActionResult result) => result switch
     {

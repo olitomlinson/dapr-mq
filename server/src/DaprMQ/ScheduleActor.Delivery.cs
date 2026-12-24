@@ -48,7 +48,7 @@ public partial class ScheduleActor
             var entries = (await List(second).PeekHeadAsync(range, MaxEntriesPerDelivery - total))
                 .TakeWhile(e =>
                 {
-                    int size = PayloadStoreConfig.InlineSize(e.Item?.Payload ?? string.Empty, e.Item?.ApplicationProperties);
+                    int size = PayloadStoreConfig.InlineSize(e.Item?.Stored() ?? string.Empty, e.Item?.ApplicationProperties);
                     full = inlineBytes > 0 && inlineBytes + size > _payloadConfig.TurnInlineMaxBytes;
                     inlineBytes += full ? 0 : size;
                     return !full;

@@ -69,9 +69,9 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
 
         var items = new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, value = "item-1" }), Priority: 1),
-            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 2, value = "item-2" }), Priority: 1),
-            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 3, value = "item-3" }), Priority: 1)
+            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, value = "item-1" }).GetRawText(), Priority: 1),
+            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 2, value = "item-2" }).GetRawText(), Priority: 1),
+            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 3, value = "item-3" }).GetRawText(), Priority: 1)
         };
 
         var enqueueRequest = new ApiEnqueueRequest(items);
@@ -123,7 +123,7 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
         // Arrange - Enqueue 1 item
         var queueId = $"{fixture.QueueId}-httpsink-unregister-{Guid.NewGuid():N}";
 
-        var item = new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" }), Priority: 1);
+        var item = new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" }).GetRawText(), Priority: 1);
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem> { item });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();
@@ -169,8 +169,8 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
 
         var items = new List<ApiEnqueueItem>
             {
-                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, value = "item-1" }), Priority: 1),
-                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 2, value = "item-2" }), Priority: 1)
+                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, value = "item-1" }).GetRawText(), Priority: 1),
+                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 2, value = "item-2" }).GetRawText(), Priority: 1)
             };
 
         var enqueueRequest = new ApiEnqueueRequest(items);
@@ -224,7 +224,7 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
         // Arrange - Enqueue 1 item
         var queueId = $"{fixture.QueueId}-httpsink-500-{Guid.NewGuid():N}";
 
-        var item = new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" }), Priority: 1);
+        var item = new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" }).GetRawText(), Priority: 1);
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem> { item });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();
@@ -267,7 +267,7 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
         Assert.NotNull(dequeueResult.Items);
         Assert.Single(dequeueResult.Items);
 
-        var dequeuedItem = (JsonElement)dequeueResult.Items[0].Item;
+        var dequeuedItem = JsonDocument.Parse(dequeueResult.Items[0].Payload!).RootElement;
         Assert.Equal(1, dequeuedItem.GetProperty("id").GetInt32());
     }
 
@@ -280,7 +280,7 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
         var items = new List<ApiEnqueueItem>();
         for (int i = 1; i <= 10; i++)
         {
-            items.Add(new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" }), Priority: 1));
+            items.Add(new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" }).GetRawText(), Priority: 1));
         }
 
         var enqueueRequest = new ApiEnqueueRequest(items);
@@ -336,7 +336,7 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
         var items = new List<ApiEnqueueItem>();
         for (int i = 1; i <= 6; i++)
         {
-            items.Add(new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" }), Priority: 1));
+            items.Add(new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" }).GetRawText(), Priority: 1));
         }
 
         var enqueueRequest = new ApiEnqueueRequest(items);

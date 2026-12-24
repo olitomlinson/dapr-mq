@@ -31,7 +31,7 @@ public class TransportBoundsTests
     public void Payload_RoundTripsUnchanged_AndReadsTheOldEscaping()
     {
         var written = JsonSerializer.Serialize(ItemWith(Escapes));
-        var old = "[{\"Payload\":" + JsonSerializer.Serialize(Escapes) + "}]";
+        var old = "[{\"p\":" + JsonSerializer.Serialize(Escapes) + "}]";
 
         Assert.Equal(Escapes, JsonSerializer.Deserialize<EnqueueItem[]>(written)![0].Payload);
         Assert.Equal(Escapes, JsonSerializer.Deserialize<EnqueueItem[]>(old)![0].Payload);

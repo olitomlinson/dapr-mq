@@ -83,7 +83,7 @@ public class QueueControllerTests
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test" });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
 
         // Act
@@ -115,9 +115,9 @@ public class QueueControllerTests
 
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(item1, Priority: 1),
-            new ApiEnqueueItem(item2, Priority: 0),
-            new ApiEnqueueItem(item3, Priority: 1)
+            new ApiEnqueueItem(item1.GetRawText(), Priority: 1),
+            new ApiEnqueueItem(item2.GetRawText(), Priority: 0),
+            new ApiEnqueueItem(item3.GetRawText(), Priority: 1)
         });
 
         // Act
@@ -148,7 +148,7 @@ public class QueueControllerTests
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test" });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1, IdempotencyKey: "my-key-123")
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1, IdempotencyKey: "my-key-123")
         });
 
         // Act
@@ -173,7 +173,7 @@ public class QueueControllerTests
 
         var controller = CreateController(mockInvoker.Object);
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1 });
-        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, Priority: 1) });
+        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1) });
 
         // Act
         var result = await controller.Enqueue("test-queue", request);
@@ -227,7 +227,7 @@ public class QueueControllerTests
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1 });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: -1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: -1)
         });
 
         // Act
@@ -250,7 +250,7 @@ public class QueueControllerTests
         for (int i = 0; i < 10001; i++)
         {
             var itemElement = JsonSerializer.SerializeToElement(new { id = i });
-            items.Add(new ApiEnqueueItem(itemElement, Priority: 1));
+            items.Add(new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1));
         }
 
         var request = new ApiEnqueueRequest(items);
@@ -1248,7 +1248,7 @@ public class QueueControllerTests
                 It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
             .Callback<ActorId, string, EnqueueRequest, CancellationToken>((_, _, req, _) => captured = req)
             .ReturnsAsync(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
-        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }), ApplicationProperties: Props)]);
+        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }).GetRawText(), ApplicationProperties: Props)]);
 
         await CreateController(mockInvoker.Object).Enqueue("test-queue", request);
 
@@ -1259,7 +1259,7 @@ public class QueueControllerTests
     public async Task Enqueue_InvalidApplicationProperties_Returns400WithoutCallingTheActor()
     {
         var mockInvoker = new Mock<IQueueActorInvoker>();
-        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }),
+        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }).GetRawText(),
             ApplicationProperties: new Dictionary<string, string> { ["has space"] = "v" })]);
 
         var result = await CreateController(mockInvoker.Object).Enqueue("test-queue", request);

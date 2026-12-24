@@ -26,13 +26,13 @@ public partial class QueueControllerOffloadTests
     }
 
     private void Stores(StoredPayload stored) =>
-        _payloads.Setup(p => p.StoreStreamAsync("q", It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
+        _payloads.Setup(p => p.StoreStreamAsync("q", It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(stored);
 
     [Fact]
     public async Task EnqueueStream_SendsTheStoredPayloadToTheActor()
     {
-        Stores(new StoredPayload(string.Empty, BlobA));
+        Stores(new StoredPayload(null, BlobA, null));
         ActorReturns(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
 
         var result = await StreamingController([1, 2, 3], "image/png").EnqueueStream("q", priority: 2);
@@ -48,9 +48,9 @@ public partial class QueueControllerOffloadTests
     public async Task EnqueueStream_SchedulesTheBlobsDeletionForTheStampedExpiry()
     {
         double? expiryAt = null;
-        _payloads.Setup(p => p.StoreStreamAsync("q", It.IsAny<Stream>(), "image/png", It.IsAny<double?>(), It.IsAny<CancellationToken>()))
-            .Callback<string, Stream, string?, double?, CancellationToken>((_, _, _, e, _) => expiryAt = e)
-            .ReturnsAsync(new StoredPayload(string.Empty, BlobA));
+        _payloads.Setup(p => p.StoreStreamAsync("q", It.IsAny<Stream>(), "image/png", It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Stream, string?, long?, double?, CancellationToken>((_, _, _, _, e, _) => expiryAt = e)
+            .ReturnsAsync(new StoredPayload(null, BlobA, null));
         ActorReturns(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
 
         await StreamingController([1], "image/png").EnqueueStream("q");
@@ -64,13 +64,12 @@ public partial class QueueControllerOffloadTests
         var result = await StreamingController([1], "application/octet-stream", contentLength: ObjectCap + 1).EnqueueStream("q");
 
         Assert.Equal(413, StatusOf(result));
-        _payloads.Verify(p => p.StoreStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()), Times.Never);
+        _payloads.Verify(p => p.StoreStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
     [InlineData("too-large", 413)]
     [InlineData("full", 507)]
-    [InlineData("invalid", 400)]
     [InlineData("other", 503)]
     public async Task EnqueueStream_StoringFails_MapsTheFailure(string failure, int status)
     {
@@ -78,10 +77,9 @@ public partial class QueueControllerOffloadTests
         {
             "too-large" => new ObjectTooLargeException("q/a"),
             "full" => new ObjectStoreFullException("q/a"),
-            "invalid" => new InvalidPayloadException("not JSON"),
             _ => new InvalidOperationException("reaper down")
         };
-        _payloads.Setup(p => p.StoreStreamAsync("q", It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
+        _payloads.Setup(p => p.StoreStreamAsync("q", It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(ex);
 
         var result = await StreamingController([1], "application/json").EnqueueStream("q");
@@ -93,7 +91,7 @@ public partial class QueueControllerOffloadTests
     [Fact]
     public async Task EnqueueStream_ActorRejects_DeletesTheBlob()
     {
-        Stores(new StoredPayload(string.Empty, BlobA));
+        Stores(new StoredPayload(null, BlobA, null));
         ActorReturns(new EnqueueResponse { Success = false, ErrorMessage = "bad" });
 
         await StreamingController([1], "image/png").EnqueueStream("q");
@@ -104,13 +102,13 @@ public partial class QueueControllerOffloadTests
     [Fact]
     public async Task DequeueStream_Locked_StreamsTheBlobWithItsHeaders()
     {
-        var blob = new BlobRef("q/a", 3, "image/png");
+        var blob = new BlobRef("q/a", 3, IsText: false);
         _payloads.Setup(p => p.OpenAsync(blob, It.IsAny<CancellationToken>())).ReturnsAsync(new MemoryStream([1, 2, 3]));
         _invoker.Setup(i => i.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(It.IsAny<ActorId>(), It.IsAny<string>(),
                 It.Is<DequeueLockedRequest>(r => r.Count == 1), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DequeueLockedResponse
             {
-                Items = [new DequeueLockedItem { Payload = string.Empty, Priority = 2, Blob = blob, LockId = "l1", LockExpiresAt = 1234.5, DeliveryCount = 1 }]
+                Items = [new DequeueLockedItem { ContentType = "image/png", Priority = 2, Blob = blob, LockId = "l1", LockExpiresAt = 1234.5, DeliveryCount = 1 }]
             });
         var controller = StreamingController([], "application/octet-stream");
 
@@ -132,11 +130,25 @@ public partial class QueueControllerOffloadTests
             .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { Payload = "{\"n\":7}", Priority = 1 }] });
         var controller = StreamingController([], "application/octet-stream");
 
-        var result = Assert.IsType<ContentResult>(await controller.DequeueStream("q"));
+        var result = Assert.IsType<FileContentResult>(await controller.DequeueStream("q"));
 
-        Assert.Equal("{\"n\":7}", result.Content);
+        Assert.Equal("{\"n\":7}"u8.ToArray(), result.FileContents);
         Assert.Equal("application/json", result.ContentType);
         Assert.False(controller.Response.Headers.ContainsKey("lock-id"));
+    }
+
+    [Fact]
+    public async Task DequeueStream_InlineBase64Item_ReturnsTheDecodedBytesWithItsContentType()
+    {
+        _invoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(),
+                It.Is<DequeueRequest>(r => r.Count == 1), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { PayloadBase64 = "AQID", ContentType = "image/png", Priority = 1 }] });
+        var controller = StreamingController([], "application/octet-stream");
+
+        var result = Assert.IsType<FileContentResult>(await controller.DequeueStream("q"));
+
+        Assert.Equal(new byte[] { 1, 2, 3 }, result.FileContents);
+        Assert.Equal("image/png", result.ContentType);
     }
 
     [Fact]

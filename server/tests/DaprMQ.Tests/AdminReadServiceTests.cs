@@ -63,7 +63,7 @@ public class AdminReadServiceTests
     private void Lock(string queueId, string lockId, long sequence, string json = "{}") =>
         _reader.State[("QueueActor", queueId, $"{lockId}-lock")] = new LockState
         {
-            LockId = lockId, CreatedAt = 1, ExpiresAt = 2, Priority = 1, HeadSegment = 0, Payload = json,
+            LockId = lockId, CreatedAt = 1, ExpiresAt = 2, Priority = 1, Payload = json,
             CompetingConsumerMode = true, Sequence = sequence, DeliveryCount = 3
         };
 
@@ -417,7 +417,7 @@ public class AdminReadServiceTests
         Assert.Equal(AdminReadStatus.NotFound, (await CreateService().GetTopicAsync("missing")).Status);
     }
 
-    private static readonly BlobRef Blob = new("orders/blob-1", 100_000, "application/json");
+    private static readonly BlobRef Blob = new("orders/blob-1", 100_000, IsText: true);
 
     [Fact]
     public async Task OffloadedMessage_IsMarkedWithItsBlobsSizeAndType()

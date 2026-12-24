@@ -20,7 +20,7 @@ public class SizeRejectionTests
 
     [Fact]
     public void OffloadedItems_DoNotCount() =>
-        Assert.Null(SaveLimit.CheckRequest(Config(), [new EnqueueItem { Blob = new BlobRef("q/a", 900 * MiB, "application/json") }]));
+        Assert.Null(SaveLimit.CheckRequest(Config(), [new EnqueueItem { Blob = new BlobRef("q/a", 900 * MiB, IsText: true) }]));
 
     [Fact]
     public void Escaping_Counts() =>
@@ -66,7 +66,7 @@ public class SizeRejectionTests
     public async Task RunAsync_TooLarge_DeletesTheBlobsAndNeverCallsTheActor()
     {
         var payloads = new Mock<IPayloadStore>();
-        var blob = new BlobRef("q/a", 1, "application/json");
+        var blob = new BlobRef("q/a", 1, IsText: true);
         payloads.Setup(p => p.OffloadAsync("q", It.IsAny<IReadOnlyList<EnqueueItem>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([new EnqueueItem { Blob = blob }]);
         payloads.Setup(p => p.CheckRequestSize(It.IsAny<IReadOnlyList<EnqueueItem>>())).Returns("too big");

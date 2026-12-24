@@ -33,7 +33,7 @@ public class WorkerOutageTests(SplitTopologyFixture fixture)
 
     private static HttpRequestMessage Enqueue(string queueId, int timeoutMs) => new(HttpMethod.Post, $"/queue/{queueId}/enqueue")
     {
-        Content = JsonContent.Create(new { items = new[] { new { item = new { n = 1 } } } }),
+        Content = JsonContent.Create(new { items = new[] { new { payload = JsonSerializer.Serialize(new { n = 1 }) } } }),
         Headers = { { "daprmq-timeout", timeoutMs.ToString() } },
     };
 

@@ -12,7 +12,7 @@ namespace DaprMQ.Tests;
 /// </summary>
 public class QueueActorBlobTests
 {
-    private static readonly BlobRef Blob = new("q/blob-1", 100_000, "application/json");
+    private static readonly BlobRef Blob = new("q/blob-1", 100_000, IsText: true);
     private readonly BlobReapConfig _reapConfig = new() { BackstopSeconds = 30, PostDownloadSeconds = 30 };
     private readonly Mock<IBlobReaperActorInvoker> _reaper = new();
     private readonly Mock<IQueueActorInvoker> _invoker = new();
@@ -291,7 +291,7 @@ public class QueueActorBlobTests
     private static EnqueueItem Inline(int bytes) => new() { Payload = $"\"{new string('a', bytes - 2)}\"", Priority = 1 };
 
     private static EnqueueItem Offloaded(long size, string contentType = "application/json") =>
-        new() { Payload = string.Empty, Blob = new BlobRef($"q/{Guid.NewGuid():N}", size, contentType), Priority = 1 };
+        new() { ContentType = TypedPayload.Normalize(contentType), Blob = new BlobRef($"q/{Guid.NewGuid():N}", size, IsText: contentType == "application/json"), Priority = 1 };
 
     [Fact]
     public async Task Dequeue_StopsBeforeTheBatchPassesTheBudget()

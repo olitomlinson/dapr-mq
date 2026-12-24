@@ -190,7 +190,7 @@ public class AdminReadService : IAdminReadService
     {
         var found = await FindMessageAsync(queueId, location, sequence, cancellationToken);
         return found.Status == AdminReadStatus.Ok
-            ? await ReadPayloadAsync(found.Value!.Item.Blob, cancellationToken)
+            ? await ReadPayloadAsync(found.Value!.Item, cancellationToken)
             : new AdminReadResult<AdminPayload> { Status = found.Status };
     }
 
@@ -240,7 +240,7 @@ public class AdminReadService : IAdminReadService
         var lockState = await ReadLockAsync(queueId, lockId, cancellationToken);
         return lockState == null
             ? AdminReadResult<AdminPayload>.NotFound()
-            : await ReadPayloadAsync(lockState.Blob, cancellationToken);
+            : await ReadPayloadAsync(lockState, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -374,9 +374,9 @@ public class AdminReadService : IAdminReadService
     /// offloaded: Payload is producer-controlled, so it is never parsed for a reference. NotFound for an
     /// inline item or a missing blob.
     /// </summary>
-    private async Task<AdminReadResult<AdminPayload>> ReadPayloadAsync(BlobRef? blob, CancellationToken cancellationToken)
+    private async Task<AdminReadResult<AdminPayload>> ReadPayloadAsync(ITypedPayload item, CancellationToken cancellationToken)
     {
-        if (blob == null)
+        if (item.Blob is not { } blob)
         {
             return AdminReadResult<AdminPayload>.NotFound();
         }
@@ -397,7 +397,7 @@ public class AdminReadService : IAdminReadService
         var length = Math.Min(read, MaxPayloadBytes);
         return AdminReadResult<AdminPayload>.Ok(new AdminPayload
         {
-            ContentType = blob.ContentType,
+            ContentType = item.MediaType(),
             SizeBytes = blob.Size,
             ContentBase64 = Convert.ToBase64String(buffer, 0, length),
             Truncated = read > MaxPayloadBytes
@@ -406,7 +406,7 @@ public class AdminReadService : IAdminReadService
 
     private static AdminMessage ToMessage(MessageLocation location, int priority, QueueSegmentItem item, int maxChars)
     {
-        var (text, truncated) = Cap(item.Payload, maxChars);
+        var (text, truncated) = Cap(item.Stored(), maxChars);
         return new AdminMessage
         {
             Location = location.ToString(),
@@ -416,18 +416,18 @@ public class AdminReadService : IAdminReadService
             ExpiryAt = item.ExpiryAt,
             ExpiryTtlSeconds = item.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = item.OriginalExpiryTtlSeconds,
-            SizeBytes = item.Blob?.Size ?? Encoding.UTF8.GetByteCount(item.Payload),
+            SizeBytes = item.Blob?.Size ?? item.Bytes().Length,
             Text = text,
             TextTruncated = truncated,
             IsBlobReference = item.Blob != null,
             BlobSize = item.Blob?.Size,
-            BlobContentType = item.Blob?.ContentType
+            BlobContentType = item.Blob == null ? null : item.MediaType()
         };
     }
 
     private static AdminLock ToLock(LockState lockState, int maxChars)
     {
-        var (text, truncated) = Cap(lockState.Payload, maxChars);
+        var (text, truncated) = Cap(lockState.Stored(), maxChars);
         return new AdminLock
         {
             LockId = lockState.LockId,
@@ -440,12 +440,12 @@ public class AdminReadService : IAdminReadService
             ExpiryTtlSeconds = lockState.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = lockState.OriginalExpiryTtlSeconds,
             CompetingConsumerMode = lockState.CompetingConsumerMode,
-            SizeBytes = lockState.Blob?.Size ?? Encoding.UTF8.GetByteCount(lockState.Payload),
+            SizeBytes = lockState.Blob?.Size ?? lockState.Bytes().Length,
             Text = text,
             TextTruncated = truncated,
             IsBlobReference = lockState.Blob != null,
             BlobSize = lockState.Blob?.Size,
-            BlobContentType = lockState.Blob?.ContentType
+            BlobContentType = lockState.Blob == null ? null : lockState.MediaType()
         };
     }
 

@@ -11,7 +11,7 @@ namespace DaprMQ.Tests;
 /// <summary>Phase 2a over gRPC: Enqueue offloads large payloads; Dequeue reads them back inline.</summary>
 public class DaprMQGrpcServiceOffloadTests
 {
-    private static readonly ActorModels.BlobRef Blob = new("q/a", 100_000, "application/json");
+    private static readonly ActorModels.BlobRef Blob = new("q/a", 100_000, IsText: true);
     private readonly Mock<ActorModels.IQueueActorInvoker> _invoker = new();
     private readonly Mock<ActorModels.IPayloadStore> _payloads = new();
     private readonly Mock<ServerCallContext> _context = new();
@@ -55,7 +55,7 @@ public class DaprMQGrpcServiceOffloadTests
     [Fact]
     public async Task Dequeue_ReadsAnOffloadedPayloadBackInline()
     {
-        _payloads.Setup(p => p.DeliverAsync("q", It.IsAny<string>(), Blob, It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.DeliveredPayload("{\"big\":true}"));
+        _payloads.Setup(p => p.DeliverAsync("q", It.Is<ActorModels.ITypedPayload>(i => i.Blob == Blob), It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.DeliveredPayload("{\"big\":true}", null, "application/json"));
         _invoker.Setup(i => i.InvokeMethodAsync<ActorModels.DequeueRequest, ActorModels.DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActorModels.DequeueResponse { Items = [new ActorModels.DequeueItem { Payload = string.Empty, Priority = 1, Blob = Blob }] });
 
@@ -67,7 +67,7 @@ public class DaprMQGrpcServiceOffloadTests
     [Fact]
     public async Task DequeueLocked_ReadsAnOffloadedPayloadBackInline()
     {
-        _payloads.Setup(p => p.DeliverAsync("q", It.IsAny<string>(), Blob, It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.DeliveredPayload("{\"big\":true}"));
+        _payloads.Setup(p => p.DeliverAsync("q", It.Is<ActorModels.ITypedPayload>(i => i.Blob == Blob), It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.DeliveredPayload("{\"big\":true}", null, "application/json"));
         _invoker.Setup(i => i.InvokeMethodAsync<ActorModels.DequeueLockedRequest, ActorModels.DequeueLockedResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActorModels.DequeueLockedResponse
             {
@@ -82,8 +82,8 @@ public class DaprMQGrpcServiceOffloadTests
     [Fact]
     public async Task Dequeue_OverTheDeliveryCap_ReturnsTheClaimToken()
     {
-        _payloads.Setup(p => p.DeliverAsync("q", It.IsAny<string>(), Blob, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ActorModels.DeliveredPayload(null, "token-a", 5_000_000, "application/json"));
+        _payloads.Setup(p => p.DeliverAsync("q", It.Is<ActorModels.ITypedPayload>(i => i.Blob == Blob), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ActorModels.DeliveredPayload(null, null, "application/json", "token-a", 5_000_000));
         _invoker.Setup(i => i.InvokeMethodAsync<ActorModels.DequeueRequest, ActorModels.DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActorModels.DequeueResponse
             {
@@ -93,14 +93,15 @@ public class DaprMQGrpcServiceOffloadTests
                     new ActorModels.DequeueItem { Payload = string.Empty, Priority = 1, Blob = Blob }
                 ]
             });
-        _payloads.Setup(p => p.DeliverAsync("q", "{}", null, It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.DeliveredPayload("{}"));
+        _payloads.Setup(p => p.DeliverAsync("q", It.Is<ActorModels.ITypedPayload>(i => i.Payload == "{}" && i.Blob == null), It.IsAny<CancellationToken>())).ReturnsAsync(new ActorModels.DeliveredPayload("{}", null, "application/json"));
 
         var response = await Service().Dequeue(new DequeueRequest { QueueId = "q", Count = 2 }, _context.Object);
 
         Assert.Equal(["{}", ""], response.Success.Payload.Select(p => p.Payload));
         Assert.Equal(["", "token-a"], response.Success.ObjectClaimToken);
         Assert.Equal([0L, 5_000_000L], response.Success.PayloadSize);
-        Assert.Equal(["", "application/json"], response.Success.ContentType);
+        Assert.Equal(["application/json", "application/json"], response.Success.ContentType);
+        Assert.Equal(ItemPayload.BodyOneofCase.None, response.Success.Payload[1].BodyCase);
     }
 
     [Fact]

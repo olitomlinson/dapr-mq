@@ -68,7 +68,7 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
     private static string HourKey(long hour) => $"sched_hour_{hour}";
 
     private SegmentedQueue<ScheduledItem> List(long second) => new(StateManager, $"sched_{second}", SegmentSize, Logger,
-        _payloadConfig.SegmentMaxBytes, i => PayloadStoreConfig.InlineSize(i.Item?.Payload ?? string.Empty, i.Item?.ApplicationProperties));
+        _payloadConfig.SegmentMaxBytes, i => PayloadStoreConfig.InlineSize(i.Item?.Stored() ?? string.Empty, i.Item?.ApplicationProperties));
 
     private double Now => _time.GetUtcNow().ToUnixTimeMilliseconds() / 1000.0;
 
@@ -111,12 +111,12 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
         {
             long second = group.Key;
             // The smallest item is the likeliest to be added to the tail rather than to a new segment.
-            var smallest = new ScheduledItem { ScheduleId = string.Empty, DueAt = 0, Item = group.MinBy(e => e.Item.Payload.Length).Item };
+            var smallest = new ScheduledItem { ScheduleId = string.Empty, DueAt = 0, Item = group.MinBy(e => e.Item!.Stored().Length).Item };
             if ((await HourMapAsync(second / 3600))?.GetValueOrDefault(second) is { } range
                 && await StateManager.TryGetStateAsync<Queue<ScheduledItem>>(List(second).SegmentKey(range.TailSegment)) is { HasValue: true } tail
                 && await List(second).NextSegmentAsync(range, smallest) == range.TailSegment)
             {
-                rewritten.AddRange(tail.Value.Where(e => e.Item != null).Select(e => e.Item!.Payload));
+                rewritten.AddRange(tail.Value.Where(e => e.Item != null).Select(e => e.Item!.Stored()));
             }
         }
         if (SaveLimit.CheckAppend(_payloadConfig, request.Items.Select(i => i.Item).ToList(), rewritten) is { } tooLarge)

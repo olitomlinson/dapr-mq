@@ -28,7 +28,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         {
             var itemElement = JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" });
             await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
-                new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, Priority: 1) }));
+                new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1) }));
             expectedIds.Add(i);
         }
 
@@ -46,7 +46,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         Assert.Equal(10, result.Items.Count);
 
         var actualIds = result.Items.Select(dequeueItem =>
-            ((JsonElement)dequeueItem.Item).GetProperty("id").GetInt32()).ToList();
+            (JsonDocument.Parse(dequeueItem.Payload!).RootElement).GetProperty("id").GetInt32()).ToList();
         Assert.Equal(expectedIds, actualIds);
     }
 
@@ -59,21 +59,21 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         // Enqueue priority 1 items first
         await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
             new ApiEnqueueRequest(new List<ApiEnqueueItem> {
-                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 10, priority = 1 }), Priority: 1),
-                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 11, priority = 1 }), Priority: 1)
+                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 10, priority = 1 }).GetRawText(), Priority: 1),
+                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 11, priority = 1 }).GetRawText(), Priority: 1)
             }));
 
         // Enqueue priority 0 items (should come first)
         await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
             new ApiEnqueueRequest(new List<ApiEnqueueItem> {
-                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 0, priority = 0 }), Priority: 0),
-                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, priority = 0 }), Priority: 0)
+                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 0, priority = 0 }).GetRawText(), Priority: 0),
+                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1, priority = 0 }).GetRawText(), Priority: 0)
             }));
 
         // Enqueue priority 2 items (should come last)
         await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
             new ApiEnqueueRequest(new List<ApiEnqueueItem> {
-                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 20, priority = 2 }), Priority: 2)
+                new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 20, priority = 2 }).GetRawText(), Priority: 2)
             }));
 
         // Act - Bulk dequeue all items
@@ -87,7 +87,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         Assert.Equal(5, result.Items!.Count);
 
         var actualIds = result.Items.Select(dequeueItem =>
-            ((JsonElement)dequeueItem.Item).GetProperty("id").GetInt32()).ToList();
+            (JsonDocument.Parse(dequeueItem.Payload!).RootElement).GetProperty("id").GetInt32()).ToList();
         Assert.Equal(new[] { 0, 1, 10, 11, 20 }, actualIds);
     }
 
@@ -101,7 +101,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         {
             await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
                 new ApiEnqueueRequest(new List<ApiEnqueueItem> {
-                    new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i }), Priority: 1)
+                    new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i }).GetRawText(), Priority: 1)
                 }));
         }
 
@@ -139,7 +139,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         {
             await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
                 new ApiEnqueueRequest(new List<ApiEnqueueItem> {
-                    new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i }), Priority: 1)
+                    new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i }).GetRawText(), Priority: 1)
                 }));
         }
 
@@ -179,7 +179,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         {
             await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
                 new ApiEnqueueRequest(new List<ApiEnqueueItem> {
-                    new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i }), Priority: 1)
+                    new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = i }).GetRawText(), Priority: 1)
                 }));
         }
 
@@ -309,7 +309,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         for (int i = 0; i < totalItems; i++)
         {
             var itemElement = JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" });
-            enqueueItems.Add(new ApiEnqueueItem(itemElement, Priority: 1));
+            enqueueItems.Add(new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1));
         }
 
         // Enqueue all 1000 items in one bulk operation
@@ -383,7 +383,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         for (int i = 0; i < totalItems; i++)
         {
             var itemElement = JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" });
-            enqueueItems.Add(new ApiEnqueueItem(itemElement, Priority: 1));
+            enqueueItems.Add(new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1));
         }
 
         // Enqueue all 1000 items in one bulk operation
@@ -468,7 +468,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         for (int i = 0; i < totalItems; i++)
         {
             var itemElement = JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" });
-            enqueueItems.Add(new ApiEnqueueItem(itemElement, Priority: 1));
+            enqueueItems.Add(new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1));
         }
 
         // Enqueue all 10000 items in one bulk operation
@@ -575,7 +575,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         for (int i = 0; i < 100; i++)
         {
             var itemElement = JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" });
-            enqueueItems1.Add(new ApiEnqueueItem(itemElement, Priority: 1));
+            enqueueItems1.Add(new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1));
         }
 
         var enqueueResponse1 = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
@@ -590,7 +590,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         // Enqueue 101st item
         List<ApiEnqueueItem> enqueueItems2 =
         [
-            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 100, value = "item-100" }), Priority: 1)
+            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 100, value = "item-100" }).GetRawText(), Priority: 1)
         ];
 
         var enqueueResponse2 = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
@@ -678,7 +678,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         for (int i = 0; i < totalItems; i++)
         {
             var itemElement = JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" });
-            enqueueItems.Add(new ApiEnqueueItem(itemElement, Priority: 1));
+            enqueueItems.Add(new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1));
         }
 
         // Enqueue all items

@@ -51,7 +51,7 @@ public class QueueControllerExpiryTests
             new MessageExpiryStamper(expiryConfig ?? new ExpiryConfig(), new FakeTimeProvider(Now)), Mock.Of<IScheduleActorInvoker>(), PassThroughPayloadStore.Instance);
 
     private static ApiEnqueueRequest Request(int? expiryTtlSeconds) =>
-        new([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }), ExpiryTtlSeconds: expiryTtlSeconds)]);
+        new([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }).GetRawText(), ExpiryTtlSeconds: expiryTtlSeconds)]);
 
     [Theory]
     [InlineData(599)]

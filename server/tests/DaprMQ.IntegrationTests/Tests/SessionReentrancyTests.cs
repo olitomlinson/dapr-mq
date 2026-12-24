@@ -23,7 +23,7 @@ public class SessionReentrancyTests(ReentrancyTestFixture fixture)
     private async Task EnqueueAsync(string queueId, string sessionId, object payload)
     {
         var itemElement = JsonSerializer.SerializeToElement(payload);
-        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, Priority: 1, SessionId: sessionId) });
+        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1, SessionId: sessionId) });
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", request);
         var content = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"Enqueue failed: {response.StatusCode} - {content}");

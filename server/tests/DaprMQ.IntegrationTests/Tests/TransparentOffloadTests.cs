@@ -1,3 +1,4 @@
+using DaprMQ.IntegrationTests.Infrastructure;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -45,7 +46,7 @@ public partial class TransparentOffloadTests(DaprTestFixture fixture)
 
     private async Task EnqueueAsync(string queueId, string json, DateTimeOffset? deliverAt = null)
     {
-        var item = new ApiEnqueueItem(JsonDocument.Parse(json).RootElement.Clone(), Priority: 1, DeliverAt: deliverAt);
+        var item = new ApiEnqueueItem(JsonDocument.Parse(json).RootElement.Clone().GetRawText(), Priority: 1, DeliverAt: deliverAt);
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest([item]));
         Assert.True(response.StatusCode == HttpStatusCode.OK,
             $"enqueue returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
@@ -75,7 +76,7 @@ public partial class TransparentOffloadTests(DaprTestFixture fixture)
         await EnqueueAsync(queueId, json);
 
         Assert.Equal(0, await BlobCountAsync(queueId));
-        AssertSameJson(json, (await DequeueOneAsync(queueId, requireAck: false)).GetProperty("item"));
+        AssertSameJson(json, (await DequeueOneAsync(queueId, requireAck: false)).PayloadJson());
     }
 
     [Fact]
@@ -86,7 +87,7 @@ public partial class TransparentOffloadTests(DaprTestFixture fixture)
         await EnqueueAsync(queueId, json);
 
         Assert.Equal(1, await BlobCountAsync(queueId));
-        var item = (await DequeueOneAsync(queueId, requireAck: false)).GetProperty("item");
+        var item = (await DequeueOneAsync(queueId, requireAck: false)).PayloadJson();
         AssertSameJson(json, item);
 
         await WaitForNoBlobsAsync(queueId);
@@ -100,7 +101,7 @@ public partial class TransparentOffloadTests(DaprTestFixture fixture)
         await EnqueueAsync(queueId, json);
 
         var delivered = await DequeueOneAsync(queueId, requireAck: true);
-        AssertSameJson(json, delivered.GetProperty("item"));
+        AssertSameJson(json, delivered.PayloadJson());
         Assert.Equal(1, await BlobCountAsync(queueId));
 
         var ack = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/acknowledge",
@@ -122,7 +123,7 @@ public partial class TransparentOffloadTests(DaprTestFixture fixture)
             new ApiDeadLetterRequest(delivered.GetProperty("lockId").GetString()!));
         Assert.Equal(HttpStatusCode.OK, deadLetter.StatusCode);
 
-        AssertSameJson(json, (await DequeueOneAsync($"{queueId}-deadletter", requireAck: false)).GetProperty("item"));
+        AssertSameJson(json, (await DequeueOneAsync($"{queueId}-deadletter", requireAck: false)).PayloadJson());
     }
 
     [Fact]
@@ -139,7 +140,7 @@ public partial class TransparentOffloadTests(DaprTestFixture fixture)
             if (response.StatusCode == HttpStatusCode.OK)
             {
                 using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-                AssertSameJson(json, body.RootElement.GetProperty("items")[0].GetProperty("item"));
+                AssertSameJson(json, body.RootElement.GetProperty("items")[0].PayloadJson());
                 return;
             }
             Assert.True(DateTime.UtcNow < deadline, "scheduled item was not delivered");

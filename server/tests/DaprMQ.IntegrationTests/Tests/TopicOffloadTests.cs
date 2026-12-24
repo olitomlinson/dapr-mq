@@ -1,3 +1,4 @@
+using DaprMQ.IntegrationTests.Infrastructure;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -43,7 +44,7 @@ public class TopicOffloadTests(DaprTestFixture fixture)
             Assert.True(subscribed.IsSuccessStatusCode, $"subscribe returned {(int)subscribed.StatusCode}");
         }
 
-        var item = new ApiEnqueueItem(JsonDocument.Parse(json).RootElement.Clone(), Priority: 1);
+        var item = new ApiEnqueueItem(JsonDocument.Parse(json).RootElement.Clone().GetRawText(), Priority: 1);
         var published = await fixture.ApiClient.PostAsJsonAsync($"/topic/{topicId}/publish", new ApiPublishRequest([item]));
         Assert.True(published.StatusCode == HttpStatusCode.Accepted,
             $"publish returned {(int)published.StatusCode}: {await published.Content.ReadAsStringAsync()}");
@@ -70,7 +71,7 @@ public class TopicOffloadTests(DaprTestFixture fixture)
         Assert.True(response.StatusCode == HttpStatusCode.OK,
             $"dequeue from {queueId} returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return body.RootElement.GetProperty("items")[0].GetProperty("item").Clone();
+        return body.RootElement.GetProperty("items")[0].PayloadJson().Clone();
     }
 
     [Fact]

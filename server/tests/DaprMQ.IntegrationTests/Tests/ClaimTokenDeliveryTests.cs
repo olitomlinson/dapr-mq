@@ -1,3 +1,4 @@
+using DaprMQ.IntegrationTests.Infrastructure;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -25,7 +26,7 @@ public partial class ClaimTokenDeliveryTests(DaprTestFixture fixture)
 
     private async Task EnqueueAsync(string queueId, string json)
     {
-        var item = new ApiEnqueueItem(JsonDocument.Parse(json).RootElement.Clone());
+        var item = new ApiEnqueueItem(JsonDocument.Parse(json).RootElement.Clone().GetRawText());
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest([item]));
         Assert.True(response.StatusCode == HttpStatusCode.OK,
             $"enqueue returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
@@ -44,7 +45,7 @@ public partial class ClaimTokenDeliveryTests(DaprTestFixture fixture)
     }
 
     private static void AssertNoInlineItem(JsonElement delivered) =>
-        Assert.True(!delivered.TryGetProperty("item", out var item) || item.ValueKind == JsonValueKind.Null,
+        Assert.True(!delivered.TryGetProperty("payload", out var item) || item.ValueKind == JsonValueKind.Null,
             "an item over the delivery cap was returned inline");
 
     private async Task<string> FetchAsync(string token)
@@ -93,7 +94,7 @@ public partial class ClaimTokenDeliveryTests(DaprTestFixture fixture)
 
         var delivered = Assert.Single(await DequeueAsync(queueId, requireAck: false));
 
-        Assert.Equal(DeliveryCap - 11, delivered.GetProperty("item").GetProperty("data").GetString()!.Length);
+        Assert.Equal(DeliveryCap - 11, delivered.PayloadJson().GetProperty("data").GetString()!.Length);
         Assert.False(delivered.TryGetProperty("objectClaimToken", out var token) && token.ValueKind != JsonValueKind.Null);
     }
 

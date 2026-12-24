@@ -13,8 +13,8 @@ namespace DaprMQ.Tests;
 /// <summary>Phase 2a: the controller offloads large payloads before the actor call and reads them back after.</summary>
 public partial class QueueControllerOffloadTests
 {
-    private static readonly BlobRef BlobA = new("q/a", 100_000, "application/json");
-    private static readonly BlobRef BlobB = new("q/b", 100_000, "application/json");
+    private static readonly BlobRef BlobA = new("q/a", 100_000, IsText: true);
+    private static readonly BlobRef BlobB = new("q/b", 100_000, IsText: true);
     private readonly Mock<IQueueActorInvoker> _invoker = new();
     private readonly Mock<IScheduleActorInvoker> _schedule = new();
     private readonly Mock<IPayloadStore> _payloads = new();
@@ -57,8 +57,8 @@ public partial class QueueControllerOffloadTests
 
     private static ApiEnqueueRequest TwoItems(DateTimeOffset? deliverAt = null) => new(
     [
-        new ApiEnqueueItem(JsonDocument.Parse("{\"n\":1}").RootElement, IdempotencyKey: "a", DeliverAt: deliverAt),
-        new ApiEnqueueItem(JsonDocument.Parse("{\"n\":2}").RootElement, IdempotencyKey: "a", DeliverAt: deliverAt)
+        new ApiEnqueueItem(JsonDocument.Parse("{\"n\":1}").RootElement.GetRawText(), IdempotencyKey: "a", DeliverAt: deliverAt),
+        new ApiEnqueueItem(JsonDocument.Parse("{\"n\":2}").RootElement.GetRawText(), IdempotencyKey: "a", DeliverAt: deliverAt)
     ]);
 
     private static int StatusOf(IActionResult result) => result switch

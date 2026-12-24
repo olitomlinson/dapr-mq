@@ -53,13 +53,20 @@ public partial class TopicController : ControllerBase
                 {
                     return BadRequest(new ApiErrorResponse(propertiesError));
                 }
+
+                if (TypedPayloadValidator.Validate(item.Payload, item.PayloadBase64, item.ContentType) is string payloadError)
+                {
+                    return BadRequest(new ApiErrorResponse(payloadError, ErrorCode: "VALIDATION_ERROR"));
+                }
             }
 
             // Stamped once, here: TopicActor passes it to every subscriber unchanged, so every copy
             // expires at the same moment however late a subscriber is reached.
             var actorItems = request.Items.Select(apiItem => _expiryStamper.Stamp(new EnqueueItem
             {
-                Payload = apiItem.Item.GetRawText(),
+                Payload = apiItem.Payload,
+                PayloadBase64 = apiItem.PayloadBase64,
+                ContentType = TypedPayload.Normalize(apiItem.ContentType),
                 Priority = apiItem.Priority,
                 IdempotencyKey = apiItem.IdempotencyKey,
                 ApplicationProperties = apiItem.ApplicationProperties is { Count: > 0 } props ? props : null

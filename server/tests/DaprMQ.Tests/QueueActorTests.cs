@@ -1113,7 +1113,6 @@ public partial class QueueActorTests
             CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-40).ToUnixTimeSeconds(),
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-10).ToUnixTimeSeconds(),
             Priority = 0,
-            HeadSegment = 0,
             Payload = itemJson,
             CompetingConsumerMode = false
         };
@@ -1935,7 +1934,6 @@ public partial class QueueActorTests
             CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-40).ToUnixTimeSeconds(),
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-10).ToUnixTimeSeconds(), // Expired
             Priority = 1,
-            HeadSegment = 0,
             Payload = dequeueLockedResult.Payload!,
             CompetingConsumerMode = false
         };
@@ -1996,7 +1994,6 @@ public partial class QueueActorTests
             CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds(),
             Priority = 1,
-            HeadSegment = 0,
             Payload = "{\"test\":\"item\"}",
             CompetingConsumerMode = false
         };
@@ -2030,7 +2027,6 @@ public partial class QueueActorTests
             CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds(),
             Priority = 1,
-            HeadSegment = 0,
             Payload = "{\"test\":\"item\"}",
             CompetingConsumerMode = false
         };

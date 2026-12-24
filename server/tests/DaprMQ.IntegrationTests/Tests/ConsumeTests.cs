@@ -32,7 +32,7 @@ public class ConsumeTests(DaprTestFixture fixture)
 
     private async Task EnqueueAsync(string queueId, params object[] payloads)
     {
-        var items = payloads.Select(p => new ApiEnqueueItem(JsonSerializer.SerializeToElement(p), 1)).ToList();
+        var items = payloads.Select(p => new ApiEnqueueItem(JsonSerializer.SerializeToElement(p).GetRawText(), 1)).ToList();
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(items));
         var content = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"Enqueue failed: {response.StatusCode} - {content}");

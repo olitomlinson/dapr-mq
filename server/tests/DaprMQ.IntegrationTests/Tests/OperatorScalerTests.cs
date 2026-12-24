@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Net.Http.Json;
 using DaprMQ.IntegrationTests.Fixtures;
 using Externalscaler;
@@ -35,7 +36,7 @@ public class OperatorScalerTests(OperatorTestFixture fixture)
 
     private async Task EnqueueAsync(string queueId, int count, string? sessionId = null)
     {
-        var items = Enumerable.Range(0, count).Select(i => new { item = new { n = i }, sessionId });
+        var items = Enumerable.Range(0, count).Select(i => new { payload = JsonSerializer.Serialize(new { n = i }), sessionId });
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new { items });
         response.EnsureSuccessStatusCode();
     }

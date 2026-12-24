@@ -50,7 +50,7 @@ public class DeliveryFailureMappingTests
     }
 
     private static ApiEnqueueRequest OneItem() =>
-        new([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { n = 1 }), Priority: 1)]);
+        new([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { n = 1 }).GetRawText(), Priority: 1)]);
 
     /// <summary>Formats the result as MVC would, and returns the response headers it set.</summary>
     private static IHeaderDictionary Headers(IActionResult result)

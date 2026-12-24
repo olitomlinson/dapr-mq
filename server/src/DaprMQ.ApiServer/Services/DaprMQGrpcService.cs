@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Dapr.Actors;
+using Google.Protobuf;
 using Grpc.Core;
 using DaprMQ.ApiServer.Constants;
 using DaprMQ.ApiServer.Grpc;
@@ -103,13 +104,21 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 {
                     throw new RpcException(new Status(StatusCode.InvalidArgument, propertiesError));
                 }
+
+                var (text, base64) = FromGrpcPayload(item);
+                if (TypedPayloadValidator.Validate(text, base64, item.ContentType) is string payloadError)
+                {
+                    throw new RpcException(new Status(StatusCode.InvalidArgument, payloadError));
+                }
             }
 
             _logger.LogDebug($"gRPC Enqueue request for queue {request.QueueId} with {request.Items.Count} items");
 
             var actorItems = request.Items.Select(grpcItem => _expiryStamper.Stamp(new ActorModels.EnqueueItem
             {
-                Payload = grpcItem.Payload,
+                Payload = FromGrpcPayload(grpcItem).Text,
+                PayloadBase64 = FromGrpcPayload(grpcItem).Base64,
+                ContentType = ActorModels.TypedPayload.Normalize(grpcItem.ContentType),
                 Priority = grpcItem.Priority,
                 IdempotencyKey = grpcItem.HasIdempotencyKey ? grpcItem.IdempotencyKey : null,
                 ApplicationProperties = ToActorProperties(grpcItem.ApplicationProperties)
@@ -347,11 +356,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 var dequeueSuccess = new DequeueSuccess();
                 foreach (var item in result.Items)
                 {
-                    var payload = await _payloads.DeliverAsync(request.QueueId, item.Payload, item.Blob, context.CancellationToken);
-                    dequeueSuccess.Payload.Add(new ItemPayload { Payload = payload.Json ?? string.Empty });
+                    var payload = await _payloads.DeliverAsync(request.QueueId, item, context.CancellationToken);
+                    dequeueSuccess.Payload.Add(ToItemPayload(payload));
                     dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
                     dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
-                    dequeueSuccess.ContentType.Add(payload.ContentType ?? string.Empty);
+                    dequeueSuccess.ContentType.Add(payload.ContentType);
                     dequeueSuccess.ApplicationProperties.Add(ToGrpcProperties(item.ApplicationProperties));
                     dequeueSuccess.Priority.Add(item.Priority);
                     dequeueSuccess.ExpiryAt.Add(item.ExpiryAt ?? 0);
@@ -462,11 +471,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 var dequeueSuccess = new DequeueLockedSuccess();
                 foreach (var item in result.Items)
                 {
-                    var payload = await _payloads.DeliverAsync(request.QueueId, item.Payload, item.Blob, context.CancellationToken);
-                    dequeueSuccess.Payload.Add(new ItemPayload { Payload = payload.Json ?? string.Empty });
+                    var payload = await _payloads.DeliverAsync(request.QueueId, item, context.CancellationToken);
+                    dequeueSuccess.Payload.Add(ToItemPayload(payload));
                     dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
                     dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
-                    dequeueSuccess.ContentType.Add(payload.ContentType ?? string.Empty);
+                    dequeueSuccess.ContentType.Add(payload.ContentType);
                     dequeueSuccess.ApplicationProperties.Add(ToGrpcProperties(item.ApplicationProperties));
                     dequeueSuccess.Priority.Add(item.Priority);
                     dequeueSuccess.LockId.Add(item.LockId);
@@ -1207,17 +1216,18 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                         foreach (var item in dequeueResult.Items)
                         {
                             Interlocked.Increment(ref outstanding);
-                            var payload = await _payloads.DeliverAsync(start.QueueId, item.Payload, item.Blob, context.CancellationToken);
+                            var payload = await _payloads.DeliverAsync(start.QueueId, item, context.CancellationToken);
                             var delivered = new SessionDelivered
                             {
                                 LockId = item.LockId,
-                                Payload = payload.Json ?? string.Empty,
                                 ObjectClaimToken = payload.ObjectClaimToken ?? string.Empty,
                                 PayloadSize = payload.PayloadSize ?? 0,
-                                ContentType = payload.ContentType ?? string.Empty,
+                                ContentType = payload.ContentType,
                                 Priority = item.Priority,
                                 LockExpiresAt = item.LockExpiresAt
                             };
+                            if (payload.Payload != null) delivered.Payload = payload.Payload;
+                            else if (payload.PayloadBase64 != null) delivered.PayloadBytes = ByteString.FromBase64(payload.PayloadBase64);
                             if (item.ExpiryAt is double expiryAt) delivered.ExpiryAt = expiryAt;
                             if (item.ExpiryTtlSeconds is int expiryTtlSeconds) delivered.ExpiryTtlSeconds = expiryTtlSeconds;
                             if (item.OriginalExpiryTtlSeconds is int originalExpiryTtlSeconds) delivered.OriginalExpiryTtlSeconds = originalExpiryTtlSeconds;
@@ -1588,18 +1598,19 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 foreach (var item in dequeueResult.Items)
                 {
                     outstanding[item.LockId] = new OutstandingLock(item.LockExpiresAt);
-                    var payload = await _payloads.DeliverAsync(start.QueueId, item.Payload, item.Blob, context.CancellationToken);
+                    var payload = await _payloads.DeliverAsync(start.QueueId, item, context.CancellationToken);
                     var delivered = new ConsumeDelivered
                     {
                         LockId = item.LockId,
-                        Payload = payload.Json ?? string.Empty,
                         ObjectClaimToken = payload.ObjectClaimToken ?? string.Empty,
                         PayloadSize = payload.PayloadSize ?? 0,
-                        ContentType = payload.ContentType ?? string.Empty,
+                        ContentType = payload.ContentType,
                         Priority = item.Priority,
                         LockExpiresAt = item.LockExpiresAt,
                         DeliveryCount = item.DeliveryCount + 1
                     };
+                    if (payload.Payload != null) delivered.Payload = payload.Payload;
+                    else if (payload.PayloadBase64 != null) delivered.PayloadBytes = ByteString.FromBase64(payload.PayloadBase64);
                     if (item.ExpiryAt is double expiryAt) delivered.ExpiryAt = expiryAt;
                     if (item.ExpiryTtlSeconds is int expiryTtlSeconds) delivered.ExpiryTtlSeconds = expiryTtlSeconds;
                     if (item.OriginalExpiryTtlSeconds is int originalExpiryTtlSeconds) delivered.OriginalExpiryTtlSeconds = originalExpiryTtlSeconds;
@@ -1871,6 +1882,23 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     }
 
     /// <summary>A proto map as the actor's ApplicationProperties: null when empty, so an item without any stores nothing.</summary>
+    /// <summary>An enqueued item's payload as stored: text as is, bytes base64-encoded, or neither when unset.</summary>
+    private static (string? Text, string? Base64) FromGrpcPayload(EnqueueItem item) => item.BodyCase switch
+    {
+        EnqueueItem.BodyOneofCase.Payload => (item.Payload, null),
+        EnqueueItem.BodyOneofCase.PayloadBytes => (null, item.PayloadBytes.ToBase64()),
+        _ => (null, null)
+    };
+
+    /// <summary>A delivered payload in the form it was sent; neither field for a claim token.</summary>
+    private static ItemPayload ToItemPayload(ActorModels.DeliveredPayload payload)
+    {
+        var result = new ItemPayload();
+        if (payload.Payload != null) result.Payload = payload.Payload;
+        else if (payload.PayloadBase64 != null) result.PayloadBytes = ByteString.FromBase64(payload.PayloadBase64);
+        return result;
+    }
+
     private static IReadOnlyDictionary<string, string>? ToActorProperties(IDictionary<string, string> properties) =>
         properties.Count == 0 ? null : new Dictionary<string, string>(properties);
 

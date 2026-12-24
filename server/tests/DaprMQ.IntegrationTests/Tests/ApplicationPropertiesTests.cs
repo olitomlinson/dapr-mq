@@ -25,7 +25,7 @@ public partial class ApplicationPropertiesTests(DaprTestFixture fixture)
 
     private static JsonObject Item(int id, IDictionary<string, string>? props = null, DateTimeOffset? deliverAt = null)
     {
-        var item = new JsonObject { ["item"] = new JsonObject { ["id"] = id }, ["priority"] = 1 };
+        var item = new JsonObject { ["payload"] = new JsonObject { ["id"] = id }.ToJsonString(), ["priority"] = 1 };
         if (props != null)
         {
             var map = new JsonObject();

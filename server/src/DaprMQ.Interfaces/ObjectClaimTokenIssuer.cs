@@ -9,8 +9,8 @@ public class ObjectClaimTokenIssuer : IObjectClaimTokenIssuer
         _config = config ?? throw new ArgumentNullException(nameof(config));
     }
 
-    public string Issue(string queueId, BlobRef blob) =>
-        ObjectClaimToken.Create(blob.Key, blob.ContentType, _config.TokenTtl, _config.SigningKey, queueId, blob.Size);
+    public string Issue(string queueId, BlobRef blob, string contentType) =>
+        ObjectClaimToken.Create(blob.Key, contentType, _config.TokenTtl, _config.SigningKey, queueId, blob.Size);
 
     public bool TryResolve(string token, out ObjectClaimToken? claim, out bool isExpired) =>
         ObjectClaimToken.TryParse(token, _config.SigningKey, out claim, out isExpired);

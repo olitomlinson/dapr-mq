@@ -137,7 +137,6 @@ public class QueueActorExpiryTests
             CreatedAt = lockExpiresAt - 30,
             ExpiresAt = lockExpiresAt,
             Priority = 1,
-            HeadSegment = 0,
             Payload = "{\"n\":1}",
             CompetingConsumerMode = true,
             DeliveryCount = deliveryCount,
@@ -424,12 +423,12 @@ public class QueueActorExpiryTests
         var h = await CreateActorAsync(actorId: "orders-session-s1");
         h.State["lockexpired-lock"] = new LockState
         {
-            LockId = "lockexpired", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
+            LockId = "lockexpired", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, 
             Payload = "{\"n\":1}", CompetingConsumerMode = false, Sequence = 0, ExpiryAt = Now() - 10, ExpiryTtlSeconds = 3600
         };
         h.State["lockalivexx-lock"] = new LockState
         {
-            LockId = "lockalivexx", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
+            LockId = "lockalivexx", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, 
             Payload = "{\"n\":2}", CompetingConsumerMode = false, Sequence = 1, ExpiryAt = Now() + 3600, ExpiryTtlSeconds = 3600
         };
         h.State["locks_session"] = new List<string> { "lockexpired", "lockalivexx" };
@@ -588,7 +587,7 @@ public class QueueActorExpiryTests
         var h = await CreateActorAsync(actorId: "orders-session-s1-deadletter", lockConfig: new LockConfig { MaxDeliveryCount = 0, SweepBatchSize = 200 });
         h.State["lockalivexx-lock"] = new LockState
         {
-            LockId = "lockalivexx", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
+            LockId = "lockalivexx", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, 
             Payload = "{\"n\":1}", CompetingConsumerMode = false, ExpiryAt = Now() + 3600, ExpiryTtlSeconds = 3600
         };
         h.State["locks_session"] = new List<string> { "lockalivexx" };
@@ -735,12 +734,12 @@ public class QueueActorExpiryTests
         var captured = CaptureDeadLetters(h, deadLetterId: "orders-session-s1-deadletter");
         h.State["lockexpired-lock"] = new LockState
         {
-            LockId = "lockexpired", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
+            LockId = "lockexpired", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, 
             Payload = "{\"n\":1}", CompetingConsumerMode = false, Sequence = 0, ExpiryAt = Now() - 10, ExpiryTtlSeconds = 3600
         };
         h.State["lockalivexx-lock"] = new LockState
         {
-            LockId = "lockalivexx", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, HeadSegment = 0,
+            LockId = "lockalivexx", CreatedAt = Now() - 60, ExpiresAt = Now() - 30, Priority = 1, 
             Payload = "{\"n\":2}", CompetingConsumerMode = false, Sequence = 1, ExpiryAt = Now() + 3600, ExpiryTtlSeconds = 3600
         };
         h.State["locks_session"] = new List<string> { "lockexpired", "lockalivexx" };

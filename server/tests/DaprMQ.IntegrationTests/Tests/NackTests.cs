@@ -17,7 +17,7 @@ public class NackTests(DaprTestFixture fixture)
 
     private async Task EnqueueAsync(string queueId, params int[] ids)
     {
-        var items = ids.Select(id => new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id }), Priority: 1)).ToList();
+        var items = ids.Select(id => new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id }).GetRawText(), Priority: 1)).ToList();
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(items));
         response.EnsureSuccessStatusCode();
     }
@@ -34,7 +34,7 @@ public class NackTests(DaprTestFixture fixture)
         return Assert.Single(result!.Items);
     }
 
-    private static int IdOf(ApiDequeueLockedItem item) => ((JsonElement)item.Item).GetProperty("id").GetInt32();
+    private static int IdOf(ApiDequeueLockedItem item) => (JsonDocument.Parse(item.Payload!).RootElement).GetProperty("id").GetInt32();
 
     [Fact]
     public async Task Nack_ReturnsItemToItsOriginalPosition()

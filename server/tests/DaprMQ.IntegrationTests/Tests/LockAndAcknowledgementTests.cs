@@ -17,7 +17,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" });
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();
@@ -33,7 +33,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         Assert.NotNull(dequeueLockedResult);
         Assert.NotNull(dequeueLockedResult.Items);
         Assert.Single(dequeueLockedResult.Items);
-        Assert.NotNull(dequeueLockedResult.Items[0].Item);
+        Assert.NotNull(dequeueLockedResult.Items[0].Payload);
         Assert.NotNull(dequeueLockedResult.Items[0].LockId);
         Assert.True(dequeueLockedResult.Items[0].LockExpiresAt > 0);
 
@@ -58,10 +58,10 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         var queueId = $"{fixture.QueueId}-ack-test-{Guid.NewGuid():N}";
 
         var item1 = JsonSerializer.SerializeToElement(new { id = 1, value = "first-item" });
-        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(item1, Priority: 1) }));
+        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(item1.GetRawText(), Priority: 1) }));
 
         var item2 = JsonSerializer.SerializeToElement(new { id = 2, value = "second-item" });
-        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(item2, Priority: 1) }));
+        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(item2.GetRawText(), Priority: 1) }));
 
         // Act - Dequeue with acknowledgement
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
@@ -98,7 +98,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         Assert.NotNull(dequeueResult.Items);
         Assert.Single(dequeueResult.Items);
 
-        var itemElement = (JsonElement)dequeueResult.Items[0].Item;
+        var itemElement = JsonDocument.Parse(dequeueResult.Items[0].Payload!).RootElement;
         Assert.Equal(2, itemElement.GetProperty("id").GetInt32());
     }
 
@@ -110,7 +110,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" });
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();
@@ -153,7 +153,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" });
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();
@@ -186,7 +186,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         Assert.NotNull(dequeueResult.Items);
         Assert.Single(dequeueResult.Items);
 
-        var dequeuedItem = (JsonElement)dequeueResult.Items[0].Item;
+        var dequeuedItem = JsonDocument.Parse(dequeueResult.Items[0].Payload!).RootElement;
         Assert.Equal(1, dequeuedItem.GetProperty("id").GetInt32());
     }
 
@@ -216,7 +216,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" });
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();
@@ -270,7 +270,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" });
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();
@@ -323,7 +323,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" });
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();
@@ -382,7 +382,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" });
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();

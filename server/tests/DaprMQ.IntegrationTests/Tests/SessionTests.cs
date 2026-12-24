@@ -28,7 +28,7 @@ public class SessionTests(DaprTestFixture fixture)
     private async Task EnqueueAsync(string queueId, string? sessionId, object payload, int priority = 1)
     {
         var itemElement = JsonSerializer.SerializeToElement(payload);
-        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, priority, SessionId: sessionId) });
+        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), priority, SessionId: sessionId) });
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", request);
         var content = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"Enqueue failed: {response.StatusCode} - {content}");
@@ -112,7 +112,7 @@ public class SessionTests(DaprTestFixture fixture)
             var dequeueResult = await dequeueResponse.Content.ReadFromJsonAsync<ApiDequeueResponse>();
             Assert.NotNull(dequeueResult);
             var item = Assert.Single(dequeueResult!.Items);
-            Assert.Equal(expectedSeq, ((JsonElement)item.Item).GetProperty("seq").GetInt32());
+            Assert.Equal(expectedSeq, (JsonDocument.Parse(item.Payload!).RootElement).GetProperty("seq").GetInt32());
         }
     }
 
@@ -139,16 +139,16 @@ public class SessionTests(DaprTestFixture fixture)
         var resultA = await (await dequeueTaskA).Content.ReadFromJsonAsync<ApiDequeueResponse>();
         var resultB = await (await dequeueTaskB).Content.ReadFromJsonAsync<ApiDequeueResponse>();
 
-        Assert.Equal("s1", ((JsonElement)resultA!.Items[0].Item).GetProperty("session").GetString());
-        Assert.Equal(1, ((JsonElement)resultA.Items[0].Item).GetProperty("seq").GetInt32());
-        Assert.Equal("s2", ((JsonElement)resultB!.Items[0].Item).GetProperty("session").GetString());
-        Assert.Equal(1, ((JsonElement)resultB.Items[0].Item).GetProperty("seq").GetInt32());
+        Assert.Equal("s1", (JsonDocument.Parse(resultA!.Items[0].Payload!).RootElement).GetProperty("session").GetString());
+        Assert.Equal(1, (JsonDocument.Parse(resultA.Items[0].Payload!).RootElement).GetProperty("seq").GetInt32());
+        Assert.Equal("s2", (JsonDocument.Parse(resultB!.Items[0].Payload!).RootElement).GetProperty("session").GetString());
+        Assert.Equal(1, (JsonDocument.Parse(resultB.Items[0].Payload!).RootElement).GetProperty("seq").GetInt32());
 
         // Second dequeue on each session continues its own strict FIFO order, unaffected by the other.
         var secondA = await (await DequeueAsync(queueId, "s1", leaseA.LeaseId)).Content.ReadFromJsonAsync<ApiDequeueResponse>();
         var secondB = await (await DequeueAsync(queueId, "s2", leaseB.LeaseId)).Content.ReadFromJsonAsync<ApiDequeueResponse>();
-        Assert.Equal(2, ((JsonElement)secondA!.Items[0].Item).GetProperty("seq").GetInt32());
-        Assert.Equal(2, ((JsonElement)secondB!.Items[0].Item).GetProperty("seq").GetInt32());
+        Assert.Equal(2, (JsonDocument.Parse(secondA!.Items[0].Payload!).RootElement).GetProperty("seq").GetInt32());
+        Assert.Equal(2, (JsonDocument.Parse(secondB!.Items[0].Payload!).RootElement).GetProperty("seq").GetInt32());
     }
 
     [Fact]
@@ -171,9 +171,9 @@ public class SessionTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { seq = 1 });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement),
-            new ApiEnqueueItem(itemElement, SessionId: "s1"),
-            new ApiEnqueueItem(itemElement, SessionId: "s2")
+            new ApiEnqueueItem(itemElement.GetRawText()),
+            new ApiEnqueueItem(itemElement.GetRawText(), SessionId: "s1"),
+            new ApiEnqueueItem(itemElement.GetRawText(), SessionId: "s2")
         });
 
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", request);

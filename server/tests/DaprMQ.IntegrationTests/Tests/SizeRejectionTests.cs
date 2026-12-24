@@ -1,3 +1,4 @@
+using DaprMQ.IntegrationTests.Infrastructure;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -12,7 +13,7 @@ internal static class SizeRejection
 
     public static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path, params string[] itemsJson) =>
         await client.PostAsync(path, new StringContent(
-            "{\"items\":[" + string.Join(",", itemsJson.Select(i => "{\"item\":" + i + "}")) + "]}", Encoding.UTF8, "application/json"));
+            "{\"items\":[" + string.Join(",", itemsJson.Select(i => "{\"payload\":" + JsonSerializer.Serialize(i) + "}")) + "]}", Encoding.UTF8, "application/json"));
 
     public static async Task<string> AssertRefusedAsync(HttpResponseMessage response)
     {
@@ -163,7 +164,7 @@ public class OffloadOffSizeRejectionTests(OffloadOffTestFixture fixture)
         using var json = JsonDocument.Parse(body);
         var items = json.RootElement.GetProperty("items").EnumerateArray().ToList();
         lockIds?.AddRange(items.Select(i => i.GetProperty("lockId").GetString()!));
-        return items.Select(i => int.Parse(i.GetProperty("item").GetString()![..3])).ToList();
+        return items.Select(i => int.Parse(i.PayloadJson().GetString()![..3])).ToList();
     }
 
     /// <summary>
@@ -200,7 +201,7 @@ public class OffloadOffSizeRejectionTests(OffloadOffTestFixture fixture)
 
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             received.AddRange(json.RootElement.GetProperty("items").EnumerateArray()
-                .Select(i => int.Parse(i.GetProperty("item").GetString()![..3])));
+                .Select(i => int.Parse(i.PayloadJson().GetString()![..3])));
         }
 
         Assert.Equal(Enumerable.Range(0, 180), received);
@@ -230,6 +231,7 @@ public class RaisedBodyLimitTests(RaisedBodyLimitTestFixture fixture)
         var body = await dequeued.Content.ReadAsStringAsync();
 
         Assert.True(dequeued.StatusCode == HttpStatusCode.OK, $"dequeue returned {(int)dequeued.StatusCode}: {body[..Math.Min(body.Length, 500)]}");
-        Assert.True(body.Contains(item), "the item was not returned whole");
+        using var json = JsonDocument.Parse(body);
+        Assert.True(json.RootElement.GetProperty("items")[0].GetProperty("payload").GetString() == item, "the item was not returned whole");
     }
 }

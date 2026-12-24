@@ -155,7 +155,6 @@ public class QueueActorLockExpiryTests
             CreatedAt = expiresAt - 30,
             ExpiresAt = expiresAt,
             Priority = priority,
-            HeadSegment = 0,
             Payload = itemJson,
             CompetingConsumerMode = true
         };
