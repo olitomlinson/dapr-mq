@@ -38,6 +38,7 @@ export interface PayloadTokenFields {
   payloadRaw?: Uint8Array;
   objectClaimToken: string;
   payloadSize: number;
+  payloadIsText?: boolean;
   contentType: string;
 }
 

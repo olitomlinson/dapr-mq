@@ -127,7 +127,7 @@ await client.cancel_scheduled("reminders", result.schedule_ids[0])
 Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
 
 - **Streaming calls** (`enqueue_stream`, `dequeue_stream`) carry the payload as bytes, of any content type, up to the server's object limit (1 GiB by default). Neither the SDK nor the server holds it in memory.
-- **Buffered calls** (`dequeue_locked`, `consume`, `consume_session`, `QueueConsumer`, `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `text` or `bytes`. A larger one arrives with both `None`, and `object_claim_token` and `payload_size` set: open it with `open_object(token)`, or `open_payload()` on the item.
+- **Buffered calls** (`dequeue_locked`, `consume`, `consume_session`, `QueueConsumer`, `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `text` or `bytes`. A larger one arrives with both `None`, and `object_claim_token`, `payload_size` and `payload_is_text` (whether it was sent as text) set: open it with `open_object(token)`, or `open_payload()` on the item.
 
 ```python
 # Stream in. Bytes, and a seekable binary file (sent from its current position), are re-sent after

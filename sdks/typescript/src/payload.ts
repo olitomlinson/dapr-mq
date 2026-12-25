@@ -81,6 +81,8 @@ export interface DeliveredPayload {
   objectClaimToken?: string;
   /** With objectClaimToken: the payload's size in bytes. */
   payloadSize?: number;
+  /** With objectClaimToken: whether the payload was sent as text rather than bytes. */
+  payloadIsText?: boolean;
   /** The payload's bytes, whichever form it was sent in; empty for a claim token. */
   payload(): Uint8Array;
   /** The payload parsed as JSON, from either form. */
@@ -93,7 +95,7 @@ export type OpenObject = (objectClaimToken: string, options?: { signal?: AbortSi
 
 /** A delivery's payload: its inline text or bytes, or its claim token. */
 export function deliveredPayload(
-  fields: { text?: string; bytes?: Uint8Array; contentType?: string; objectClaimToken?: string; payloadSize?: number },
+  fields: { text?: string; bytes?: Uint8Array; contentType?: string; objectClaimToken?: string; payloadSize?: number; payloadIsText?: boolean },
   openObject: OpenObject,
 ): DeliveredPayload {
   const objectClaimToken = fields.objectClaimToken || undefined;
@@ -106,6 +108,7 @@ export function deliveredPayload(
     contentType,
     objectClaimToken,
     payloadSize: objectClaimToken ? fields.payloadSize : undefined,
+    payloadIsText: objectClaimToken ? fields.payloadIsText === true : undefined,
     payload,
     decodeJson: <T>() => JSON.parse(text ?? new TextDecoder().decode(payload())) as T,
     openPayload: (signal?: AbortSignal) => {

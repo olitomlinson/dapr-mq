@@ -303,6 +303,9 @@ type Body struct {
 	ContentType      string
 	ObjectClaimToken string
 	PayloadSize      int64
+	// PayloadIsText says, with a claim token, whether the payload was sent as text rather than bytes,
+	// so the fetched bytes can be handed on in their form.
+	PayloadIsText bool
 
 	open func(ctx context.Context, token string) (*PayloadStream, error)
 }
@@ -335,13 +338,13 @@ func (b Body) OpenPayload(ctx context.Context) (*PayloadStream, error) {
 }
 
 // bodyOf is a delivery's Body: its inline payload, or its claim token.
-func bodyOf(text string, payloadBytes []byte, contentType, token string, size int64, open func(context.Context, string) (*PayloadStream, error)) Body {
+func bodyOf(text string, payloadBytes []byte, contentType, token string, size int64, isText bool, open func(context.Context, string) (*PayloadStream, error)) Body {
 	if contentType == "" {
 		contentType = "application/json"
 	}
 	b := Body{Text: text, Bytes: payloadBytes, ContentType: contentType}
 	if token != "" {
-		b.ObjectClaimToken, b.PayloadSize, b.open = token, size, open
+		b.ObjectClaimToken, b.PayloadSize, b.PayloadIsText, b.open = token, size, isText, open
 	}
 	return b
 }

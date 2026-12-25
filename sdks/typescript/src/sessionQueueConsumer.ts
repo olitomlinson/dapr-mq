@@ -271,6 +271,7 @@ export class SessionQueueConsumer {
       applicationProperties: delivery.applicationProperties,
       objectClaimToken: delivery.objectClaimToken,
       payloadSize: delivery.payloadSize,
+      payloadIsText: delivery.payloadIsText,
       contentType: delivery.contentType,
       openPayload: delivery.openPayload,
     };

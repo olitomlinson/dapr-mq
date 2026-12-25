@@ -219,7 +219,7 @@ func TestOpenObjectEscapesTheTokenAndMapsFailures(t *testing.T) {
 }
 
 func TestOpenPayloadReadsInlineJSONOrFetchesByToken(t *testing.T) {
-	inline := QueueDelivery{Body: bodyOf(`{"n":1}`, nil, "", "", 0, nil)}
+	inline := QueueDelivery{Body: bodyOf(`{"n":1}`, nil, "", "", 0, false, nil)}
 	p, err := inline.OpenPayload(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func TestOpenPayloadReadsInlineJSONOrFetchesByToken(t *testing.T) {
 	}
 
 	var opened string
-	big := QueueDelivery{Body: bodyOf("", nil, "application/json", "tok", 10, func(_ context.Context, token string) (*PayloadStream, error) {
+	big := QueueDelivery{Body: bodyOf("", nil, "application/json", "tok", 10, false, func(_ context.Context, token string) (*PayloadStream, error) {
 		opened = token
 		return &PayloadStream{Body: io.NopCloser(strings.NewReader("{}")), ContentType: "application/json"}, nil
 	})}

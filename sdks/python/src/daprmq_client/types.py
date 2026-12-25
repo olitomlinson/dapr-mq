@@ -81,6 +81,8 @@ class DequeueLockedItem(DeliveredPayload):
     ``text`` and ``bytes`` are then None. Read it with ``open_payload()``."""
     payload_size: int | None = None
     """With ``object_claim_token``: the payload's size in bytes."""
+    payload_is_text: bool | None = None
+    """With ``object_claim_token``: whether the payload was sent as text rather than bytes."""
     content_type: str = "application/json"
     """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
@@ -170,6 +172,8 @@ class SessionDelivery(DeliveredPayload):
     ``text`` and ``bytes`` are then None. Read it with ``open_payload()``."""
     payload_size: int | None = None
     """With ``object_claim_token``: the payload's size in bytes."""
+    payload_is_text: bool | None = None
+    """With ``object_claim_token``: whether the payload was sent as text rather than bytes."""
     content_type: str = "application/json"
     """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
@@ -207,6 +211,8 @@ class QueueDelivery(DeliveredPayload):
     ``text`` and ``bytes`` are then None. Read it with ``open_payload()``."""
     payload_size: int | None = None
     """With ``object_claim_token``: the payload's size in bytes."""
+    payload_is_text: bool | None = None
+    """With ``object_claim_token``: whether the payload was sent as text rather than bytes."""
     content_type: str = "application/json"
     """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)

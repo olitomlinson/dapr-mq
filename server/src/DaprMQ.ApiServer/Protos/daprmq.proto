@@ -231,6 +231,10 @@ message DequeueSuccess {
 
   // One entry per item, in step with payload: empty when the item has none.
   repeated ApplicationProperties application_properties = 9;
+
+  // For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+  // consumer can hand on the fetched bytes in their form. False for an inline payload (parallel array).
+  repeated bool payload_is_text = 10;
 }
 
 // Queue is empty
@@ -311,6 +315,10 @@ message DequeueLockedSuccess {
 
   // One entry per item, in step with payload: empty when the item has none.
   repeated ApplicationProperties application_properties = 11;
+
+  // For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+  // consumer can hand on the fetched bytes in their form. False for an inline payload (parallel array).
+  repeated bool payload_is_text = 13;
 
   // How many times each item has been delivered, counting this delivery (1 on the first) (parallel array).
   repeated int32 delivery_count = 12;
@@ -669,6 +677,9 @@ message SessionDelivered {
   // GET /object/{token}, and its size in bytes. The payload is then unset.
   string object_claim_token = 8;
   int64 payload_size = 9;
+  // For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+  // consumer can hand on the fetched bytes in their form. False for an inline payload.
+  bool payload_is_text = 13;
 
   // The payload's media type, set for every item (application/json unless the producer gave another).
   string content_type = 10;
@@ -808,6 +819,9 @@ message ConsumeDelivered {
   // GET /object/{token}, and its size in bytes. The payload is then unset.
   string object_claim_token = 9;
   int64 payload_size = 10;
+  // For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+  // consumer can hand on the fetched bytes in their form. False for an inline payload.
+  bool payload_is_text = 14;
 
   // The payload's media type, set for every item (application/json unless the producer gave another).
   string content_type = 11;

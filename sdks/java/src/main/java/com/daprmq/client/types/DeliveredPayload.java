@@ -21,6 +21,12 @@ public interface DeliveredPayload {
     /** The payload's media type. */
     String contentType();
 
+    /**
+     * With a claim token: whether the payload was sent as text rather than bytes, so the fetched bytes
+     * can be handed on in their form; null for an inline payload.
+     */
+    Boolean payloadIsText();
+
     /** The payload's bytes, whichever form it was sent in; empty for a claim token. */
     default byte[] payload() {
         if (bytes() != null) {

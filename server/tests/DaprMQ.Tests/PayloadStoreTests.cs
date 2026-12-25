@@ -185,11 +185,21 @@ public class PayloadStoreTests
         Assert.Null(delivered.Payload);
         Assert.Null(delivered.PayloadBase64);
         Assert.Equal(DeliveryCap + 1, delivered.PayloadSize);
+        Assert.True(delivered.PayloadIsText);
         Assert.Equal("application/json", delivered.ContentType);
         Assert.True(_issuer.TryResolve(delivered.ObjectClaimToken!, out var claim, out _));
         Assert.Equal("q/1", claim!.BlobReference);
         Assert.Equal("orders", claim.QueueId);
         _store.Verify(s => s.DownloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Deliver_BinaryBlobOverTheCap_SaysItsPayloadIsNotText()
+    {
+        var delivered = await Create().DeliverAsync("orders", new EnqueueItem { Blob = new BlobRef("q/1", DeliveryCap + 1, IsText: false) });
+
+        Assert.NotNull(delivered.ObjectClaimToken);
+        Assert.False(delivered.PayloadIsText);
     }
 
     [Fact]

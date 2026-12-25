@@ -350,7 +350,8 @@ public partial class QueueController : ControllerBase
                         payload.PayloadSize,
                         payload.ContentType,
                         item.ApplicationProperties,
-                        item.DeliveryCount + 1));
+                        item.DeliveryCount + 1,
+                        payload.PayloadIsText));
                 }
 
                 return Ok(new ApiDequeueLockedResponse(apiItems, result.Locked, result.Message));
@@ -379,7 +380,8 @@ public partial class QueueController : ControllerBase
                         payload.ObjectClaimToken,
                         payload.PayloadSize,
                         payload.ContentType,
-                        item.ApplicationProperties));
+                        item.ApplicationProperties,
+                        payload.PayloadIsText));
                 }
 
                 return Ok(new ApiDequeueResponse(apiItems));

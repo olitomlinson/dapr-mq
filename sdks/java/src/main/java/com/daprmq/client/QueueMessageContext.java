@@ -14,7 +14,7 @@ import java.util.function.Supplier;
  * @param openPayload   Opens the payload as a stream: fetched by its claim token, or the inline payload.
  */
 public record QueueMessageContext(String queueId, String lockId, String text, byte[] bytes, int priority, int deliveryCount, MessageExpiry expiry,
-                                  String objectClaimToken, Long payloadSize, String contentType,
+                                  String objectClaimToken, Long payloadSize, Boolean payloadIsText, String contentType,
                                   Supplier<PayloadStream> openPayload, Map<String, String> applicationProperties) implements DeliveredPayload {
     public QueueMessageContext {
         applicationProperties = applicationProperties == null ? Map.of() : Map.copyOf(applicationProperties);

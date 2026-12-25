@@ -428,6 +428,7 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
                     i.path("priority").asInt(), i.path("lockId").asText(), i.path("lockExpiresAt").asDouble(), expiry,
                     token == null || token.isEmpty() ? null : token,
                     i.hasNonNull("payloadSize") ? i.get("payloadSize").asLong() : null,
+                    token == null || token.isEmpty() ? null : i.path("payloadIsText").asBoolean(false),
                     Json.textOrNull(i, "contentType"),
                     propertiesOf(i.path("applicationProperties")),
                     i.path("deliveryCount").asInt(1)));

@@ -15,6 +15,7 @@ export interface DequeueLockedItemWire {
   payloadBase64?: string;
   objectClaimToken?: string;
   payloadSize?: number;
+  payloadIsText?: boolean;
   contentType?: string;
   priority: number;
   lockId: string;

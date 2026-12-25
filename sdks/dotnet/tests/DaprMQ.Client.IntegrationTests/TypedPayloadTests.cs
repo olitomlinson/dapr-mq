@@ -135,4 +135,32 @@ public class TypedPayloadTests(DaprTestFixture fixture) : IntegrationTestBase(fi
         Assert.Equal("image/png", item.ContentType);
         Assert.Null(item.ObjectClaimToken);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AClaimToken_SaysWhetherItsPayloadWasSentAsText(bool asText)
+    {
+        var client = CreateClient();
+        var queueId = NewQueueId();
+        var large = new string('t', 5 * 1024 * 1024);
+        var item = asText
+            ? new EnqueueItemDto { Text = large, ContentType = "text/plain" }
+            : new EnqueueItemDto { Bytes = Encoding.UTF8.GetBytes(large), ContentType = "text/plain" };
+        await client.EnqueueAsync(queueId, [item, item]);
+
+        var locked = await client.DequeueLockedAsync(queueId, allowCompetingConsumers: true);
+        var viaHttp = Assert.Single(locked!.Items);
+        Assert.NotNull(viaHttp.ObjectClaimToken);
+        Assert.Equal(asText, viaHttp.PayloadIsText);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await foreach (var delivery in client.ConsumeAsync(queueId, new ConsumeOptions { AllowCompetingConsumers = true }, cts.Token))
+        {
+            Assert.NotNull(delivery.ObjectClaimToken);
+            Assert.Equal(asText, delivery.PayloadIsText);
+            await delivery.AckAsync(cts.Token);
+            break;
+        }
+    }
 }

@@ -105,7 +105,8 @@ Items of any size need nothing special to enqueue. How a large one comes back de
 
 - **Buffered calls** (`DequeueLockedAsync`, `ConsumeAsync`, `ConsumeSessionAsync`, `QueueConsumer`,
   `SessionQueueConsumer`) return a payload over the server's inline delivery cap (4 MiB by default)
-  without `Item`. `ObjectClaimToken`, `PayloadSize` and `ContentType` are set instead.
+  with neither `Text` nor `Bytes`. `ObjectClaimToken`, `PayloadSize`, `PayloadIsText` (whether it was
+  sent as text) and `ContentType` are set instead.
 - **Streaming calls** return the payload as a stream, of any content type, up to the server's
   `DAPRMQ_OBJECT_MAX_BYTES` (1 GiB by default). Neither the SDK nor the server holds it in memory.
 

@@ -117,7 +117,7 @@ Items of any size need nothing special to enqueue. How a large one comes back de
   server's object limit (1 GiB by default), without buffering it in memory. Any content type.
 - **Buffered calls** (`dequeueLocked`, `consume`, `consumeSession`, `QueueConsumer`,
   `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `text()` or `bytes()`. A larger
-  one arrives with both null and an `objectClaimToken`, plus `payloadSize`: open it with
+  one arrives with both null and an `objectClaimToken`, plus `payloadSize` and `payloadIsText` (whether it was sent as text): open it with
   `openObject(token)`. A small `enqueueStream` body is stored inline, and delivered as `bytes()`.
 
 ```java

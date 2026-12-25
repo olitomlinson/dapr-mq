@@ -64,4 +64,38 @@ describe("typed payloads", () => {
 
     expect([deliveries[0].text, deliveries[0].bytes, deliveries[0].contentType]).toEqual([undefined, new Uint8Array([1, 2, 3]), "image/png"]);
   });
+
+  it("dequeueLocked says whether a claim token's payload was sent as text", async () => {
+    const fake = fakeFetch(200, {
+      items: [
+        { objectClaimToken: "t1", payloadSize: 9, payloadIsText: true, contentType: "text/plain", priority: 1, lockId: "L1", lockExpiresAt: 1 },
+        { objectClaimToken: "t2", payloadSize: 9, contentType: "image/png", priority: 1, lockId: "L2", lockExpiresAt: 1 },
+        { payload: "hi", contentType: "text/plain", priority: 1, lockId: "L3", lockExpiresAt: 1 },
+      ],
+      locked: false,
+    });
+
+    const result = await httpClient(fake.fetch).dequeueLocked("q", { count: 3 });
+
+    expect(result!.items.map((i) => i.payloadIsText)).toEqual([true, false, undefined]);
+  });
+
+  it("consume says whether a claim token's payload was sent as text", async () => {
+    const stream = new FakeDuplexStream();
+    stream.emitData({
+      payload: "delivered",
+      delivered: {
+        lockId: "L1", contentType: "text/plain", priority: 1, lockExpiresAt: 1, deliveryCount: 1,
+        objectClaimToken: "t1", payloadSize: 9, payloadIsText: true,
+      },
+    });
+    stream.emitEnd();
+
+    const deliveries: QueueDelivery[] = [];
+    for await (const d of new DaprMQClient({ httpBaseUrl: "http://localhost:5000", grpcClient: fakeGrpcClient(stream) }).consume("q")) {
+      deliveries.push(d);
+    }
+
+    expect(deliveries[0].payloadIsText).toBe(true);
+  });
 });

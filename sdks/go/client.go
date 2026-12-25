@@ -311,6 +311,7 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 			ObjectClaimToken         string   `json:"objectClaimToken"`
 			PayloadSize              int64    `json:"payloadSize"`
 			ContentType              string   `json:"contentType"`
+			PayloadIsText            bool     `json:"payloadIsText"`
 			DeliveryCount            int      `json:"deliveryCount"`
 
 			ApplicationProperties map[string]string `json:"applicationProperties"`
@@ -333,7 +334,7 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 			Priority: item.Priority, LockID: item.LockID, LockExpiresAt: unixSeconds(item.LockExpiresAt),
 			DeliveryCount:         item.DeliveryCount,
 			MessageExpiry:         messageExpiry(item.ExpiryAt, item.ExpiryTTLSeconds, item.OriginalExpiryTTLSeconds),
-			Body:                  bodyOf(item.Payload, payloadBytes, item.ContentType, item.ObjectClaimToken, item.PayloadSize, c.OpenObject),
+			Body:                  bodyOf(item.Payload, payloadBytes, item.ContentType, item.ObjectClaimToken, item.PayloadSize, item.PayloadIsText, c.OpenObject),
 			ApplicationProperties: properties(item.ApplicationProperties),
 		}
 	}

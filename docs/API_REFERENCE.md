@@ -101,12 +101,18 @@ Large items need nothing from the producer: enqueue them like any other.
     "lockExpiresAt": 1780000123.45,
     "objectClaimToken": "eyJhbGciOiJIUzI1NiIs...",
     "payloadSize": 5242880,
+    "payloadIsText": true,
     "contentType": "application/json"
   }
   ```
 
-  Over gRPC, neither payload field is set and `object_claim_token` and `payload_size` are set
-  (parallel arrays on `Dequeue`/`DequeueLocked`, fields on `Consume`/`ConsumeSession` deliveries).
+  `payloadIsText` says whether the payload was sent as text (`payload`) rather than bytes
+  (`payloadBase64`). The fetch returns only the raw bytes, so a consumer that hands the payload on
+  can keep its form.
+
+  Over gRPC, neither payload field is set and `object_claim_token`, `payload_size` and
+  `payload_is_text` are set (parallel arrays on `Dequeue`/`DequeueLocked`, fields on
+  `Consume`/`ConsumeSession` deliveries).
 - **Batches.** A dequeue with `count` > 1 stops before its payloads pass 12 MiB, so it can return fewer
   items than asked for. It always returns at least one.
 - **Clean-up.** The stored copy is deleted 24 hours (`DAPRMQ_BLOB_REAP_BACKSTOP_SECONDS`) after the
@@ -643,7 +649,7 @@ Practical implications:
 ### Delivering large objects
 
 The sink follows the same delivery rule as `dequeue`: a payload over `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`
-arrives with neither payload field, carrying `objectClaimToken`, `payloadSize` and `contentType`
+arrives with neither payload field, carrying `objectClaimToken`, `payloadSize`, `payloadIsText` and `contentType`
 (see [Large Payloads](#large-payloads)). Your endpoint fetches it itself:
 
 ```bash

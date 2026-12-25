@@ -126,7 +126,7 @@ Durations sent to the server (`TTL`, `LeaseDuration`, `ExtendLock`'s `additional
 Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
 
 - **Streaming calls** (`EnqueueStream`, `DequeueStream`) carry the payload as bytes, of any content type, up to the server's object limit (1 GiB by default). Neither the SDK nor the server holds it in memory.
-- **Buffered calls** (`DequeueLocked`, `Consume`, `ConsumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `Text` or `Bytes`. A larger one arrives with neither, and `ObjectClaimToken` and `PayloadSize` set (with `ContentType`, on the embedded `Body`): open it with `OpenObject`. A small `EnqueueStream` body is stored inline, and delivered as `Bytes`.
+- **Buffered calls** (`DequeueLocked`, `Consume`, `ConsumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `Text` or `Bytes`. A larger one arrives with neither, and `ObjectClaimToken`, `PayloadSize` and `PayloadIsText` (whether it was sent as text) set (with `ContentType`, on the embedded `Body`): open it with `OpenObject`. A small `EnqueueStream` body is stored inline, and delivered as `Bytes`.
 
 ```go
 // Stream in. An io.ReadSeeker (*os.File, *bytes.Reader) is rewound and retried after a failed

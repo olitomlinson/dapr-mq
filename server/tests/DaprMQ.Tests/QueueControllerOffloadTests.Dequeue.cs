@@ -58,7 +58,7 @@ public partial class QueueControllerOffloadTests
     public async Task Dequeue_OverTheDeliveryCap_ReturnsTheClaimTokenInsteadOfTheItem()
     {
         _payloads.Setup(p => p.DeliverAsync("q", It.Is<ITypedPayload>(i => i.Blob == BlobA), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DeliveredPayload(null, null, "application/json", "token-a", 5_000_000));
+            .ReturnsAsync(new DeliveredPayload(null, null, "application/json", "token-a", 5_000_000, PayloadIsText: true));
         _invoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<DequeueRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { Payload = string.Empty, Priority = 1, Blob = BlobA }] });
 
@@ -68,6 +68,7 @@ public partial class QueueControllerOffloadTests
         Assert.Null(item.Payload);
         Assert.Equal("token-a", item.ObjectClaimToken);
         Assert.Equal(5_000_000, item.PayloadSize);
+        Assert.True(item.PayloadIsText);
         Assert.Equal("application/json", item.ContentType);
     }
 
@@ -75,7 +76,7 @@ public partial class QueueControllerOffloadTests
     public async Task DequeueLocked_OverTheDeliveryCap_ReturnsTheClaimTokenInsteadOfTheItem()
     {
         _payloads.Setup(p => p.DeliverAsync("q", It.Is<ITypedPayload>(i => i.Blob == BlobA), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DeliveredPayload(null, null, "application/json", "token-a", 5_000_000));
+            .ReturnsAsync(new DeliveredPayload(null, null, "application/json", "token-a", 5_000_000, PayloadIsText: true));
         _invoker.Setup(i => i.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DequeueLockedResponse
             {
@@ -87,6 +88,7 @@ public partial class QueueControllerOffloadTests
         var item = Assert.Single(Assert.IsType<ApiDequeueLockedResponse>(result.Value).Items);
         Assert.Null(item.Payload);
         Assert.Equal("token-a", item.ObjectClaimToken);
+        Assert.True(item.PayloadIsText);
         Assert.Equal("l1", item.LockId);
     }
 }

@@ -60,6 +60,9 @@ public record DequeueLockedItemDto(
     double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null,
     string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null) : IDeliveredPayload
 {
+    /// <summary>With ObjectClaimToken: whether the payload was sent as text rather than bytes, so the fetched bytes can be handed on in their form.</summary>
+    public bool? PayloadIsText { get; init; }
+
     /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
     public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
 
@@ -167,6 +170,8 @@ public sealed class SessionDelivery : IDeliveredPayload
     /// <summary>Set, with PayloadSize, when the payload is over the inline delivery cap: Text and Bytes are then null.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
+    /// <summary>With ObjectClaimToken: whether the payload was sent as text rather than bytes, so the fetched bytes can be handed on in their form.</summary>
+    public bool? PayloadIsText { get; init; }
     public string? ContentType { get; init; }
 
     /// <summary>The payload as a stream with its content type: fetched by its claim token, or the inline payload.</summary>
@@ -255,6 +260,8 @@ public sealed class QueueDelivery : IDeliveredPayload
     /// <summary>Set, with PayloadSize, when the payload is over the inline delivery cap: Text and Bytes are then null.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
+    /// <summary>With ObjectClaimToken: whether the payload was sent as text rather than bytes, so the fetched bytes can be handed on in their form.</summary>
+    public bool? PayloadIsText { get; init; }
     public string? ContentType { get; init; }
 
     /// <summary>The payload as a stream with its content type: fetched by its claim token, or the inline payload.</summary>

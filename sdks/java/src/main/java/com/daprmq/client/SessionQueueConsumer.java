@@ -182,7 +182,7 @@ public final class SessionQueueConsumer implements AutoCloseable {
 
     private void handleDelivery(SessionDelivery delivery) {
         SessionMessageContext context = new SessionMessageContext(queueId, delivery.sessionId(), delivery.lockId(), delivery.text(), delivery.bytes(), delivery.priority(), delivery.expiry(),
-                delivery.objectClaimToken(), delivery.payloadSize(), delivery.contentType(), delivery.openPayload(), delivery.applicationProperties());
+                delivery.objectClaimToken(), delivery.payloadSize(), delivery.payloadIsText(), delivery.contentType(), delivery.openPayload(), delivery.applicationProperties());
         try {
             handler.handle(context);
             delivery.ack().run();

@@ -262,6 +262,7 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
                                         delivered.hasOriginalExpiryTtlSeconds() ? delivered.getOriginalExpiryTtlSeconds() : null),
                                 token,
                                 token == null ? null : delivered.getPayloadSize(),
+                                token == null ? null : delivered.getPayloadIsText(),
                                 contentType,
                                 token == null ? () -> PayloadStream.inline(inline, contentType) : () -> openObject.apply(token),
                                 delivered.getApplicationPropertiesMap());

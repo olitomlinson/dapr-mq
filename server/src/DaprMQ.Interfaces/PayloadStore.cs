@@ -146,9 +146,9 @@ public partial class PayloadStoreConfig
 /// <summary>
 /// How a buffered call returns one item's payload: inline in the form it was sent (Payload or
 /// PayloadBase64), or, when the delivery rule says not to, as a signed claim token with the payload's
-/// size. ContentType is always set.
+/// size, and whether it was sent as text (PayloadIsText). ContentType is always set.
 /// </summary>
-public record DeliveredPayload(string? Payload, string? PayloadBase64, string ContentType, string? ObjectClaimToken = null, long? PayloadSize = null);
+public record DeliveredPayload(string? Payload, string? PayloadBase64, string ContentType, string? ObjectClaimToken = null, long? PayloadSize = null, bool? PayloadIsText = null);
 
 public enum ClaimStatus { Ok, Invalid, Expired, NotFound }
 
@@ -347,7 +347,7 @@ public partial class PayloadStore(
         }
         if (!config.DeliversInline(blob))
         {
-            return new DeliveredPayload(null, null, contentType, tokens.Issue(queueId, blob, contentType), blob.Size);
+            return new DeliveredPayload(null, null, contentType, tokens.Issue(queueId, blob, contentType), blob.Size, blob.IsText);
         }
         await using var stream = await objectStore.DownloadAsync(blob.Key, cancellationToken);
         using var buffer = new MemoryStream();

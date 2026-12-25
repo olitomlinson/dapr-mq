@@ -30,6 +30,7 @@ public record QueueDelivery(
         MessageExpiry expiry,
         String objectClaimToken,
         Long payloadSize,
+        Boolean payloadIsText,
         String contentType,
         Supplier<PayloadStream> openPayload,
         Map<String, String> applicationProperties) implements DeliveredPayload {

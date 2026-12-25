@@ -100,6 +100,7 @@ def _grpc_payload(message) -> dict:
     if message.object_claim_token:
         fields["object_claim_token"] = message.object_claim_token
         fields["payload_size"] = message.payload_size
+        fields["payload_is_text"] = message.payload_is_text
     return fields
 
 
@@ -419,6 +420,7 @@ class DaprMQClient:
                 original_expiry_ttl_seconds=i.get("originalExpiryTtlSeconds"),
                 object_claim_token=i.get("objectClaimToken"),
                 payload_size=i.get("payloadSize"),
+                payload_is_text=bool(i.get("payloadIsText")) if i.get("objectClaimToken") else None,
                 content_type=i.get("contentType") or "application/json",
                 application_properties=dict(i.get("applicationProperties") or {}),
                 _open_object=self.open_object,

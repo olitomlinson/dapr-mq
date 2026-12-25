@@ -791,8 +791,11 @@ type DequeueSuccess struct {
 	ContentType      []string `protobuf:"bytes,8,rep,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
 	// One entry per item, in step with payload: empty when the item has none.
 	ApplicationProperties []*ApplicationProperties `protobuf:"bytes,9,rep,name=application_properties,json=applicationProperties,proto3" json:"application_properties,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+	// consumer can hand on the fetched bytes in their form. False for an inline payload (parallel array).
+	PayloadIsText []bool `protobuf:"varint,10,rep,packed,name=payload_is_text,json=payloadIsText,proto3" json:"payload_is_text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DequeueSuccess) Reset() {
@@ -884,6 +887,13 @@ func (x *DequeueSuccess) GetContentType() []string {
 func (x *DequeueSuccess) GetApplicationProperties() []*ApplicationProperties {
 	if x != nil {
 		return x.ApplicationProperties
+	}
+	return nil
+}
+
+func (x *DequeueSuccess) GetPayloadIsText() []bool {
+	if x != nil {
+		return x.PayloadIsText
 	}
 	return nil
 }
@@ -1200,6 +1210,9 @@ type DequeueLockedSuccess struct {
 	ContentType      []string `protobuf:"bytes,10,rep,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
 	// One entry per item, in step with payload: empty when the item has none.
 	ApplicationProperties []*ApplicationProperties `protobuf:"bytes,11,rep,name=application_properties,json=applicationProperties,proto3" json:"application_properties,omitempty"`
+	// For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+	// consumer can hand on the fetched bytes in their form. False for an inline payload (parallel array).
+	PayloadIsText []bool `protobuf:"varint,13,rep,packed,name=payload_is_text,json=payloadIsText,proto3" json:"payload_is_text,omitempty"`
 	// How many times each item has been delivered, counting this delivery (1 on the first) (parallel array).
 	DeliveryCount []int32 `protobuf:"varint,12,rep,packed,name=delivery_count,json=deliveryCount,proto3" json:"delivery_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1309,6 +1322,13 @@ func (x *DequeueLockedSuccess) GetContentType() []string {
 func (x *DequeueLockedSuccess) GetApplicationProperties() []*ApplicationProperties {
 	if x != nil {
 		return x.ApplicationProperties
+	}
+	return nil
+}
+
+func (x *DequeueLockedSuccess) GetPayloadIsText() []bool {
+	if x != nil {
+		return x.PayloadIsText
 	}
 	return nil
 }
@@ -3140,6 +3160,9 @@ type SessionDelivered struct {
 	// GET /object/{token}, and its size in bytes. The payload is then unset.
 	ObjectClaimToken string `protobuf:"bytes,8,opt,name=object_claim_token,json=objectClaimToken,proto3" json:"object_claim_token,omitempty"`
 	PayloadSize      int64  `protobuf:"varint,9,opt,name=payload_size,json=payloadSize,proto3" json:"payload_size,omitempty"`
+	// For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+	// consumer can hand on the fetched bytes in their form. False for an inline payload.
+	PayloadIsText bool `protobuf:"varint,13,opt,name=payload_is_text,json=payloadIsText,proto3" json:"payload_is_text,omitempty"`
 	// The payload's media type, set for every item (application/json unless the producer gave another).
 	ContentType string `protobuf:"bytes,10,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
 	// The producer's string key/value pairs, stored and delivered with the item. Keys are case-insensitive HTTP
@@ -3258,6 +3281,13 @@ func (x *SessionDelivered) GetPayloadSize() int64 {
 		return x.PayloadSize
 	}
 	return 0
+}
+
+func (x *SessionDelivered) GetPayloadIsText() bool {
+	if x != nil {
+		return x.PayloadIsText
+	}
+	return false
 }
 
 func (x *SessionDelivered) GetContentType() string {
@@ -3976,6 +4006,9 @@ type ConsumeDelivered struct {
 	// GET /object/{token}, and its size in bytes. The payload is then unset.
 	ObjectClaimToken string `protobuf:"bytes,9,opt,name=object_claim_token,json=objectClaimToken,proto3" json:"object_claim_token,omitempty"`
 	PayloadSize      int64  `protobuf:"varint,10,opt,name=payload_size,json=payloadSize,proto3" json:"payload_size,omitempty"`
+	// For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+	// consumer can hand on the fetched bytes in their form. False for an inline payload.
+	PayloadIsText bool `protobuf:"varint,14,opt,name=payload_is_text,json=payloadIsText,proto3" json:"payload_is_text,omitempty"`
 	// The payload's media type, set for every item (application/json unless the producer gave another).
 	ContentType string `protobuf:"bytes,11,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
 	// The producer's string key/value pairs, stored and delivered with the item. Keys are case-insensitive HTTP
@@ -4101,6 +4134,13 @@ func (x *ConsumeDelivered) GetPayloadSize() int64 {
 		return x.PayloadSize
 	}
 	return 0
+}
+
+func (x *ConsumeDelivered) GetPayloadIsText() bool {
+	if x != nil {
+		return x.PayloadIsText
+	}
+	return false
 }
 
 func (x *ConsumeDelivered) GetContentType() string {
@@ -4410,7 +4450,7 @@ const file_daprmq_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\v2\x16.daprmq.DequeueSuccessH\x00R\asuccess\x12,\n" +
 	"\x05empty\x18\x02 \x01(\v2\x14.daprmq.DequeueEmptyH\x00R\x05empty\x120\n" +
 	"\x06locked\x18\x03 \x01(\v2\x16.daprmq.DequeueBlockedH\x00R\x06lockedB\b\n" +
-	"\x06result\"\xaf\x03\n" +
+	"\x06result\"\xd7\x03\n" +
 	"\x0eDequeueSuccess\x12-\n" +
 	"\apayload\x18\x01 \x03(\v2\x13.daprmq.ItemPayloadR\apayload\x12\x1a\n" +
 	"\bpriority\x18\x02 \x03(\x05R\bpriority\x12\x1b\n" +
@@ -4420,7 +4460,9 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x12object_claim_token\x18\x06 \x03(\tR\x10objectClaimToken\x12!\n" +
 	"\fpayload_size\x18\a \x03(\x03R\vpayloadSize\x12!\n" +
 	"\fcontent_type\x18\b \x03(\tR\vcontentType\x12T\n" +
-	"\x16application_properties\x18\t \x03(\v2\x1d.daprmq.ApplicationPropertiesR\x15applicationProperties\"(\n" +
+	"\x16application_properties\x18\t \x03(\v2\x1d.daprmq.ApplicationPropertiesR\x15applicationProperties\x12&\n" +
+	"\x0fpayload_is_text\x18\n" +
+	" \x03(\bR\rpayloadIsText\"(\n" +
 	"\fDequeueEmpty\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"R\n" +
 	"\x0eDequeueBlocked\x12\x18\n" +
@@ -4438,7 +4480,7 @@ const file_daprmq_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\v2\x1c.daprmq.DequeueLockedSuccessH\x00R\asuccess\x12,\n" +
 	"\x05empty\x18\x02 \x01(\v2\x14.daprmq.DequeueEmptyH\x00R\x05empty\x120\n" +
 	"\x06locked\x18\x03 \x01(\v2\x16.daprmq.DequeueBlockedH\x00R\x06lockedB\b\n" +
-	"\x06result\"\x9d\x04\n" +
+	"\x06result\"\xc5\x04\n" +
 	"\x14DequeueLockedSuccess\x12-\n" +
 	"\apayload\x18\x01 \x03(\v2\x13.daprmq.ItemPayloadR\apayload\x12\x1a\n" +
 	"\bpriority\x18\x02 \x03(\x05R\bpriority\x12\x17\n" +
@@ -4451,7 +4493,8 @@ const file_daprmq_proto_rawDesc = "" +
 	"\fpayload_size\x18\t \x03(\x03R\vpayloadSize\x12!\n" +
 	"\fcontent_type\x18\n" +
 	" \x03(\tR\vcontentType\x12T\n" +
-	"\x16application_properties\x18\v \x03(\v2\x1d.daprmq.ApplicationPropertiesR\x15applicationProperties\x12%\n" +
+	"\x16application_properties\x18\v \x03(\v2\x1d.daprmq.ApplicationPropertiesR\x15applicationProperties\x12&\n" +
+	"\x0fpayload_is_text\x18\r \x03(\bR\rpayloadIsText\x12%\n" +
 	"\x0edelivery_count\x18\f \x03(\x05R\rdeliveryCount\"u\n" +
 	"\x12AcknowledgeRequest\x12\x19\n" +
 	"\bqueue_id\x18\x01 \x01(\tR\aqueueId\x12\x17\n" +
@@ -4576,7 +4619,7 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x0fSessionAssigned\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12(\n" +
-	"\x10lease_expires_at\x18\x02 \x01(\x01R\x0eleaseExpiresAt\"\xbe\x05\n" +
+	"\x10lease_expires_at\x18\x02 \x01(\x01R\x0eleaseExpiresAt\"\xe6\x05\n" +
 	"\x10SessionDelivered\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\x12\x1a\n" +
 	"\apayload\x18\x02 \x01(\tH\x00R\apayload\x12!\n" +
@@ -4588,7 +4631,8 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x12expiry_ttl_seconds\x18\x06 \x01(\x05H\x02R\x10expiryTtlSeconds\x88\x01\x01\x12B\n" +
 	"\x1boriginal_expiry_ttl_seconds\x18\a \x01(\x05H\x03R\x18originalExpiryTtlSeconds\x88\x01\x01\x12,\n" +
 	"\x12object_claim_token\x18\b \x01(\tR\x10objectClaimToken\x12!\n" +
-	"\fpayload_size\x18\t \x01(\x03R\vpayloadSize\x12!\n" +
+	"\fpayload_size\x18\t \x01(\x03R\vpayloadSize\x12&\n" +
+	"\x0fpayload_is_text\x18\r \x01(\bR\rpayloadIsText\x12!\n" +
 	"\fcontent_type\x18\n" +
 	" \x01(\tR\vcontentType\x12j\n" +
 	"\x16application_properties\x18\v \x03(\v23.daprmq.SessionDelivered.ApplicationPropertiesEntryR\x15applicationProperties\x1aH\n" +
@@ -4637,7 +4681,7 @@ const file_daprmq_proto_rawDesc = "" +
 	"\tdelivered\x18\x01 \x01(\v2\x18.daprmq.ConsumeDeliveredH\x00R\tdelivered\x12B\n" +
 	"\rsettle_failed\x18\x02 \x01(\v2\x1b.daprmq.ConsumeSettleFailedH\x00R\fsettleFailed\x12,\n" +
 	"\x05error\x18\x03 \x01(\v2\x14.daprmq.ConsumeErrorH\x00R\x05errorB\t\n" +
-	"\apayload\"\xe5\x05\n" +
+	"\apayload\"\x8d\x06\n" +
 	"\x10ConsumeDelivered\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\x12\x1a\n" +
 	"\apayload\x18\x02 \x01(\tH\x00R\apayload\x12!\n" +
@@ -4651,7 +4695,8 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x1boriginal_expiry_ttl_seconds\x18\b \x01(\x05H\x03R\x18originalExpiryTtlSeconds\x88\x01\x01\x12,\n" +
 	"\x12object_claim_token\x18\t \x01(\tR\x10objectClaimToken\x12!\n" +
 	"\fpayload_size\x18\n" +
-	" \x01(\x03R\vpayloadSize\x12!\n" +
+	" \x01(\x03R\vpayloadSize\x12&\n" +
+	"\x0fpayload_is_text\x18\x0e \x01(\bR\rpayloadIsText\x12!\n" +
 	"\fcontent_type\x18\v \x01(\tR\vcontentType\x12j\n" +
 	"\x16application_properties\x18\f \x03(\v23.daprmq.ConsumeDelivered.ApplicationPropertiesEntryR\x15applicationProperties\x1aH\n" +
 	"\x1aApplicationPropertiesEntry\x12\x10\n" +

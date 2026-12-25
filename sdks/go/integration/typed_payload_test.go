@@ -102,3 +102,44 @@ func TestT03_A_Small_EnqueueStream_Body_Is_Delivered_Inline_As_Bytes(t *testing.
 		t.Fatalf("item = %+v", item)
 	}
 }
+
+func TestT04_A_Claim_Token_Says_Whether_Its_Payload_Was_Sent_As_Text(t *testing.T) {
+	client := newClient(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	large := bytes.Repeat([]byte("t"), 5*1024*1024)
+
+	for name, item := range map[string]daprmq.EnqueueItem{
+		"text":  {Text: string(large), ContentType: "text/plain"},
+		"bytes": {Bytes: large, ContentType: "text/plain"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			queueID := newQueueID()
+			// Two copies: one read with DequeueLocked (HTTP), one over Consume (gRPC).
+			if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{item, item}, nil); err != nil {
+				t.Fatal(err)
+			}
+			result, err := client.DequeueLocked(ctx, queueID, &daprmq.DequeueLockedOptions{AllowCompetingConsumers: true})
+			if err != nil || len(result.Items) != 1 {
+				t.Fatalf("DequeueLocked: %+v %v", result, err)
+			}
+			if got := result.Items[0]; got.ObjectClaimToken == "" || got.PayloadIsText != (name == "text") {
+				t.Fatalf("DequeueLocked: token %q, PayloadIsText %v", got.ObjectClaimToken, got.PayloadIsText)
+			}
+
+			stream, err := client.Consume(ctx, queueID, &daprmq.ConsumeOptions{AllowCompetingConsumers: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			d, err := stream.Receive()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.ObjectClaimToken == "" || d.PayloadIsText != (name == "text") {
+				t.Fatalf("Consume: token %q, PayloadIsText %v", d.ObjectClaimToken, d.PayloadIsText)
+			}
+			_ = d.Ack()
+		})
+	}
+}

@@ -83,7 +83,7 @@ public class DaprMQGrpcServiceOffloadTests
     public async Task Dequeue_OverTheDeliveryCap_ReturnsTheClaimToken()
     {
         _payloads.Setup(p => p.DeliverAsync("q", It.Is<ActorModels.ITypedPayload>(i => i.Blob == Blob), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ActorModels.DeliveredPayload(null, null, "application/json", "token-a", 5_000_000));
+            .ReturnsAsync(new ActorModels.DeliveredPayload(null, null, "application/json", "token-a", 5_000_000, PayloadIsText: true));
         _invoker.Setup(i => i.InvokeMethodAsync<ActorModels.DequeueRequest, ActorModels.DequeueResponse>(It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<ActorModels.DequeueRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ActorModels.DequeueResponse
             {
@@ -100,6 +100,7 @@ public class DaprMQGrpcServiceOffloadTests
         Assert.Equal(["{}", ""], response.Success.Payload.Select(p => p.Payload));
         Assert.Equal(["", "token-a"], response.Success.ObjectClaimToken);
         Assert.Equal([0L, 5_000_000L], response.Success.PayloadSize);
+        Assert.Equal([false, true], response.Success.PayloadIsText);
         Assert.Equal(["application/json", "application/json"], response.Success.ContentType);
         Assert.Equal(ItemPayload.BodyOneofCase.None, response.Success.Payload[1].BodyCase);
     }

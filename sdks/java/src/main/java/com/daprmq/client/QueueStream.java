@@ -233,6 +233,7 @@ public final class QueueStream implements Iterable<QueueDelivery>, AutoCloseable
                                         delivered.hasOriginalExpiryTtlSeconds() ? delivered.getOriginalExpiryTtlSeconds() : null),
                                 token,
                                 token == null ? null : delivered.getPayloadSize(),
+                                token == null ? null : delivered.getPayloadIsText(),
                                 contentType,
                                 token == null ? () -> PayloadStream.inline(inline, contentType) : () -> openObject.apply(token),
                                 delivered.getApplicationPropertiesMap());

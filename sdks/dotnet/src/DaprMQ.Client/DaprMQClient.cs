@@ -380,7 +380,10 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         var result = await ReadRequiredAsync<DequeueLockedResponseWire>(response, ct);
         var items = result.Items
             .Select(i => new DequeueLockedItemDto(i.Payload, i.PayloadBase64 is { } b64 ? Convert.FromBase64String(b64) : null, i.Priority, i.LockId, i.LockExpiresAt, i.ExpiryAt, i.ExpiryTtlSeconds, i.OriginalExpiryTtlSeconds,
-                i.ObjectClaimToken, i.PayloadSize, i.ContentType) { ApplicationProperties = ApplicationPropertyMaps.From(i.ApplicationProperties), DeliveryCount = i.DeliveryCount })
+                i.ObjectClaimToken, i.PayloadSize, i.ContentType) {
+                    ApplicationProperties = ApplicationPropertyMaps.From(i.ApplicationProperties), DeliveryCount = i.DeliveryCount,
+                    PayloadIsText = string.IsNullOrEmpty(i.ObjectClaimToken) ? null : i.PayloadIsText ?? false
+                })
             .ToList();
         return new DequeueLockedResult(items, result.Locked, result.Message);
     }
@@ -621,6 +624,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                             Bytes = payload.Bytes,
                             ObjectClaimToken = NullIfEmpty(delivered.ObjectClaimToken),
                             PayloadSize = delivered.ObjectClaimToken.Length > 0 ? delivered.PayloadSize : null,
+                            PayloadIsText = delivered.ObjectClaimToken.Length > 0 ? delivered.PayloadIsText : null,
                             ContentType = payload.ContentType,
                             OpenPayloadAsync = OpenPayloadFor(delivered.ObjectClaimToken, payload),
                             Priority = delivered.Priority,
@@ -766,6 +770,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                             Bytes = payload.Bytes,
                             ObjectClaimToken = NullIfEmpty(delivered.ObjectClaimToken),
                             PayloadSize = delivered.ObjectClaimToken.Length > 0 ? delivered.PayloadSize : null,
+                            PayloadIsText = delivered.ObjectClaimToken.Length > 0 ? delivered.PayloadIsText : null,
                             ContentType = payload.ContentType,
                             OpenPayloadAsync = OpenPayloadFor(delivered.ObjectClaimToken, payload),
                             Priority = delivered.Priority,

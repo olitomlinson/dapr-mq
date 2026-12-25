@@ -16,7 +16,7 @@ import java.util.function.Supplier;
  * deliver inline; {@code openPayload} opens the payload as a stream either way.
  */
 public record SessionMessageContext(String queueId, String sessionId, String lockId, String text, byte[] bytes, int priority, MessageExpiry expiry,
-                                    String objectClaimToken, Long payloadSize, String contentType,
+                                    String objectClaimToken, Long payloadSize, Boolean payloadIsText, String contentType,
                                     Supplier<PayloadStream> openPayload, Map<String, String> applicationProperties) implements DeliveredPayload {
     public SessionMessageContext {
         applicationProperties = applicationProperties == null ? Map.of() : Map.copyOf(applicationProperties);

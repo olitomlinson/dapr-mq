@@ -360,6 +360,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     dequeueSuccess.Payload.Add(ToItemPayload(payload));
                     dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
                     dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
+                    dequeueSuccess.PayloadIsText.Add(payload.PayloadIsText ?? false);
                     dequeueSuccess.ContentType.Add(payload.ContentType);
                     dequeueSuccess.ApplicationProperties.Add(ToGrpcProperties(item.ApplicationProperties));
                     dequeueSuccess.Priority.Add(item.Priority);
@@ -475,6 +476,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     dequeueSuccess.Payload.Add(ToItemPayload(payload));
                     dequeueSuccess.ObjectClaimToken.Add(payload.ObjectClaimToken ?? string.Empty);
                     dequeueSuccess.PayloadSize.Add(payload.PayloadSize ?? 0);
+                    dequeueSuccess.PayloadIsText.Add(payload.PayloadIsText ?? false);
                     dequeueSuccess.ContentType.Add(payload.ContentType);
                     dequeueSuccess.ApplicationProperties.Add(ToGrpcProperties(item.ApplicationProperties));
                     dequeueSuccess.Priority.Add(item.Priority);
@@ -1222,6 +1224,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                                 LockId = item.LockId,
                                 ObjectClaimToken = payload.ObjectClaimToken ?? string.Empty,
                                 PayloadSize = payload.PayloadSize ?? 0,
+                                PayloadIsText = payload.PayloadIsText ?? false,
                                 ContentType = payload.ContentType,
                                 Priority = item.Priority,
                                 LockExpiresAt = item.LockExpiresAt
@@ -1604,6 +1607,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                         LockId = item.LockId,
                         ObjectClaimToken = payload.ObjectClaimToken ?? string.Empty,
                         PayloadSize = payload.PayloadSize ?? 0,
+                        PayloadIsText = payload.PayloadIsText ?? false,
                         ContentType = payload.ContentType,
                         Priority = item.Priority,
                         LockExpiresAt = item.LockExpiresAt,

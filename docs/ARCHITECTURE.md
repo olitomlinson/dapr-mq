@@ -335,7 +335,7 @@ One storage rule, and the consumer's call decides how a payload comes back ([pro
 - **Delivery rule.** Streaming calls (`dequeue-stream`) return the raw bytes. Buffered calls (`dequeue`, `Dequeue`,
   `DequeueLocked`, `Consume`, `ConsumeSession`, HTTP sinks) return a payload of at most `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`
   (4 MiB) inline, in the form it was sent and read back from the store if it was offloaded. Anything larger comes back
-  with neither payload field and a signed claim token, `payloadSize` and `contentType`. A buffered dequeue stops adding items once the response would pass 12 MiB, and
+  with neither payload field and a signed claim token, `payloadSize`, `contentType` and `payloadIsText` (the form it was sent in, from `BlobRef.IsText`). A buffered dequeue stops adding items once the response would pass 12 MiB, and
   always returns at least one.
 - **Claim tokens.** An HMAC-signed JWT (`DAPRMQ_OBJECT_CLAIM_SIGNING_KEY`) carrying the blob reference and queue id,
   valid for `DAPRMQ_OBJECT_CLAIM_TOKEN_TTL_SECONDS` (24 hours). Any API server pod redeems it with `GET /object/{token}`

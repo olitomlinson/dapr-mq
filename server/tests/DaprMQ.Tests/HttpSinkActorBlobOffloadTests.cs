@@ -123,7 +123,7 @@ public class HttpSinkActorBlobOffloadTests
         var mockTimerManager = new Mock<ActorTimerManager>();
         var payloads = new Mock<IPayloadStore>();
         payloads.Setup(p => p.DeliverAsync("test-queue", It.Is<ITypedPayload>(i => i.Blob!.Key == "test-queue/obj-123"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DeliveredPayload(null, null, "application/json", "claim-token-123", 5_000_000));
+            .ReturnsAsync(new DeliveredPayload(null, null, "application/json", "claim-token-123", 5_000_000, PayloadIsText: true));
 
         mockQueueInvoker.Setup(m => m.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(
                 It.IsAny<ActorId>(), "DequeueLocked", It.IsAny<DequeueLockedRequest>()))
@@ -173,6 +173,7 @@ public class HttpSinkActorBlobOffloadTests
 
         Assert.False(delivered.TryGetProperty("item", out var item) && item.ValueKind != JsonValueKind.Null);
         Assert.Equal("claim-token-123", delivered.GetProperty("objectClaimToken").GetString());
+        Assert.True(delivered.GetProperty("payloadIsText").GetBoolean());
         Assert.Equal(5_000_000, delivered.GetProperty("payloadSize").GetInt64());
         Assert.Equal("application/json", delivered.GetProperty("contentType").GetString());
 

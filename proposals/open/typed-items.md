@@ -309,6 +309,8 @@ Each phase is a PR, test first, outside-in, as `CLAUDE.md` describes.
 2. **SDKs.** All five, with JSON helpers.
 3. **Dashboard and docs.**
 4. **Pub/sub component.** See [pubsub-component-large-payloads.md](pubsub-component-large-payloads.md).
+   It added `payloadIsText` to claim-token deliveries (server and all five SDKs), so a consumer can
+   hand on a fetched payload in the form it was sent.
 
 ## Tests (TDD order)
 

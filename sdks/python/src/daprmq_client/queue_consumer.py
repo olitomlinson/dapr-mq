@@ -68,6 +68,8 @@ class QueueMessageContext(DeliveredPayload):
     ``text`` and ``bytes`` are then None. Read it with ``open_payload()``."""
     payload_size: int | None = None
     """With ``object_claim_token``: the payload's size in bytes."""
+    payload_is_text: bool | None = None
+    """With ``object_claim_token``: whether the payload was sent as text rather than bytes."""
     content_type: str = "application/json"
     """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
@@ -227,6 +229,7 @@ class QueueConsumer:
             application_properties=delivery.application_properties,
             object_claim_token=delivery.object_claim_token,
             payload_size=delivery.payload_size,
+            payload_is_text=delivery.payload_is_text,
             content_type=delivery.content_type,
             _open_object=delivery._open_object,
         )

@@ -117,7 +117,7 @@ func (s *SessionStream) Receive() (*SessionDelivery, error) {
 				SessionID: s.SessionID(), LockID: d.LockId,
 				Priority: int(d.Priority), LockExpiresAt: unixSeconds(d.LockExpiresAt),
 				MessageExpiry: messageExpiry(d.ExpiryAt, d.ExpiryTtlSeconds, d.OriginalExpiryTtlSeconds),
-				Body:          bodyOf(d.GetPayload(), d.GetPayloadRaw(), d.ContentType, d.ObjectClaimToken, d.PayloadSize, s.open), stream: s,
+				Body:          bodyOf(d.GetPayload(), d.GetPayloadRaw(), d.ContentType, d.ObjectClaimToken, d.PayloadSize, d.PayloadIsText, s.open), stream: s,
 				ApplicationProperties: properties(d.ApplicationProperties),
 			}, nil
 		case *pb.ConsumeSessionResponse_Error:

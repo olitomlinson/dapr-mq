@@ -200,7 +200,8 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
                     payload.ObjectClaimToken,
                     payload.PayloadSize,
                     payload.ContentType,
-                    item.ApplicationProperties));
+                    item.ApplicationProperties,
+                    payload.PayloadIsText));
             }
 
             var response = await httpClient.PostAsync(state.Url, JsonContent.Create(result));
@@ -289,4 +290,6 @@ internal sealed record SinkItem(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties,
+    // With a claim token: whether the payload was sent as text (payload) rather than bytes.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PayloadIsText = null);

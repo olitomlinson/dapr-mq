@@ -118,4 +118,35 @@ class TypedPayloadTest {
             assertEquals("image/png", opened.contentType());
         }
     }
+
+    @Test
+    void dequeueLockedSaysWhetherAClaimTokensPayloadWasSentAsText() {
+        server.respondWith(200, "{\"items\":["
+                + "{\"objectClaimToken\":\"t1\",\"payloadSize\":9,\"payloadIsText\":true,\"contentType\":\"text/plain\",\"priority\":1,\"lockId\":\"L1\",\"lockExpiresAt\":1.0},"
+                + "{\"objectClaimToken\":\"t2\",\"payloadSize\":9,\"contentType\":\"image/png\",\"priority\":1,\"lockId\":\"L2\",\"lockExpiresAt\":1.0},"
+                + "{\"payload\":\"hi\",\"contentType\":\"text/plain\",\"priority\":1,\"lockId\":\"L3\",\"lockExpiresAt\":1.0}],\"locked\":false}");
+
+        List<DequeueLockedItem> items = client.dequeueLocked("q", 3, 30, null).items();
+
+        assertEquals(Boolean.TRUE, items.get(0).payloadIsText());
+        assertEquals(Boolean.FALSE, items.get(1).payloadIsText());
+        assertNull(items.get(2).payloadIsText());
+    }
+
+    @Test
+    void consumeSaysWhetherAClaimTokensPayloadWasSentAsText() {
+        FakeRequestObserver<ConsumeRequest> requestObserver = new FakeRequestObserver<>();
+        AtomicReference<StreamObserver<ConsumeResponse>> responses = new AtomicReference<>();
+        QueueStream stream = new QueueStream(observer -> {
+            responses.set(observer);
+            return requestObserver;
+        }, "q", ConsumeOptions.defaults());
+        responses.get().onNext(ConsumeResponse.newBuilder().setDelivered(ConsumeDelivered.newBuilder()
+                .setLockId("L1").setContentType("text/plain").setObjectClaimToken("t1").setPayloadSize(9).setPayloadIsText(true)
+                .setPriority(1).setLockExpiresAt(1).setDeliveryCount(1)).build());
+
+        QueueDelivery d = stream.iterator().next();
+
+        assertEquals(Boolean.TRUE, d.payloadIsText());
+    }
 }

@@ -12,7 +12,7 @@ import java.util.Map;
  * delivery (1 on the first).
  */
 public record DequeueLockedItem(String text, byte[] bytes, int priority, String lockId, double lockExpiresAt, MessageExpiry expiry,
-                                String objectClaimToken, Long payloadSize, String contentType,
+                                String objectClaimToken, Long payloadSize, Boolean payloadIsText, String contentType,
                                 Map<String, String> applicationProperties, int deliveryCount) implements DeliveredPayload {
     public DequeueLockedItem {
         applicationProperties = applicationProperties == null ? Map.of() : Map.copyOf(applicationProperties);

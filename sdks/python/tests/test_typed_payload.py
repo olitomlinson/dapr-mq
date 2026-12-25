@@ -57,3 +57,32 @@ async def test_consume_delivers_payload_raw_as_bytes_with_content_type() -> None
 
     (d,) = deliveries
     assert (d.text, d.bytes, d.content_type) == (None, b"\x01\x02\x03", "image/png")
+
+
+async def test_dequeue_locked_says_whether_a_claim_tokens_payload_was_sent_as_text() -> None:
+    client, _ = http_client({
+        "items": [
+            {"objectClaimToken": "t1", "payloadSize": 9, "payloadIsText": True, "contentType": "text/plain", "priority": 1, "lockId": "L1", "lockExpiresAt": 1},
+            {"objectClaimToken": "t2", "payloadSize": 9, "contentType": "image/png", "priority": 1, "lockId": "L2", "lockExpiresAt": 1},
+            {"payload": "hi", "contentType": "text/plain", "priority": 1, "lockId": "L3", "lockExpiresAt": 1},
+        ],
+        "locked": False,
+    })  # fmt: skip
+
+    result = await client.dequeue_locked("q", count=3)
+
+    assert result is not None
+    assert [i.payload_is_text for i in result.items] == [True, False, None]
+
+
+async def test_consume_says_whether_a_claim_tokens_payload_was_sent_as_text() -> None:
+    call = FakeStreamStreamCall()
+    call.emit(daprmq_pb2.ConsumeResponse(delivered=daprmq_pb2.ConsumeDelivered(
+        lock_id="L1", content_type="text/plain", priority=1, lock_expires_at=1, delivery_count=1,
+        object_claim_token="t1", payload_size=9, payload_is_text=True)))  # fmt: skip
+    call.emit_end()
+
+    deliveries = [d async for d in DaprMQClient(http_base_url="http://localhost:5000", grpc_stub=FakeStub(call)).consume("q")]
+
+    (d,) = deliveries
+    assert d.payload_is_text is True

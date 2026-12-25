@@ -112,7 +112,7 @@ await client.cancelScheduled("reminders", result.scheduleIds![0]);
 Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
 
 - **Streaming calls** (`enqueueStream`, `dequeueStream`) carry the payload as bytes, of any content type, up to the server's object limit (1 GiB by default). Neither the SDK nor the server holds it in memory.
-- **Buffered calls** (`dequeueLocked`, `consume`, `consumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `text` or `bytes`. A larger one arrives with neither, and `objectClaimToken` and `payloadSize` set: open it with `openObject(token)`, or `openPayload()` on the item.
+- **Buffered calls** (`dequeueLocked`, `consume`, `consumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `text` or `bytes`. A larger one arrives with neither, and `objectClaimToken`, `payloadSize` and `payloadIsText` (whether it was sent as text) set: open it with `openObject(token)`, or `openPayload()` on the item.
 
 ```ts
 import { createReadStream, createWriteStream } from "node:fs";
