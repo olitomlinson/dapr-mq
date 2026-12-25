@@ -94,7 +94,7 @@ def _grpc_payload(message) -> dict:
     body = message.WhichOneof("body")
     fields: dict = {
         "text": message.payload if body == "payload" else None,
-        "bytes": bytes(message.payload_bytes) if body == "payload_bytes" else None,
+        "bytes": bytes(message.payload_raw) if body == "payload_raw" else None,
         "content_type": message.content_type or "application/json",
     }
     if message.object_claim_token:

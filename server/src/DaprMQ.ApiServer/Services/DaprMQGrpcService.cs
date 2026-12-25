@@ -1227,7 +1227,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                                 LockExpiresAt = item.LockExpiresAt
                             };
                             if (payload.Payload != null) delivered.Payload = payload.Payload;
-                            else if (payload.PayloadBase64 != null) delivered.PayloadBytes = ByteString.FromBase64(payload.PayloadBase64);
+                            else if (payload.PayloadBase64 != null) delivered.PayloadRaw = ByteString.FromBase64(payload.PayloadBase64);
                             if (item.ExpiryAt is double expiryAt) delivered.ExpiryAt = expiryAt;
                             if (item.ExpiryTtlSeconds is int expiryTtlSeconds) delivered.ExpiryTtlSeconds = expiryTtlSeconds;
                             if (item.OriginalExpiryTtlSeconds is int originalExpiryTtlSeconds) delivered.OriginalExpiryTtlSeconds = originalExpiryTtlSeconds;
@@ -1610,7 +1610,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                         DeliveryCount = item.DeliveryCount + 1
                     };
                     if (payload.Payload != null) delivered.Payload = payload.Payload;
-                    else if (payload.PayloadBase64 != null) delivered.PayloadBytes = ByteString.FromBase64(payload.PayloadBase64);
+                    else if (payload.PayloadBase64 != null) delivered.PayloadRaw = ByteString.FromBase64(payload.PayloadBase64);
                     if (item.ExpiryAt is double expiryAt) delivered.ExpiryAt = expiryAt;
                     if (item.ExpiryTtlSeconds is int expiryTtlSeconds) delivered.ExpiryTtlSeconds = expiryTtlSeconds;
                     if (item.OriginalExpiryTtlSeconds is int originalExpiryTtlSeconds) delivered.OriginalExpiryTtlSeconds = originalExpiryTtlSeconds;
@@ -1886,7 +1886,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     private static (string? Text, string? Base64) FromGrpcPayload(EnqueueItem item) => item.BodyCase switch
     {
         EnqueueItem.BodyOneofCase.Payload => (item.Payload, null),
-        EnqueueItem.BodyOneofCase.PayloadBytes => (null, item.PayloadBytes.ToBase64()),
+        EnqueueItem.BodyOneofCase.PayloadRaw => (null, item.PayloadRaw.ToBase64()),
         _ => (null, null)
     };
 
@@ -1895,7 +1895,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     {
         var result = new ItemPayload();
         if (payload.Payload != null) result.Payload = payload.Payload;
-        else if (payload.PayloadBase64 != null) result.PayloadBytes = ByteString.FromBase64(payload.PayloadBase64);
+        else if (payload.PayloadBase64 != null) result.PayloadRaw = ByteString.FromBase64(payload.PayloadBase64);
         return result;
     }
 

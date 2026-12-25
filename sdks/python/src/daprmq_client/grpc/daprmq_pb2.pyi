@@ -31,15 +31,15 @@ class ApplicationProperties(_message.Message):
     def __init__(self, values: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class ItemPayload(_message.Message):
-    __slots__ = ("payload", "payload_bytes")
+    __slots__ = ("payload", "payload_raw")
     PAYLOAD_FIELD_NUMBER: _ClassVar[int]
-    PAYLOAD_BYTES_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_RAW_FIELD_NUMBER: _ClassVar[int]
     payload: str
-    payload_bytes: bytes
-    def __init__(self, payload: _Optional[str] = ..., payload_bytes: _Optional[bytes] = ...) -> None: ...
+    payload_raw: bytes
+    def __init__(self, payload: _Optional[str] = ..., payload_raw: _Optional[bytes] = ...) -> None: ...
 
 class EnqueueItem(_message.Message):
-    __slots__ = ("payload", "payload_bytes", "content_type", "priority", "idempotency_key", "session_id", "expiry_ttl_seconds", "deliver_at", "application_properties")
+    __slots__ = ("payload", "payload_raw", "content_type", "priority", "idempotency_key", "session_id", "expiry_ttl_seconds", "deliver_at", "application_properties")
     class ApplicationPropertiesEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -48,7 +48,7 @@ class EnqueueItem(_message.Message):
         value: str
         def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     PAYLOAD_FIELD_NUMBER: _ClassVar[int]
-    PAYLOAD_BYTES_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_RAW_FIELD_NUMBER: _ClassVar[int]
     CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
     IDEMPOTENCY_KEY_FIELD_NUMBER: _ClassVar[int]
@@ -57,7 +57,7 @@ class EnqueueItem(_message.Message):
     DELIVER_AT_FIELD_NUMBER: _ClassVar[int]
     APPLICATION_PROPERTIES_FIELD_NUMBER: _ClassVar[int]
     payload: str
-    payload_bytes: bytes
+    payload_raw: bytes
     content_type: str
     priority: int
     idempotency_key: str
@@ -65,7 +65,7 @@ class EnqueueItem(_message.Message):
     expiry_ttl_seconds: int
     deliver_at: _timestamp_pb2.Timestamp
     application_properties: _containers.ScalarMap[str, str]
-    def __init__(self, payload: _Optional[str] = ..., payload_bytes: _Optional[bytes] = ..., content_type: _Optional[str] = ..., priority: _Optional[int] = ..., idempotency_key: _Optional[str] = ..., session_id: _Optional[str] = ..., expiry_ttl_seconds: _Optional[int] = ..., deliver_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
+    def __init__(self, payload: _Optional[str] = ..., payload_raw: _Optional[bytes] = ..., content_type: _Optional[str] = ..., priority: _Optional[int] = ..., idempotency_key: _Optional[str] = ..., session_id: _Optional[str] = ..., expiry_ttl_seconds: _Optional[int] = ..., deliver_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class EnqueueRequest(_message.Message):
     __slots__ = ("queue_id", "items")
@@ -470,7 +470,7 @@ class SessionAssigned(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., lease_expires_at: _Optional[float] = ...) -> None: ...
 
 class SessionDelivered(_message.Message):
-    __slots__ = ("lock_id", "payload", "payload_bytes", "priority", "lock_expires_at", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type", "application_properties")
+    __slots__ = ("lock_id", "payload", "payload_raw", "priority", "lock_expires_at", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type", "application_properties")
     class ApplicationPropertiesEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -480,7 +480,7 @@ class SessionDelivered(_message.Message):
         def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     LOCK_ID_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_FIELD_NUMBER: _ClassVar[int]
-    PAYLOAD_BYTES_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_RAW_FIELD_NUMBER: _ClassVar[int]
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
     LOCK_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     EXPIRY_AT_FIELD_NUMBER: _ClassVar[int]
@@ -492,7 +492,7 @@ class SessionDelivered(_message.Message):
     APPLICATION_PROPERTIES_FIELD_NUMBER: _ClassVar[int]
     lock_id: str
     payload: str
-    payload_bytes: bytes
+    payload_raw: bytes
     priority: int
     lock_expires_at: float
     expiry_at: float
@@ -502,7 +502,7 @@ class SessionDelivered(_message.Message):
     payload_size: int
     content_type: str
     application_properties: _containers.ScalarMap[str, str]
-    def __init__(self, lock_id: _Optional[str] = ..., payload: _Optional[str] = ..., payload_bytes: _Optional[bytes] = ..., priority: _Optional[int] = ..., lock_expires_at: _Optional[float] = ..., expiry_at: _Optional[float] = ..., expiry_ttl_seconds: _Optional[int] = ..., original_expiry_ttl_seconds: _Optional[int] = ..., object_claim_token: _Optional[str] = ..., payload_size: _Optional[int] = ..., content_type: _Optional[str] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
+    def __init__(self, lock_id: _Optional[str] = ..., payload: _Optional[str] = ..., payload_raw: _Optional[bytes] = ..., priority: _Optional[int] = ..., lock_expires_at: _Optional[float] = ..., expiry_at: _Optional[float] = ..., expiry_ttl_seconds: _Optional[int] = ..., original_expiry_ttl_seconds: _Optional[int] = ..., object_claim_token: _Optional[str] = ..., payload_size: _Optional[int] = ..., content_type: _Optional[str] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class SessionError(_message.Message):
     __slots__ = ("error_code", "message")
@@ -589,7 +589,7 @@ class ConsumeResponse(_message.Message):
     def __init__(self, delivered: _Optional[_Union[ConsumeDelivered, _Mapping]] = ..., settle_failed: _Optional[_Union[ConsumeSettleFailed, _Mapping]] = ..., error: _Optional[_Union[ConsumeError, _Mapping]] = ...) -> None: ...
 
 class ConsumeDelivered(_message.Message):
-    __slots__ = ("lock_id", "payload", "payload_bytes", "priority", "lock_expires_at", "delivery_count", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type", "application_properties")
+    __slots__ = ("lock_id", "payload", "payload_raw", "priority", "lock_expires_at", "delivery_count", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "content_type", "application_properties")
     class ApplicationPropertiesEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -599,7 +599,7 @@ class ConsumeDelivered(_message.Message):
         def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     LOCK_ID_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_FIELD_NUMBER: _ClassVar[int]
-    PAYLOAD_BYTES_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_RAW_FIELD_NUMBER: _ClassVar[int]
     PRIORITY_FIELD_NUMBER: _ClassVar[int]
     LOCK_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     DELIVERY_COUNT_FIELD_NUMBER: _ClassVar[int]
@@ -612,7 +612,7 @@ class ConsumeDelivered(_message.Message):
     APPLICATION_PROPERTIES_FIELD_NUMBER: _ClassVar[int]
     lock_id: str
     payload: str
-    payload_bytes: bytes
+    payload_raw: bytes
     priority: int
     lock_expires_at: float
     delivery_count: int
@@ -623,7 +623,7 @@ class ConsumeDelivered(_message.Message):
     payload_size: int
     content_type: str
     application_properties: _containers.ScalarMap[str, str]
-    def __init__(self, lock_id: _Optional[str] = ..., payload: _Optional[str] = ..., payload_bytes: _Optional[bytes] = ..., priority: _Optional[int] = ..., lock_expires_at: _Optional[float] = ..., delivery_count: _Optional[int] = ..., expiry_at: _Optional[float] = ..., expiry_ttl_seconds: _Optional[int] = ..., original_expiry_ttl_seconds: _Optional[int] = ..., object_claim_token: _Optional[str] = ..., payload_size: _Optional[int] = ..., content_type: _Optional[str] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
+    def __init__(self, lock_id: _Optional[str] = ..., payload: _Optional[str] = ..., payload_raw: _Optional[bytes] = ..., priority: _Optional[int] = ..., lock_expires_at: _Optional[float] = ..., delivery_count: _Optional[int] = ..., expiry_at: _Optional[float] = ..., expiry_ttl_seconds: _Optional[int] = ..., original_expiry_ttl_seconds: _Optional[int] = ..., object_claim_token: _Optional[str] = ..., payload_size: _Optional[int] = ..., content_type: _Optional[str] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class ConsumeSettleFailed(_message.Message):
     __slots__ = ("lock_id", "error_code", "message")

@@ -138,9 +138,9 @@ function payloadWire(item: EnqueueItem): { payload?: string; payloadBase64?: str
 }
 
 /** A gRPC delivery's payload in the form it was sent: the `body` oneof names the field set. */
-function grpcPayload(delivered: { body?: string; payload?: string; payloadBytes?: Uint8Array }): { text?: string; bytes?: Uint8Array } {
+function grpcPayload(delivered: { body?: string; payload?: string; payloadRaw?: Uint8Array }): { text?: string; bytes?: Uint8Array } {
   if (delivered.body === "payload") return { text: delivered.payload };
-  if (delivered.body === "payloadBytes") return { bytes: new Uint8Array(delivered.payloadBytes!) };
+  if (delivered.body === "payloadRaw") return { bytes: new Uint8Array(delivered.payloadRaw!) };
   return {};
 }
 

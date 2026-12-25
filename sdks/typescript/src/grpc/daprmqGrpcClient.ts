@@ -29,13 +29,13 @@ export interface SessionAssignedMessage {
 
 /** Proto3 optional fields: absent, not 0, when unset. */
 /**
- * The payload: `body` names the oneof field set, "payload" (text) or "payloadBytes"; unset for a
+ * The payload: `body` names the oneof field set, "payload" (text) or "payloadRaw"; unset for a
  * claim token, which sets objectClaimToken and payloadSize instead.
  */
 export interface PayloadTokenFields {
-  body?: "payload" | "payloadBytes";
+  body?: "payload" | "payloadRaw";
   payload?: string;
-  payloadBytes?: Uint8Array;
+  payloadRaw?: Uint8Array;
   objectClaimToken: string;
   payloadSize: number;
   contentType: string;

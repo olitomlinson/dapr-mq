@@ -8,7 +8,7 @@ namespace DaprMQ.IntegrationTests.Tests;
 public partial class TypedItemsTests
 {
     [Fact]
-    public async Task Grpc_PayloadBytes_IsDeliveredOverHttpAsPayloadBase64()
+    public async Task Grpc_PayloadRaw_IsDeliveredOverHttpAsPayloadBase64()
     {
         var form = Png(200);
         var queueId = NewQueueId("grpc-to-http");
@@ -18,7 +18,7 @@ public partial class TypedItemsTests
     }
 
     [Fact]
-    public async Task Http_PayloadBase64_IsDeliveredOverGrpcAsPayloadBytes()
+    public async Task Http_PayloadBase64_IsDeliveredOverGrpcAsPayloadRaw()
     {
         var form = Png(200);
         var queueId = NewQueueId("http-to-grpc");

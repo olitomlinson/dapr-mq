@@ -99,7 +99,7 @@ func (s *QueueStream) Receive() (*QueueDelivery, error) {
 				LockID: d.LockId, Priority: int(d.Priority),
 				LockExpiresAt: unixSeconds(d.LockExpiresAt), DeliveryCount: int(d.DeliveryCount),
 				MessageExpiry: messageExpiry(d.ExpiryAt, d.ExpiryTtlSeconds, d.OriginalExpiryTtlSeconds),
-				Body:          bodyOf(d.GetPayload(), d.GetPayloadBytes(), d.ContentType, d.ObjectClaimToken, d.PayloadSize, s.open), stream: s,
+				Body:          bodyOf(d.GetPayload(), d.GetPayloadRaw(), d.ContentType, d.ObjectClaimToken, d.PayloadSize, s.open), stream: s,
 				ApplicationProperties: properties(d.ApplicationProperties),
 			}, nil
 		case *pb.ConsumeResponse_SettleFailed:

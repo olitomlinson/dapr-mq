@@ -47,10 +47,10 @@ async def test_dequeue_locked_returns_each_form_with_its_content_type() -> None:
     assert (await opened.read(), opened.content_type) == (b"\x01\x02\x03", "image/png")
 
 
-async def test_consume_delivers_payload_bytes_as_bytes_with_content_type() -> None:
+async def test_consume_delivers_payload_raw_as_bytes_with_content_type() -> None:
     call = FakeStreamStreamCall()
     call.emit(daprmq_pb2.ConsumeResponse(delivered=daprmq_pb2.ConsumeDelivered(
-        lock_id="L1", payload_bytes=b"\x01\x02\x03", content_type="image/png", priority=1, lock_expires_at=1, delivery_count=1)))
+        lock_id="L1", payload_raw=b"\x01\x02\x03", content_type="image/png", priority=1, lock_expires_at=1, delivery_count=1)))
     call.emit_end()
 
     deliveries = [d async for d in DaprMQClient(http_base_url="http://localhost:5000", grpc_stub=FakeStub(call)).consume("q")]

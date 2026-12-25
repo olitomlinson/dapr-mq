@@ -54,10 +54,10 @@ It has to be explicit. A content type can't tell text from base64: `b3JkZXI6IDQy
 from a list of text types, the server and all five SDKs would have to agree on that list for good.
 Any mismatch would silently corrupt payloads, and short text such as `test` is valid base64.
 
-Over gRPC, the item is a `oneof body { string payload; bytes payload_bytes; }` with a string
+Over gRPC, the item is a `oneof body { string payload; bytes payload_raw; }` with a string
 `content_type`. The `oneof` can't also be called `payload`, because protobuf puts it in the same
-namespace as its fields. `payload_bytes` is raw, so nothing is base64-encoded on that wire. The
-server stores `payload_bytes` as base64, the same as `payloadBase64`.
+namespace as its fields. `payload_raw` is raw, so nothing is base64-encoded on that wire. The
+server stores `payload_raw` as base64, the same as `payloadBase64`.
 
 ```json
 POST /queue/{queueId}/enqueue
@@ -120,7 +120,7 @@ Every item is delivered the same way, whatever its format:
 
 - **Buffered calls** (dequeue, `Consume`, `ConsumeSession`, sinks) return a payload up to
   `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` inline, in the form it was sent (`payload` or `payloadBase64`,
-  or `payload` or `payload_bytes` on gRPC), with its content type. Anything
+  or `payload` or `payload_raw` on gRPC), with its content type. Anything
   larger is a claim token, as today. `DeliversInline` loses its `application/json` condition.
 - **`dequeue-stream`** returns the raw bytes with a `Content-Type` header. That holds for every
   item: inline text, inline base64 (decoded) and blobs.
@@ -141,7 +141,7 @@ Every item is delivered the same way, whatever its format:
   - `IsText` is false for `enqueue-stream` items, since the server can't know their bytes are text.
     That only matters on HTTP JSON buffered calls, which return them as `payloadBase64`. They're stored
     as raw bytes, and every other path returns raw bytes: `dequeue-stream`, `GET /object/{token}`,
-    `GetObject` and gRPC `payload_bytes`.
+    `GetObject` and gRPC `payload_raw`.
   - The item's `ContentType` replaces `BlobRef.ContentType`.
 
 ### Short names in state
@@ -210,7 +210,7 @@ There's no aliasing of old names, per the pre-v1 rule.
 
 - **Server:** `ItemJson` becomes `Payload`, with `PayloadBase64` beside it. `ItemJsonConverter`
   becomes `PayloadConverter`, used for `Payload`.
-- **gRPC:** `item_json` becomes the `oneof body { string payload; bytes payload_bytes; }` plus
+- **gRPC:** `item_json` becomes the `oneof body { string payload; bytes payload_raw; }` plus
   `content_type`. The batch messages, which use `repeated string item_json` today, get a repeated
   message holding that `oneof`, because a `oneof` can't be repeated.
 - **HTTP:** `item`, a JSON value, becomes `payload`, a string, and `payloadBase64` is added. This
@@ -222,7 +222,7 @@ There's no aliasing of old names, per the pre-v1 rule.
 
 All five SDKs take a payload as text or as bytes, with a content type. They also get JSON helpers,
 so a JSON producer writes no more code than today. The caller's choice of text or bytes is the
-form: text is sent as `payload`, and bytes as `payloadBase64` on HTTP or `payload_bytes` on gRPC. No SDK
+form: text is sent as `payload`, and bytes as `payloadBase64` on HTTP or `payload_raw` on gRPC. No SDK
 needs a list of text types. For example, in Go:
 
 ```go
@@ -313,7 +313,7 @@ Each phase is a PR, test first, outside-in, as `CLAUDE.md` describes.
 ## Tests (TDD order)
 
 1. **Integration (HTTP and gRPC).**
-   - JSON and `text/plain` items in `payload`, and `image/png` in `payloadBase64` (`payload_bytes` on gRPC),
+   - JSON and `text/plain` items in `payload`, and `image/png` in `payloadBase64` (`payload_raw` on gRPC),
      each round-trip in the same form with their content type:
      - inline and offloaded;
      - through dequeue, `Consume` and `dequeue-stream`;
@@ -326,7 +326,7 @@ Each phase is a PR, test first, outside-in, as `CLAUDE.md` describes.
 2. **Controller and gRPC service.**
    - The content type defaults to `application/json`.
    - Over 255 characters fails.
-   - gRPC `payload_bytes` is stored as base64 and `payload` as text, whatever the content type.
+   - gRPC `payload_raw` is stored as base64 and `payload` as text, whatever the content type.
 3. **Actor.**
    - `PayloadBase64`, `ContentType` and `BlobRef.IsText` survive every move.
    - A JSON text item has no `b` or `c` in state.

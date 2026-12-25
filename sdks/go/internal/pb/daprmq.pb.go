@@ -121,7 +121,7 @@ type ItemPayload struct {
 	// Types that are valid to be assigned to Body:
 	//
 	//	*ItemPayload_Payload
-	//	*ItemPayload_PayloadBytes
+	//	*ItemPayload_PayloadRaw
 	Body          isItemPayload_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -173,10 +173,10 @@ func (x *ItemPayload) GetPayload() string {
 	return ""
 }
 
-func (x *ItemPayload) GetPayloadBytes() []byte {
+func (x *ItemPayload) GetPayloadRaw() []byte {
 	if x != nil {
-		if x, ok := x.Body.(*ItemPayload_PayloadBytes); ok {
-			return x.PayloadBytes
+		if x, ok := x.Body.(*ItemPayload_PayloadRaw); ok {
+			return x.PayloadRaw
 		}
 	}
 	return nil
@@ -191,14 +191,14 @@ type ItemPayload_Payload struct {
 	Payload string `protobuf:"bytes,1,opt,name=payload,proto3,oneof"`
 }
 
-type ItemPayload_PayloadBytes struct {
-	// The payload's raw bytes, as sent in `payload_bytes` (or `payloadBase64` over HTTP).
-	PayloadBytes []byte `protobuf:"bytes,2,opt,name=payload_bytes,json=payloadBytes,proto3,oneof"`
+type ItemPayload_PayloadRaw struct {
+	// The payload's raw bytes, as sent in `payload_raw` (or `payloadBase64` over HTTP).
+	PayloadRaw []byte `protobuf:"bytes,2,opt,name=payload_raw,json=payloadRaw,proto3,oneof"`
 }
 
 func (*ItemPayload_Payload) isItemPayload_Body() {}
 
-func (*ItemPayload_PayloadBytes) isItemPayload_Body() {}
+func (*ItemPayload_PayloadRaw) isItemPayload_Body() {}
 
 type EnqueueItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -207,7 +207,7 @@ type EnqueueItem struct {
 	// Types that are valid to be assigned to Body:
 	//
 	//	*EnqueueItem_Payload
-	//	*EnqueueItem_PayloadBytes
+	//	*EnqueueItem_PayloadRaw
 	Body isEnqueueItem_Body `protobuf_oneof:"body"`
 	// A media type, at most 255 characters, parameters allowed. Empty means application/json.
 	ContentType string `protobuf:"bytes,9,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
@@ -283,10 +283,10 @@ func (x *EnqueueItem) GetPayload() string {
 	return ""
 }
 
-func (x *EnqueueItem) GetPayloadBytes() []byte {
+func (x *EnqueueItem) GetPayloadRaw() []byte {
 	if x != nil {
-		if x, ok := x.Body.(*EnqueueItem_PayloadBytes); ok {
-			return x.PayloadBytes
+		if x, ok := x.Body.(*EnqueueItem_PayloadRaw); ok {
+			return x.PayloadRaw
 		}
 	}
 	return nil
@@ -349,13 +349,13 @@ type EnqueueItem_Payload struct {
 	Payload string `protobuf:"bytes,1,opt,name=payload,proto3,oneof"`
 }
 
-type EnqueueItem_PayloadBytes struct {
-	PayloadBytes []byte `protobuf:"bytes,8,opt,name=payload_bytes,json=payloadBytes,proto3,oneof"`
+type EnqueueItem_PayloadRaw struct {
+	PayloadRaw []byte `protobuf:"bytes,8,opt,name=payload_raw,json=payloadRaw,proto3,oneof"`
 }
 
 func (*EnqueueItem_Payload) isEnqueueItem_Body() {}
 
-func (*EnqueueItem_PayloadBytes) isEnqueueItem_Body() {}
+func (*EnqueueItem_PayloadRaw) isEnqueueItem_Body() {}
 
 // Request to enqueue items to a queue
 type EnqueueRequest struct {
@@ -3127,7 +3127,7 @@ type SessionDelivered struct {
 	// Types that are valid to be assigned to Body:
 	//
 	//	*SessionDelivered_Payload
-	//	*SessionDelivered_PayloadBytes
+	//	*SessionDelivered_PayloadRaw
 	Body          isSessionDelivered_Body `protobuf_oneof:"body"`
 	Priority      int32                   `protobuf:"varint,3,opt,name=priority,proto3" json:"priority,omitempty"`
 	LockExpiresAt float64                 `protobuf:"fixed64,4,opt,name=lock_expires_at,json=lockExpiresAt,proto3" json:"lock_expires_at,omitempty"`
@@ -3202,10 +3202,10 @@ func (x *SessionDelivered) GetPayload() string {
 	return ""
 }
 
-func (x *SessionDelivered) GetPayloadBytes() []byte {
+func (x *SessionDelivered) GetPayloadRaw() []byte {
 	if x != nil {
-		if x, ok := x.Body.(*SessionDelivered_PayloadBytes); ok {
-			return x.PayloadBytes
+		if x, ok := x.Body.(*SessionDelivered_PayloadRaw); ok {
+			return x.PayloadRaw
 		}
 	}
 	return nil
@@ -3282,13 +3282,13 @@ type SessionDelivered_Payload struct {
 	Payload string `protobuf:"bytes,2,opt,name=payload,proto3,oneof"`
 }
 
-type SessionDelivered_PayloadBytes struct {
-	PayloadBytes []byte `protobuf:"bytes,12,opt,name=payload_bytes,json=payloadBytes,proto3,oneof"`
+type SessionDelivered_PayloadRaw struct {
+	PayloadRaw []byte `protobuf:"bytes,12,opt,name=payload_raw,json=payloadRaw,proto3,oneof"`
 }
 
 func (*SessionDelivered_Payload) isSessionDelivered_Body() {}
 
-func (*SessionDelivered_PayloadBytes) isSessionDelivered_Body() {}
+func (*SessionDelivered_PayloadRaw) isSessionDelivered_Body() {}
 
 // Terminal failure - the claim itself never succeeded.
 type SessionError struct {
@@ -3961,7 +3961,7 @@ type ConsumeDelivered struct {
 	// Types that are valid to be assigned to Body:
 	//
 	//	*ConsumeDelivered_Payload
-	//	*ConsumeDelivered_PayloadBytes
+	//	*ConsumeDelivered_PayloadRaw
 	Body          isConsumeDelivered_Body `protobuf_oneof:"body"`
 	Priority      int32                   `protobuf:"varint,3,opt,name=priority,proto3" json:"priority,omitempty"`
 	LockExpiresAt float64                 `protobuf:"fixed64,4,opt,name=lock_expires_at,json=lockExpiresAt,proto3" json:"lock_expires_at,omitempty"`
@@ -4038,10 +4038,10 @@ func (x *ConsumeDelivered) GetPayload() string {
 	return ""
 }
 
-func (x *ConsumeDelivered) GetPayloadBytes() []byte {
+func (x *ConsumeDelivered) GetPayloadRaw() []byte {
 	if x != nil {
-		if x, ok := x.Body.(*ConsumeDelivered_PayloadBytes); ok {
-			return x.PayloadBytes
+		if x, ok := x.Body.(*ConsumeDelivered_PayloadRaw); ok {
+			return x.PayloadRaw
 		}
 	}
 	return nil
@@ -4125,13 +4125,13 @@ type ConsumeDelivered_Payload struct {
 	Payload string `protobuf:"bytes,2,opt,name=payload,proto3,oneof"`
 }
 
-type ConsumeDelivered_PayloadBytes struct {
-	PayloadBytes []byte `protobuf:"bytes,13,opt,name=payload_bytes,json=payloadBytes,proto3,oneof"`
+type ConsumeDelivered_PayloadRaw struct {
+	PayloadRaw []byte `protobuf:"bytes,13,opt,name=payload_raw,json=payloadRaw,proto3,oneof"`
 }
 
 func (*ConsumeDelivered_Payload) isConsumeDelivered_Body() {}
 
-func (*ConsumeDelivered_PayloadBytes) isConsumeDelivered_Body() {}
+func (*ConsumeDelivered_PayloadRaw) isConsumeDelivered_Body() {}
 
 type ConsumeSettleFailed struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -4359,14 +4359,16 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x06values\x18\x01 \x03(\v2).daprmq.ApplicationProperties.ValuesEntryR\x06values\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"X\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"T\n" +
 	"\vItemPayload\x12\x1a\n" +
-	"\apayload\x18\x01 \x01(\tH\x00R\apayload\x12%\n" +
-	"\rpayload_bytes\x18\x02 \x01(\fH\x00R\fpayloadBytesB\x06\n" +
-	"\x04body\"\xc2\x04\n" +
+	"\apayload\x18\x01 \x01(\tH\x00R\apayload\x12!\n" +
+	"\vpayload_raw\x18\x02 \x01(\fH\x00R\n" +
+	"payloadRawB\x06\n" +
+	"\x04body\"\xbe\x04\n" +
 	"\vEnqueueItem\x12\x1a\n" +
-	"\apayload\x18\x01 \x01(\tH\x00R\apayload\x12%\n" +
-	"\rpayload_bytes\x18\b \x01(\fH\x00R\fpayloadBytes\x12!\n" +
+	"\apayload\x18\x01 \x01(\tH\x00R\apayload\x12!\n" +
+	"\vpayload_raw\x18\b \x01(\fH\x00R\n" +
+	"payloadRaw\x12!\n" +
 	"\fcontent_type\x18\t \x01(\tR\vcontentType\x12\x1a\n" +
 	"\bpriority\x18\x02 \x01(\x05R\bpriority\x12,\n" +
 	"\x0fidempotency_key\x18\x03 \x01(\tH\x01R\x0eidempotencyKey\x88\x01\x01\x12\"\n" +
@@ -4574,11 +4576,12 @@ const file_daprmq_proto_rawDesc = "" +
 	"\x0fSessionAssigned\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12(\n" +
-	"\x10lease_expires_at\x18\x02 \x01(\x01R\x0eleaseExpiresAt\"\xc2\x05\n" +
+	"\x10lease_expires_at\x18\x02 \x01(\x01R\x0eleaseExpiresAt\"\xbe\x05\n" +
 	"\x10SessionDelivered\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\x12\x1a\n" +
-	"\apayload\x18\x02 \x01(\tH\x00R\apayload\x12%\n" +
-	"\rpayload_bytes\x18\f \x01(\fH\x00R\fpayloadBytes\x12\x1a\n" +
+	"\apayload\x18\x02 \x01(\tH\x00R\apayload\x12!\n" +
+	"\vpayload_raw\x18\f \x01(\fH\x00R\n" +
+	"payloadRaw\x12\x1a\n" +
 	"\bpriority\x18\x03 \x01(\x05R\bpriority\x12&\n" +
 	"\x0flock_expires_at\x18\x04 \x01(\x01R\rlockExpiresAt\x12 \n" +
 	"\texpiry_at\x18\x05 \x01(\x01H\x01R\bexpiryAt\x88\x01\x01\x121\n" +
@@ -4634,11 +4637,12 @@ const file_daprmq_proto_rawDesc = "" +
 	"\tdelivered\x18\x01 \x01(\v2\x18.daprmq.ConsumeDeliveredH\x00R\tdelivered\x12B\n" +
 	"\rsettle_failed\x18\x02 \x01(\v2\x1b.daprmq.ConsumeSettleFailedH\x00R\fsettleFailed\x12,\n" +
 	"\x05error\x18\x03 \x01(\v2\x14.daprmq.ConsumeErrorH\x00R\x05errorB\t\n" +
-	"\apayload\"\xe9\x05\n" +
+	"\apayload\"\xe5\x05\n" +
 	"\x10ConsumeDelivered\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\x12\x1a\n" +
-	"\apayload\x18\x02 \x01(\tH\x00R\apayload\x12%\n" +
-	"\rpayload_bytes\x18\r \x01(\fH\x00R\fpayloadBytes\x12\x1a\n" +
+	"\apayload\x18\x02 \x01(\tH\x00R\apayload\x12!\n" +
+	"\vpayload_raw\x18\r \x01(\fH\x00R\n" +
+	"payloadRaw\x12\x1a\n" +
 	"\bpriority\x18\x03 \x01(\x05R\bpriority\x12&\n" +
 	"\x0flock_expires_at\x18\x04 \x01(\x01R\rlockExpiresAt\x12%\n" +
 	"\x0edelivery_count\x18\x05 \x01(\x05R\rdeliveryCount\x12 \n" +
@@ -4857,11 +4861,11 @@ func file_daprmq_proto_init() {
 	}
 	file_daprmq_proto_msgTypes[1].OneofWrappers = []any{
 		(*ItemPayload_Payload)(nil),
-		(*ItemPayload_PayloadBytes)(nil),
+		(*ItemPayload_PayloadRaw)(nil),
 	}
 	file_daprmq_proto_msgTypes[2].OneofWrappers = []any{
 		(*EnqueueItem_Payload)(nil),
-		(*EnqueueItem_PayloadBytes)(nil),
+		(*EnqueueItem_PayloadRaw)(nil),
 	}
 	file_daprmq_proto_msgTypes[7].OneofWrappers = []any{}
 	file_daprmq_proto_msgTypes[8].OneofWrappers = []any{
@@ -4901,7 +4905,7 @@ func file_daprmq_proto_init() {
 	}
 	file_daprmq_proto_msgTypes[41].OneofWrappers = []any{
 		(*SessionDelivered_Payload)(nil),
-		(*SessionDelivered_PayloadBytes)(nil),
+		(*SessionDelivered_PayloadRaw)(nil),
 	}
 	file_daprmq_proto_msgTypes[45].OneofWrappers = []any{
 		(*ConsumeRequest_Start)(nil),
@@ -4917,7 +4921,7 @@ func file_daprmq_proto_init() {
 	}
 	file_daprmq_proto_msgTypes[52].OneofWrappers = []any{
 		(*ConsumeDelivered_Payload)(nil),
-		(*ConsumeDelivered_PayloadBytes)(nil),
+		(*ConsumeDelivered_PayloadRaw)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

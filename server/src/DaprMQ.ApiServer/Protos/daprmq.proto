@@ -94,8 +94,8 @@ message ItemPayload {
   oneof body {
     // The payload as text, as sent in `payload`.
     string payload = 1;
-    // The payload's raw bytes, as sent in `payload_bytes` (or `payloadBase64` over HTTP).
-    bytes payload_bytes = 2;
+    // The payload's raw bytes, as sent in `payload_raw` (or `payloadBase64` over HTTP).
+    bytes payload_raw = 2;
   }
 }
 
@@ -103,7 +103,7 @@ message EnqueueItem {
   // The payload: text, sent as is, or raw bytes. Exactly one must be set. See typed-items.md.
   oneof body {
     string payload = 1;
-    bytes payload_bytes = 8;
+    bytes payload_raw = 8;
   }
 
   // A media type, at most 255 characters, parameters allowed. Empty means application/json.
@@ -654,7 +654,7 @@ message SessionDelivered {
   // The payload, in the form it was sent. Neither is set for a claim token.
   oneof body {
     string payload = 2;
-    bytes payload_bytes = 12;
+    bytes payload_raw = 12;
   }
   int32 priority = 3;
   double lock_expires_at = 4;
@@ -790,7 +790,7 @@ message ConsumeDelivered {
   // The payload, in the form it was sent. Neither is set for a claim token.
   oneof body {
     string payload = 2;
-    bytes payload_bytes = 13;
+    bytes payload_raw = 13;
   }
   int32 priority = 3;
   double lock_expires_at = 4;

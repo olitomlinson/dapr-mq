@@ -611,7 +611,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                         var delivered = response.Delivered;
                         var payload = new GrpcPayload(
                             delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.SessionDelivered.BodyOneofCase.Payload ? delivered.Payload : null,
-                            delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.SessionDelivered.BodyOneofCase.PayloadBytes ? delivered.PayloadBytes.ToByteArray() : null,
+                            delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.SessionDelivered.BodyOneofCase.PayloadRaw ? delivered.PayloadRaw.ToByteArray() : null,
                             NullIfEmpty(delivered.ContentType));
                         yield return new SessionDelivery
                         {
@@ -757,7 +757,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                         var delivered = response.Delivered;
                         var payload = new GrpcPayload(
                             delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.ConsumeDelivered.BodyOneofCase.Payload ? delivered.Payload : null,
-                            delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.ConsumeDelivered.BodyOneofCase.PayloadBytes ? delivered.PayloadBytes.ToByteArray() : null,
+                            delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.ConsumeDelivered.BodyOneofCase.PayloadRaw ? delivered.PayloadRaw.ToByteArray() : null,
                             NullIfEmpty(delivered.ContentType));
                         yield return new QueueDelivery
                         {

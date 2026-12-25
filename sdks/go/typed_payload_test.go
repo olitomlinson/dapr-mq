@@ -72,10 +72,10 @@ func TestDecodeJSONReadsEitherForm(t *testing.T) {
 	}
 }
 
-func TestConsumeDeliversPayloadBytesWithContentType(t *testing.T) {
+func TestConsumeDeliversPayloadRawWithContentType(t *testing.T) {
 	script := newQueueScript()
 	client := newGRPCClient(t, &fakeServer{consumeQueue: script.serve(&pb.ConsumeResponse{Payload: &pb.ConsumeResponse_Delivered{
-		Delivered: &pb.ConsumeDelivered{LockId: "L1", Body: &pb.ConsumeDelivered_PayloadBytes{PayloadBytes: []byte{1, 2, 3}}, ContentType: "image/png", Priority: 1},
+		Delivered: &pb.ConsumeDelivered{LockId: "L1", Body: &pb.ConsumeDelivered_PayloadRaw{PayloadRaw: []byte{1, 2, 3}}, ContentType: "image/png", Priority: 1},
 	}})}, nil)
 
 	stream, err := client.Consume(bg, "q", nil)

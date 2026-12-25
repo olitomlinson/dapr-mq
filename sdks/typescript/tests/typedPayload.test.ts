@@ -46,12 +46,12 @@ describe("typed payloads", () => {
     expect([await opened.bytes(), opened.contentType]).toEqual([new Uint8Array([1, 2, 3]), "image/png"]);
   });
 
-  it("consume delivers payloadBytes as bytes with the content type", async () => {
+  it("consume delivers payloadRaw as bytes with the content type", async () => {
     const stream = new FakeDuplexStream();
     stream.emitData({
       payload: "delivered",
       delivered: {
-        lockId: "L1", body: "payloadBytes", payloadBytes: Buffer.from([1, 2, 3]), contentType: "image/png",
+        lockId: "L1", body: "payloadRaw", payloadRaw: Buffer.from([1, 2, 3]), contentType: "image/png",
         priority: 1, lockExpiresAt: 1, deliveryCount: 1, objectClaimToken: "", payloadSize: 0,
       },
     });

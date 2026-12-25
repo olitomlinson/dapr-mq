@@ -8,7 +8,7 @@ using GrpcService = DaprMQ.ApiServer.Grpc.DaprMQ;
 namespace DaprMQ.IntegrationTests.Tests;
 
 /// <summary>
-/// Typed items over gRPC: text in `payload`, raw bytes in `payload_bytes` (where HTTP uses
+/// Typed items over gRPC: text in `payload`, raw bytes in `payload_raw` (where HTTP uses
 /// `payloadBase64`), and `content_type` on every delivered item.
 /// </summary>
 public partial class TypedItemsTests
@@ -31,7 +31,7 @@ public partial class TypedItemsTests
     {
         var item = new GrpcEnqueueItem { Priority = 1 };
         if (IsText(form)) item.Payload = form.Value;
-        else item.PayloadBytes = ByteString.CopyFrom(form.Bytes);
+        else item.PayloadRaw = ByteString.CopyFrom(form.Bytes);
         if (form.ContentType != null) item.ContentType = form.ContentType;
         if (sessionId != null) item.SessionId = sessionId;
         return item;
@@ -43,7 +43,7 @@ public partial class TypedItemsTests
         Assert.True(response.Success, response.Message);
     }
 
-    /// <summary>A text item comes back in `payload`, a byte item in `payload_bytes`, with its content type.</summary>
+    /// <summary>A text item comes back in `payload`, a byte item in `payload_raw`, with its content type.</summary>
     private static void AssertGrpcPayload(Form form, string text, ByteString bytes, bool isText, string contentType)
     {
         Assert.Equal(IsText(form), isText);
@@ -53,7 +53,7 @@ public partial class TypedItemsTests
     }
 
     private static void AssertGrpcPayload(Form form, ItemPayload payload, string contentType) =>
-        AssertGrpcPayload(form, payload.Payload, payload.PayloadBytes, payload.BodyCase == ItemPayload.BodyOneofCase.Payload, contentType);
+        AssertGrpcPayload(form, payload.Payload, payload.PayloadRaw, payload.BodyCase == ItemPayload.BodyOneofCase.Payload, contentType);
 
     [Theory]
     [MemberData(nameof(Forms))]
@@ -104,7 +104,7 @@ public partial class TypedItemsTests
         await call.RequestStream.WriteAsync(new ConsumeRequest { Ack = new ConsumeAck { LockId = delivered!.LockId } });
         await call.RequestStream.CompleteAsync();
 
-        AssertGrpcPayload(form, delivered.Payload, delivered.PayloadBytes,
+        AssertGrpcPayload(form, delivered.Payload, delivered.PayloadRaw,
             delivered.BodyCase == ConsumeDelivered.BodyOneofCase.Payload, delivered.ContentType);
     }
 
@@ -130,7 +130,7 @@ public partial class TypedItemsTests
         }
         await call.RequestStream.CompleteAsync();
 
-        AssertGrpcPayload(form, delivered!.Payload, delivered.PayloadBytes,
+        AssertGrpcPayload(form, delivered!.Payload, delivered.PayloadRaw,
             delivered.BodyCase == SessionDelivered.BodyOneofCase.Payload, delivered.ContentType);
     }
 }
