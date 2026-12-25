@@ -51,22 +51,22 @@ public enum SessionHandlerFailureAction
 /// the message's expiry; OriginalExpiryTtlSeconds is set only on messages from a dead-letter queue.
 /// </summary>
 public record SessionMessageContext(
-    string QueueId, string SessionId, string LockId, JsonElement Item, int Priority,
-    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null)
+    string QueueId, string SessionId, string LockId, string? Text, byte[]? Bytes, int Priority,
+    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null) : IDeliveredPayload
 {
     /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
     public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
 
-    /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
+    /// <summary>Set, with PayloadSize, when the payload is over the inline delivery cap: Text and Bytes are then null.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
     public string? ContentType { get; init; }
 
     internal Func<CancellationToken, Task<PayloadStream>>? Opener { get; init; }
 
-    /// <summary>The payload as a stream: fetched by its claim token, or the inline Item. Dispose it.</summary>
+    /// <summary>The payload as a stream with its content type: fetched by its claim token, or the inline payload. Dispose it.</summary>
     public Task<PayloadStream> OpenPayloadAsync(CancellationToken ct = default) =>
-        Opener?.Invoke(ct) ?? Task.FromResult(PayloadStream.FromJson(Item));
+        Opener?.Invoke(ct) ?? Task.FromResult(this.OpenInline());
 }
 
 /// <summary>
@@ -272,7 +272,7 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
     private async Task<bool> HandleDeliveryAsync(SessionDelivery delivery)
     {
         var ct = _handlerCts.Token;
-        var context = new SessionMessageContext(_queueId, delivery.SessionId, delivery.LockId, delivery.Item, delivery.Priority,
+        var context = new SessionMessageContext(_queueId, delivery.SessionId, delivery.LockId, delivery.Text, delivery.Bytes, delivery.Priority,
             delivery.ExpiryAt, delivery.ExpiryTtlSeconds, delivery.OriginalExpiryTtlSeconds)
         {
             ApplicationProperties = delivery.ApplicationProperties,

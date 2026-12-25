@@ -110,7 +110,7 @@ public class DaprMQClientRetryTests
     {
         var (handler, requests) = Sequence(() => Json(HttpStatusCode.OK, Ok));
 
-        await CreateClient(handler).EnqueueAsync("q", [new EnqueueItemDto(new { n = 1 })]);
+        await CreateClient(handler).EnqueueAsync("q", [EnqueueItemDto.Json(new { n = 1 })]);
 
         var ms = int.Parse(Assert.Single(requests[0].Headers.GetValues("daprmq-retry-timeout")));
         Assert.InRange(ms, 4_000, 5_000);
@@ -128,7 +128,7 @@ public class DaprMQClientRetryTests
         });
 
         var result = await CreateClient(handler, Fast with { Timeout = TimeSpan.FromMilliseconds(50) })
-            .EnqueueAsync("q", [new EnqueueItemDto(new { n = 1 })]);
+            .EnqueueAsync("q", [EnqueueItemDto.Json(new { n = 1 })]);
 
         Assert.True(result.Success);
     }
@@ -166,7 +166,7 @@ public class DaprMQClientRetryTests
             ? throw new HttpRequestException(HttpRequestError.ConnectionError, "refused", new SocketException((int)SocketError.ConnectionRefused))
             : Task.FromResult(Json(HttpStatusCode.OK, Ok)));
 
-        await CreateClient(handler).EnqueueAsync("q", [new EnqueueItemDto(new { n = 1 })]);
+        await CreateClient(handler).EnqueueAsync("q", [EnqueueItemDto.Json(new { n = 1 })]);
 
         Assert.Equal(3, attempts);
     }
@@ -189,7 +189,7 @@ public class DaprMQClientRetryTests
         var (handler, requests) = Sequence(Unknown);
 
         var ex = await Assert.ThrowsAsync<DeliveryUnknownException>(() => CreateClient(handler)
-            .EnqueueAsync("q", [new EnqueueItemDto(new { n = 1 }, IdempotencyKey: "k1"), new EnqueueItemDto(new { n = 2 })]));
+            .EnqueueAsync("q", [EnqueueItemDto.Json(new { n = 1 }, IdempotencyKey: "k1"), EnqueueItemDto.Json(new { n = 2 })]));
 
         Assert.Single(requests);
         Assert.Equal(["k1", null], ex.IdempotencyKeys);
@@ -200,7 +200,7 @@ public class DaprMQClientRetryTests
     {
         var (handler, requests) = Sequence(Unknown, () => Json(HttpStatusCode.OK, Ok));
 
-        await CreateClient(handler).EnqueueAsync("q", [new EnqueueItemDto(new { n = 1 }, IdempotencyKey: "k1")]);
+        await CreateClient(handler).EnqueueAsync("q", [EnqueueItemDto.Json(new { n = 1 }, IdempotencyKey: "k1")]);
 
         Assert.Equal(2, requests.Count);
     }
@@ -216,7 +216,7 @@ public class DaprMQClientRetryTests
         });
         var client = CreateClient(handler, Fast with { AutoIdempotencyKeys = true });
 
-        await client.EnqueueAsync("q", [new EnqueueItemDto(new { n = 1 }, IdempotencyKey: "mine"), new EnqueueItemDto(new { n = 2 })]);
+        await client.EnqueueAsync("q", [EnqueueItemDto.Json(new { n = 1 }, IdempotencyKey: "mine"), EnqueueItemDto.Json(new { n = 2 })]);
 
         Assert.Equal(2, bodies.Count);
         Assert.Equal(bodies[0], bodies[1]); // the retry re-sends the same generated key

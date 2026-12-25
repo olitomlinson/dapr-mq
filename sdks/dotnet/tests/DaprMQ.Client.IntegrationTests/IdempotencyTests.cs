@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.Client.Exceptions;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
@@ -18,20 +19,20 @@ public class IdempotencyTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         var queueId = NewQueueId();
         var key = Guid.NewGuid().ToString();
 
-        var first = await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 1 }, IdempotencyKey: key)]);
+        var first = await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 1 }, IdempotencyKey: key)]);
         Assert.True(first.Success);
         Assert.Equal(1, first.ItemsEnqueued);
         Assert.Equal(0, first.ItemsDeduplicated);
 
         // Different payload, same key - the key is what's deduped, not the content.
-        var second = await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 2 }, IdempotencyKey: key)]);
+        var second = await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 2 }, IdempotencyKey: key)]);
         Assert.True(second.Success);
         Assert.Equal(0, second.ItemsEnqueued);
         Assert.Equal(1, second.ItemsDeduplicated);
 
         var drained = await DrainAsync(client, queueId);
         var item = Assert.Single(drained);
-        Assert.Equal(1, Seq(item.Item));
+        Assert.Equal(1, Seq(item.DecodeJson<JsonElement>()));
     }
 
     [Fact]
@@ -43,8 +44,8 @@ public class IdempotencyTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         var key = Guid.NewGuid().ToString();
 
         // Dedup state lives in the target QueueActor's own state, so it is scoped per queue.
-        var a = await client.EnqueueAsync(queueA, [new EnqueueItemDto(new { seq = 1 }, IdempotencyKey: key)]);
-        var b = await client.EnqueueAsync(queueB, [new EnqueueItemDto(new { seq = 1 }, IdempotencyKey: key)]);
+        var a = await client.EnqueueAsync(queueA, [EnqueueItemDto.Json(new { seq = 1 }, IdempotencyKey: key)]);
+        var b = await client.EnqueueAsync(queueB, [EnqueueItemDto.Json(new { seq = 1 }, IdempotencyKey: key)]);
 
         Assert.Equal(1, a.ItemsEnqueued);
         Assert.Equal(0, a.ItemsDeduplicated);
@@ -64,15 +65,15 @@ public class IdempotencyTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         // The key is folded into a state key, so the actor caps it at 128 chars.
         var overLength = new string('k', 129);
         var tooLong = await Assert.ThrowsAsync<ValidationException>(
-            () => client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 1 }, IdempotencyKey: overLength)]));
+            () => client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 1 }, IdempotencyKey: overLength)]));
         Assert.Contains("128", tooLong.Message);
 
         var controlChar = await Assert.ThrowsAsync<ValidationException>(
-            () => client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 1 }, IdempotencyKey: "bad\u0001key")]));
+            () => client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 1 }, IdempotencyKey: "bad\u0001key")]));
         Assert.Contains("control characters", controlChar.Message, StringComparison.OrdinalIgnoreCase);
 
         // Exactly at the limit is accepted - the boundary is inclusive.
-        var atLimit = await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 1 }, IdempotencyKey: new string('k', 128))]);
+        var atLimit = await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 1 }, IdempotencyKey: new string('k', 128))]);
         Assert.Equal(1, atLimit.ItemsEnqueued);
 
         // Neither rejected enqueue left anything behind; only the accepted one did.

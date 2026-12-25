@@ -116,7 +116,9 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         {
             items = keyed.Select(i => new
             {
-                item = i.Item,
+                payload = i.Text,
+                payloadBase64 = i.Bytes is { } bytes ? Convert.ToBase64String(bytes) : null,
+                contentType = i.ContentType,
                 priority = i.Priority,
                 idempotencyKey = i.IdempotencyKey,
                 sessionId = i.SessionId,
@@ -316,21 +318,16 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         }
     }
 
-    /// <summary>An item returned by claim token has no JSON: its Item is left undefined.</summary>
-    private static JsonElement ParseItem(string itemJson) =>
-        itemJson.Length == 0 ? default : JsonDocument.Parse(itemJson).RootElement.Clone();
-
     private static string? NullIfEmpty(string value) => value.Length == 0 ? null : value;
 
-    /// <summary>Opens a delivery's payload: by its claim token when it has one, else its inline JSON.</summary>
-    private Func<CancellationToken, Task<PayloadStream>> OpenPayloadFor(string objectClaimToken, string itemJson) =>
+    /// <summary>Opens a delivery's payload: by its claim token when it has one, else its inline bytes.</summary>
+    private Func<CancellationToken, Task<PayloadStream>> OpenPayloadFor(string objectClaimToken, IDeliveredPayload inline) =>
         objectClaimToken.Length > 0
             ? ct => OpenObjectAsync(objectClaimToken, ct)
-            : _ => Task.FromResult(new PayloadStream
-            {
-                Content = new MemoryStream(Encoding.UTF8.GetBytes(itemJson), writable: false),
-                ContentType = "application/json"
-            });
+            : _ => Task.FromResult(inline.OpenInline());
+
+    /// <summary>A gRPC delivery's payload in the form it was sent.</summary>
+    private sealed record GrpcPayload(string? Text, byte[]? Bytes, string? ContentType) : IDeliveredPayload;
 
     private static string? Header(HttpResponseMessage response, string name) =>
         response.Headers.TryGetValues(name, out var values) ? values.FirstOrDefault() : null;
@@ -382,7 +379,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
 
         var result = await ReadRequiredAsync<DequeueLockedResponseWire>(response, ct);
         var items = result.Items
-            .Select(i => new DequeueLockedItemDto(i.Item, i.Priority, i.LockId, i.LockExpiresAt, i.ExpiryAt, i.ExpiryTtlSeconds, i.OriginalExpiryTtlSeconds,
+            .Select(i => new DequeueLockedItemDto(i.Payload, i.PayloadBase64 is { } b64 ? Convert.FromBase64String(b64) : null, i.Priority, i.LockId, i.LockExpiresAt, i.ExpiryAt, i.ExpiryTtlSeconds, i.OriginalExpiryTtlSeconds,
                 i.ObjectClaimToken, i.PayloadSize, i.ContentType) { ApplicationProperties = ApplicationPropertyMaps.From(i.ApplicationProperties), DeliveryCount = i.DeliveryCount })
             .ToList();
         return new DequeueLockedResult(items, result.Locked, result.Message);
@@ -612,15 +609,20 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
 
                     case global::DaprMQ.ApiServer.Grpc.ConsumeSessionResponse.PayloadOneofCase.Delivered:
                         var delivered = response.Delivered;
+                        var payload = new GrpcPayload(
+                            delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.SessionDelivered.BodyOneofCase.Payload ? delivered.Payload : null,
+                            delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.SessionDelivered.BodyOneofCase.PayloadBytes ? delivered.PayloadBytes.ToByteArray() : null,
+                            NullIfEmpty(delivered.ContentType));
                         yield return new SessionDelivery
                         {
                             SessionId = assignedSessionId,
                             LockId = delivered.LockId,
-                            Item = ParseItem(delivered.ItemJson),
+                            Text = payload.Text,
+                            Bytes = payload.Bytes,
                             ObjectClaimToken = NullIfEmpty(delivered.ObjectClaimToken),
                             PayloadSize = delivered.ObjectClaimToken.Length > 0 ? delivered.PayloadSize : null,
-                            ContentType = NullIfEmpty(delivered.ContentType),
-                            OpenPayloadAsync = OpenPayloadFor(delivered.ObjectClaimToken, delivered.ItemJson),
+                            ContentType = payload.ContentType,
+                            OpenPayloadAsync = OpenPayloadFor(delivered.ObjectClaimToken, payload),
                             Priority = delivered.Priority,
                             LockExpiresAt = delivered.LockExpiresAt,
                             ExpiryAt = delivered.HasExpiryAt ? delivered.ExpiryAt : null,
@@ -753,14 +755,19 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                 {
                     case global::DaprMQ.ApiServer.Grpc.ConsumeResponse.PayloadOneofCase.Delivered:
                         var delivered = response.Delivered;
+                        var payload = new GrpcPayload(
+                            delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.ConsumeDelivered.BodyOneofCase.Payload ? delivered.Payload : null,
+                            delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.ConsumeDelivered.BodyOneofCase.PayloadBytes ? delivered.PayloadBytes.ToByteArray() : null,
+                            NullIfEmpty(delivered.ContentType));
                         yield return new QueueDelivery
                         {
                             LockId = delivered.LockId,
-                            Item = ParseItem(delivered.ItemJson),
+                            Text = payload.Text,
+                            Bytes = payload.Bytes,
                             ObjectClaimToken = NullIfEmpty(delivered.ObjectClaimToken),
                             PayloadSize = delivered.ObjectClaimToken.Length > 0 ? delivered.PayloadSize : null,
-                            ContentType = NullIfEmpty(delivered.ContentType),
-                            OpenPayloadAsync = OpenPayloadFor(delivered.ObjectClaimToken, delivered.ItemJson),
+                            ContentType = payload.ContentType,
+                            OpenPayloadAsync = OpenPayloadFor(delivered.ObjectClaimToken, payload),
                             Priority = delivered.Priority,
                             LockExpiresAt = delivered.LockExpiresAt,
                             DeliveryCount = delivered.DeliveryCount,

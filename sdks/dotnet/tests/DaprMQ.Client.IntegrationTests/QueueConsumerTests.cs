@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Collections.Concurrent;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
@@ -20,7 +21,7 @@ public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(f
         var handled = new ConcurrentBag<int>();
 
         await using (var consumer = new QueueConsumer(client, queueId, new QueueConsumerOptions(),
-            (ctx, _) => { handled.Add(Seq(ctx.Item)); return Task.CompletedTask; }))
+            (ctx, _) => { handled.Add(Seq(ctx.DecodeJson<JsonElement>())); return Task.CompletedTask; }))
         {
             await consumer.StartAsync();
             await WaitForAsync(() => handled.Count == 20, "every message to be handled");
@@ -68,7 +69,7 @@ public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(f
             var dead = await PollUntilAsync(
                 () => client.DequeueLockedAsync(DeadLetterQueueId(queueId)),
                 because: "the message to reach the dead-letter queue");
-            Assert.Equal(7, Seq(Assert.Single(dead.Items).Item));
+            Assert.Equal(7, Seq(Assert.Single(dead.Items).DecodeJson<JsonElement>()));
         }
 
         Assert.Equal(1, attempts);
@@ -114,7 +115,7 @@ public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(f
 
         await using (var consumer = new QueueConsumer(client, queueId, new QueueConsumerOptions { StrictOrder = true }, (ctx, _) =>
         {
-            var seq = Seq(ctx.Item);
+            var seq = Seq(ctx.DecodeJson<JsonElement>());
             if (seq == 2 && !failedOnce)
             {
                 failedOnce = true;
@@ -146,7 +147,7 @@ public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(f
             {
                 started.TrySetResult();
                 await Task.Delay(500);
-                handled.Enqueue(Seq(ctx.Item));
+                handled.Enqueue(Seq(ctx.DecodeJson<JsonElement>()));
             });
         await consumer.StartAsync();
         await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
@@ -155,7 +156,7 @@ public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(f
         Assert.Equal([1], handled);
         // Well inside the 300 s lock, so only the stream's close can have returned them.
         var back = await client.DequeueLockedAsync(queueId, count: 10, allowCompetingConsumers: true);
-        Assert.Equal([2, 3], back!.Items.Select(i => Seq(i.Item)));
+        Assert.Equal([2, 3], back!.Items.Select(i => Seq(i.DecodeJson<JsonElement>())));
     }
 
     [Fact]
@@ -173,7 +174,7 @@ public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(f
             async (ctx, ct) =>
             {
                 await Task.Delay(50, ct);
-                handled.AddOrUpdate(Seq(ctx.Item), 1, (_, n) => n + 1);
+                handled.AddOrUpdate(Seq(ctx.DecodeJson<JsonElement>()), 1, (_, n) => n + 1);
             }))
         {
             await consumer.StartAsync();

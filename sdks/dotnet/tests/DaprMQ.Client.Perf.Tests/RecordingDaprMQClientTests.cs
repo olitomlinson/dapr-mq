@@ -27,7 +27,7 @@ public class RecordingDaprMQClientTests
                 {
                     SessionId = sessionId,
                     LockId = $"lock-{i}",
-                    Item = JsonDocument.Parse("{}").RootElement,
+                    Text = "{}",
                     Priority = 1,
                     LockExpiresAt = 0,
                     AckAsync = _ => Task.CompletedTask,

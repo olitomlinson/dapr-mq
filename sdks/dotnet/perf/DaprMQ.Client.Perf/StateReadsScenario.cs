@@ -178,14 +178,14 @@ public sealed class StateReadsScenario(DaprTestEnvironment stack, DaprMQClient c
     private string Queue(string name) => $"state-reads-{_run}-{name}";
 
     private static List<EnqueueItemDto> Items(int count, string? sessionId = null) =>
-        Enumerable.Range(0, count).Select(i => new EnqueueItemDto(new { seq = i }, SessionId: sessionId)).ToList();
+        Enumerable.Range(0, count).Select(i => EnqueueItemDto.Json(new { seq = i }, SessionId: sessionId)).ToList();
 
     private async Task EnqueueAsync(string queueId, int count, CancellationToken ct) =>
         Assert(await client.EnqueueAsync(queueId, Items(count), ct) is { Success: true } r ? r : null);
 
     private Task PublishAsync(string topicId, int seq, CancellationToken ct) =>
         PostAsync($"/topic/{topicId}/publish",
-            JsonContent.Create(new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { seq }), Priority: 1)])), ct);
+            JsonContent.Create(new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.Serialize(new { seq }), Priority: 1)])), ct);
 
     private async Task PostAsync(string path, HttpContent? content, CancellationToken ct)
     {

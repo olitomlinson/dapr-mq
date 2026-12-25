@@ -16,7 +16,7 @@ public class LargePayloadTests(DaprTestFixture fixture) : IntegrationTestBase(fi
 {
     private const int FiveMiB = 5 * 1024 * 1024;
 
-    private static EnqueueItemDto BigJson() => new(new { data = new string('a', FiveMiB) });
+    private static EnqueueItemDto BigJson() => EnqueueItemDto.Json(new { data = new string('a', FiveMiB) });
 
     private static async Task<byte[]> ReadAllAsync(PayloadStream payload)
     {
@@ -67,7 +67,7 @@ public class LargePayloadTests(DaprTestFixture fixture) : IntegrationTestBase(fi
         var result = await client.DequeueLockedAsync(queueId);
 
         var item = Assert.Single(result!.Items);
-        Assert.Equal(1, item.Item.GetProperty("n").GetInt32());
+        Assert.Equal(1, item.DecodeJson<JsonElement>().GetProperty("n").GetInt32());
         Assert.Null(item.ObjectClaimToken);
     }
 
@@ -98,7 +98,7 @@ public class LargePayloadTests(DaprTestFixture fixture) : IntegrationTestBase(fi
     {
         var client = CreateClient();
         var queueId = NewQueueId();
-        await client.EnqueueAsync(queueId, [BigJson(), new EnqueueItemDto(new { n = 2 })]);
+        await client.EnqueueAsync(queueId, [BigJson(), EnqueueItemDto.Json(new { n = 2 })]);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
         var deliveries = new List<QueueDelivery>();

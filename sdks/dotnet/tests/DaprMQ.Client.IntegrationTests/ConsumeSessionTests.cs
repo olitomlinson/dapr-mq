@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.Client.Exceptions;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
@@ -85,7 +86,7 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
 
         Assert.Equal(3, delivered.Count);
         Assert.All(delivered, d => Assert.Equal(sessionId, d.SessionId));
-        Assert.Equal([1, 2, 3], delivered.Select(d => Seq(d.Item)));
+        Assert.Equal([1, 2, 3], delivered.Select(d => Seq(d.DecodeJson<JsonElement>())));
         Assert.Equal(3, delivered.Select(d => d.LockId).Distinct().Count());
         Assert.All(delivered, d => Assert.Equal(1, d.Priority));
 
@@ -102,23 +103,23 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
         var queueId = NewQueueId();
 
         await client.EnqueueAsync(queueId, [
-            new EnqueueItemDto(new { seq = 1 }, SessionId: "wanted"),
-            new EnqueueItemDto(new { seq = 2 }, SessionId: "wanted")
+            EnqueueItemDto.Json(new { seq = 1 }, SessionId: "wanted"),
+            EnqueueItemDto.Json(new { seq = 2 }, SessionId: "wanted")
         ]);
-        await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 99 }, SessionId: "unwanted")]);
+        await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 99 }, SessionId: "unwanted")]);
 
         using var cts = Deadline();
         var stream = client.ConsumeSessionAsync(queueId, "wanted", DefaultLeaseSeconds, prefetchCount: 5, cts.Token);
         var delivered = await TakeAsync(stream, count: 2, ack: true, cts.Token);
 
-        Assert.Equal([1, 2], delivered.Select(d => Seq(d.Item)));
+        Assert.Equal([1, 2], delivered.Select(d => Seq(d.DecodeJson<JsonElement>())));
         Assert.All(delivered, d => Assert.Equal("wanted", d.SessionId));
 
         // The other session was never touched - its item is still claimable and intact.
         var lease = await client.AcceptSessionAsync(queueId, "unwanted", leaseSeconds: 60);
         Assert.NotNull(lease);
         var remaining = await client.DequeueLockedAsync(SessionQueueId(queueId, "unwanted"), leaseId: lease!.LeaseId);
-        Assert.Equal(99, Seq(Assert.Single(remaining!.Items).Item));
+        Assert.Equal(99, Seq(Assert.Single(remaining!.Items).DecodeJson<JsonElement>()));
     }
 
     [Fact]
@@ -139,7 +140,7 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
             stream,
             delivery =>
             {
-                var seq = Seq(delivery.Item);
+                var seq = Seq(delivery.DecodeJson<JsonElement>());
                 handled.Add(seq);
                 // The first item is poison, the second is fine - so the session must keep going
                 // after a dead-letter rather than ending on it.
@@ -154,7 +155,7 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
         // session queue's own: "{queueId}-session-{sessionId}-deadletter". Asserted as implemented.
         var sessionDeadLetterQueueId = DeadLetterQueueId(SessionQueueId(queueId, sessionId));
         var dead = await DrainAsync(client, sessionDeadLetterQueueId);
-        Assert.Equal(1, Seq(Assert.Single(dead).Item));
+        Assert.Equal(1, Seq(Assert.Single(dead).DecodeJson<JsonElement>()));
 
         // And nothing landed on the base queue's DLQ.
         Assert.Null(await client.DequeueLockedAsync(DeadLetterQueueId(queueId)));
@@ -183,7 +184,7 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
             held.Add(enumerator.Current);
         }
 
-        Assert.Equal([1, 2], held.Select(d => Seq(d.Item)));
+        Assert.Equal([1, 2], held.Select(d => Seq(d.DecodeJson<JsonElement>())));
 
         // ...and the third does not, for as long as both are still outstanding. The server polls
         // on a 200ms cadence, so a couple of seconds is many missed opportunities to over-deliver.
@@ -194,7 +195,7 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
         // Freeing one slot releases exactly one more delivery.
         await held[0].AckAsync(cts.Token);
         Assert.True(await thirdBeforeAck.WaitAsync(TimeSpan.FromSeconds(15), cts.Token));
-        Assert.Equal(3, Seq(enumerator.Current.Item));
+        Assert.Equal(3, Seq(enumerator.Current.DecodeJson<JsonElement>()));
 
         await held[1].AckAsync(cts.Token);
         await enumerator.Current.AckAsync(cts.Token);
@@ -244,7 +245,7 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
             // the session has sat empty for sessionIdleTimeoutSeconds.
         }
 
-        Assert.Equal(1, Seq(Assert.Single(delivered).Item));
+        Assert.Equal(1, Seq(Assert.Single(delivered).DecodeJson<JsonElement>()));
 
         // Draining releases the session there and then, rather than holding the 300s lease.
         var reclaimed = await ClaimWhenFreeAsync(client, queueId, sessionId);
@@ -266,7 +267,7 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
 
         // Hold the session: claimed, with one delivery outstanding and deliberately unacked.
         Assert.True(await firstEnumerator.MoveNextAsync());
-        Assert.Equal(1, Seq(firstEnumerator.Current.Item));
+        Assert.Equal(1, Seq(firstEnumerator.Current.DecodeJson<JsonElement>()));
 
         var second = client.ConsumeSessionAsync(queueId, sessionId, leaseSeconds: 30, prefetchCount: 1, cts.Token);
         var ex = await Assert.ThrowsAsync<SessionLockedException>(async () =>
@@ -296,7 +297,7 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
         var abandoned = await TakeAsync(
             client.ConsumeSessionAsync(queueId, sessionId, leaseSeconds, prefetchCount: 1, cts.Token),
             count: 1, ack: false, cts.Token);
-        Assert.Equal(1, Seq(Assert.Single(abandoned).Item));
+        Assert.Equal(1, Seq(Assert.Single(abandoned).DecodeJson<JsonElement>()));
 
         // A second consumer gets the very same item once the abandoned lock lapses.
         var redelivered = await PollUntilAsync(
@@ -320,7 +321,7 @@ public class ConsumeSessionTests(DaprTestFixture fixture) : IntegrationTestBase(
             intervalMs: 1000);
 
         var item = Assert.Single(redelivered);
-        Assert.Equal(1, Seq(item.Item));
+        Assert.Equal(1, Seq(item.DecodeJson<JsonElement>()));
         Assert.NotEqual(abandoned[0].LockId, item.LockId);
     }
 

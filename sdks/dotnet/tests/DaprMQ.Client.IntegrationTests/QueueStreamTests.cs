@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
 
@@ -32,7 +33,7 @@ public class QueueStreamTests(DaprTestFixture fixture) : IntegrationTestBase(fix
             }
         }
 
-        Assert.Equal([1, 2, 3], delivered.Select(d => Seq(d.Item)));
+        Assert.Equal([1, 2, 3], delivered.Select(d => Seq(d.DecodeJson<JsonElement>())));
         Assert.All(delivered, d => Assert.Equal(1, d.DeliveryCount));
         Assert.Null(await client.DequeueLockedAsync(queueId));
     }
@@ -58,7 +59,7 @@ public class QueueStreamTests(DaprTestFixture fixture) : IntegrationTestBase(fix
             break;
         }
 
-        Assert.Equal([1, 1], delivered.Select(d => Seq(d.Item)));
+        Assert.Equal([1, 1], delivered.Select(d => Seq(d.DecodeJson<JsonElement>())));
         Assert.Equal([1, 2], delivered.Select(d => d.DeliveryCount));
     }
 
@@ -102,6 +103,6 @@ public class QueueStreamTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         }
 
         var back = await client.DequeueLockedAsync(queueId);
-        Assert.Equal(1, Seq(Assert.Single(back!.Items).Item));
+        Assert.Equal(1, Seq(Assert.Single(back!.Items).DecodeJson<JsonElement>()));
     }
 }

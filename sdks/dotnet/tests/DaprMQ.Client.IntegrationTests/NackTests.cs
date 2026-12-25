@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.Client.Exceptions;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
@@ -23,7 +24,7 @@ public class NackTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         await EnqueueSeqAsync(client, queueId, firstSeq: 1, count: 2);
 
         var first = Assert.Single((await client.DequeueLockedAsync(queueId))!.Items);
-        Assert.Equal(1, Seq(first.Item));
+        Assert.Equal(1, Seq(first.DecodeJson<JsonElement>()));
 
         var result = await client.NackAsync(queueId, first.LockId);
 
@@ -34,7 +35,7 @@ public class NackTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         await Assert.ThrowsAsync<LockNotFoundException>(() => client.AcknowledgeAsync(queueId, first.LockId));
 
         var remaining = await DrainAsync(client, queueId);
-        Assert.Equal([1, 2], remaining.Select(i => Seq(i.Item)));
+        Assert.Equal([1, 2], remaining.Select(i => Seq(i.DecodeJson<JsonElement>())));
     }
 
     [Fact]

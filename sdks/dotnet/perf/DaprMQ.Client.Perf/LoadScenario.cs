@@ -126,7 +126,7 @@ public sealed class LoadScenario(IDaprMQClient client, LoadParams load)
     private static List<EnqueueItemDto> Items(int worker, int seq, int count, string pad)
     {
         var publishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        return Enumerable.Range(seq, count).Select(n => new EnqueueItemDto(new { worker, seq = n, publishedAt, pad })).ToList();
+        return Enumerable.Range(seq, count).Select(n => EnqueueItemDto.Json(new { worker, seq = n, publishedAt, pad })).ToList();
     }
 
     private async Task SeedAsync(string[] queueIds, string pad, CancellationToken ct)

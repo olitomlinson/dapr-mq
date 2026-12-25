@@ -13,8 +13,35 @@ namespace DaprMQ.Client;
 /// DeliverAt, the whole call is scheduled, and its other items are delivered about a second later.
 /// </summary>
 /// <remarks>ApplicationProperties: string key/value pairs stored and delivered with the item (keys are case-insensitive HTTP header names).</remarks>
-public record EnqueueItemDto(object Item, int Priority = 1, string? IdempotencyKey = null, string? SessionId = null, int? ExpiryTtlSeconds = null, DateTimeOffset? DeliverAt = null,
-    IReadOnlyDictionary<string, string>? ApplicationProperties = null);
+/// <remarks>
+/// The payload is Text or Bytes, exactly one, with a ContentType (application/json when null). Text is
+/// sent as is and Bytes as raw bytes; each comes back in the same form. <see cref="Json"/> builds a JSON item.
+/// </remarks>
+public record EnqueueItemDto
+{
+    public string? Text { get; init; }
+    public byte[]? Bytes { get; init; }
+    public string? ContentType { get; init; }
+    public int Priority { get; init; } = 1;
+    public string? IdempotencyKey { get; init; }
+    public string? SessionId { get; init; }
+    public int? ExpiryTtlSeconds { get; init; }
+    public DateTimeOffset? DeliverAt { get; init; }
+    public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
+
+    /// <summary>An item whose payload is <paramref name="value"/> serialized as JSON (camelCase), as application/json.</summary>
+    public static EnqueueItemDto Json(object? value, int Priority = 1, string? IdempotencyKey = null, string? SessionId = null, int? ExpiryTtlSeconds = null,
+        DateTimeOffset? DeliverAt = null, IReadOnlyDictionary<string, string>? ApplicationProperties = null) => new()
+    {
+        Text = JsonSerializer.Serialize(value, DeliveredPayloadExtensions.JsonOptions),
+        Priority = Priority,
+        IdempotencyKey = IdempotencyKey,
+        SessionId = SessionId,
+        ExpiryTtlSeconds = ExpiryTtlSeconds,
+        DeliverAt = DeliverAt,
+        ApplicationProperties = ApplicationProperties
+    };
+}
 
 /// <summary>
 /// ScheduleIds is parallel to the items when the call was scheduled (null otherwise); pass one to
@@ -25,13 +52,13 @@ public record EnqueueResult(bool Success, string Message, int ItemsEnqueued, int
 /// <summary>
 /// A locked item. ExpiryAt (Unix seconds) and ExpiryTtlSeconds are the message's expiry, not the lock's;
 /// OriginalExpiryTtlSeconds is set only on items from a dead-letter queue.
-/// A payload over the server's inline delivery cap comes back without Item: ObjectClaimToken is set, with
-/// PayloadSize and ContentType, and <see cref="IDaprMQClient.OpenObjectAsync"/> fetches it.
+/// The payload is in Text or Bytes, the form it was sent in. One over the server's inline delivery cap
+/// has neither: ObjectClaimToken is set, with PayloadSize, and <see cref="IDaprMQClient.OpenObjectAsync"/> fetches it.
 /// </summary>
 public record DequeueLockedItemDto(
-    JsonElement Item, int Priority, string LockId, double LockExpiresAt,
+    string? Text, byte[]? Bytes, int Priority, string LockId, double LockExpiresAt,
     double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null,
-    string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null)
+    string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null) : IDeliveredPayload
 {
     /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
     public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
@@ -65,11 +92,6 @@ public class PayloadStream : IAsyncDisposable, IDisposable
         Owner?.Dispose();
     }
 
-    internal static PayloadStream FromJson(JsonElement item) => new()
-    {
-        Content = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(item.GetRawText()), writable: false),
-        ContentType = "application/json"
-    };
 }
 
 /// <summary>The item's fields for <see cref="IDaprMQClient.EnqueueStreamAsync"/>.</summary>
@@ -137,22 +159,26 @@ public record SessionLease(string SessionId, string LeaseId, double LeaseExpires
 /// (the server tracks the lease internally and applies it when it calls Acknowledge/DeadLetter
 /// on the caller's behalf), so AckAsync/DeadLetterAsync/NackAsync are the only way to resolve this item.
 /// </summary>
-public sealed class SessionDelivery
+public sealed class SessionDelivery : IDeliveredPayload
 {
     /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
     public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
 
-    /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
+    /// <summary>Set, with PayloadSize, when the payload is over the inline delivery cap: Text and Bytes are then null.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
     public string? ContentType { get; init; }
 
-    /// <summary>The payload as a stream: fetched by its claim token on first call, or the inline Item.</summary>
+    /// <summary>The payload as a stream with its content type: fetched by its claim token, or the inline payload.</summary>
     public Func<CancellationToken, Task<PayloadStream>> OpenPayloadAsync { get; init; } = _ => throw new NotSupportedException();
 
     public required string SessionId { get; init; }
     public required string LockId { get; init; }
-    public required JsonElement Item { get; init; }
+    /// <summary>The payload as text, when it was sent as text.</summary>
+    public string? Text { get; init; }
+
+    /// <summary>The payload's bytes, when it was sent as bytes.</summary>
+    public byte[]? Bytes { get; init; }
     public required int Priority { get; init; }
     public required double LockExpiresAt { get; init; }
 
@@ -221,21 +247,25 @@ public record ConsumeOptions
 /// renews its lock until it is settled. A rejected settlement arrives later through
 /// <see cref="ConsumeOptions.OnSettleFailed"/>; the task here only covers sending the frame.
 /// </summary>
-public sealed class QueueDelivery
+public sealed class QueueDelivery : IDeliveredPayload
 {
     /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
     public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
 
-    /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
+    /// <summary>Set, with PayloadSize, when the payload is over the inline delivery cap: Text and Bytes are then null.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
     public string? ContentType { get; init; }
 
-    /// <summary>The payload as a stream: fetched by its claim token on first call, or the inline Item.</summary>
+    /// <summary>The payload as a stream with its content type: fetched by its claim token, or the inline payload.</summary>
     public Func<CancellationToken, Task<PayloadStream>> OpenPayloadAsync { get; init; } = _ => throw new NotSupportedException();
 
     public required string LockId { get; init; }
-    public required JsonElement Item { get; init; }
+    /// <summary>The payload as text, when it was sent as text.</summary>
+    public string? Text { get; init; }
+
+    /// <summary>The payload's bytes, when it was sent as bytes.</summary>
+    public byte[]? Bytes { get; init; }
     public required int Priority { get; init; }
     public required double LockExpiresAt { get; init; }
 

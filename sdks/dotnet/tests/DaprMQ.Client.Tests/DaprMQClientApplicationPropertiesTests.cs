@@ -22,7 +22,7 @@ public class DaprMQClientApplicationPropertiesTests
     {
         var handler = new FakeHttpMessageHandler(_ => Task.FromResult(Json(Ok)));
 
-        await CreateClient(handler).EnqueueAsync("q", [new EnqueueItemDto(new { a = 1 }, ApplicationProperties: Props)]);
+        await CreateClient(handler).EnqueueAsync("q", [EnqueueItemDto.Json(new { a = 1 }, ApplicationProperties: Props)]);
 
         var item = JsonDocument.Parse(handler.LastRequestBody!).RootElement.GetProperty("items")[0];
         Assert.Equal(Props, item.GetProperty("applicationProperties").Deserialize<Dictionary<string, string>>());
@@ -32,8 +32,8 @@ public class DaprMQClientApplicationPropertiesTests
     public async Task DequeueLocked_ReturnsTheProperties()
     {
         var handler = new FakeHttpMessageHandler(_ => Task.FromResult(Json("""
-            {"items":[{"item":{},"priority":1,"lockId":"l1","lockExpiresAt":1,"applicationProperties":{"tenant":"acme"}},
-                      {"item":{},"priority":1,"lockId":"l2","lockExpiresAt":1}],"locked":false}
+            {"items":[{"payload":"{}","priority":1,"lockId":"l1","lockExpiresAt":1,"applicationProperties":{"tenant":"acme"}},
+                      {"payload":"{}","priority":1,"lockId":"l2","lockExpiresAt":1}],"locked":false}
             """)));
 
         var result = await CreateClient(handler).DequeueLockedAsync("q", count: 2);
@@ -46,7 +46,7 @@ public class DaprMQClientApplicationPropertiesTests
     public async Task DequeueLocked_ReturnsEachItemsDeliveryCount()
     {
         var handler = new FakeHttpMessageHandler(_ => Task.FromResult(Json("""
-            {"items":[{"item":{},"priority":1,"lockId":"l1","lockExpiresAt":1,"deliveryCount":3}],"locked":false}
+            {"items":[{"payload":"{}","priority":1,"lockId":"l1","lockExpiresAt":1,"deliveryCount":3}],"locked":false}
             """)));
 
         var result = await CreateClient(handler).DequeueLockedAsync("q");

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.Client.Exceptions;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
@@ -19,13 +20,13 @@ public class DeadLetterTests(DaprTestFixture fixture) : IntegrationTestBase(fixt
         var deadLetterQueueId = DeadLetterQueueId(queueId);
 
         await client.EnqueueAsync(queueId, [
-            new EnqueueItemDto(Json("""{"seq":1,"poison":true}""")),
-            new EnqueueItemDto(Json("""{"seq":2,"poison":false}"""))
+            EnqueueItemDto.Json(Json("""{"seq":1,"poison":true}""")),
+            EnqueueItemDto.Json(Json("""{"seq":2,"poison":false}"""))
         ]);
 
         var dequeued = await client.DequeueLockedAsync(queueId);
         var poison = Assert.Single(dequeued!.Items);
-        Assert.Equal(1, Seq(poison.Item));
+        Assert.Equal(1, Seq(poison.DecodeJson<JsonElement>()));
 
         await client.DeadLetterAsync(queueId, poison.LockId);
 
@@ -33,13 +34,13 @@ public class DeadLetterTests(DaprTestFixture fixture) : IntegrationTestBase(fixt
         // draining never yields the poison item again.
         var remaining = await DrainAsync(client, queueId);
         var survivor = Assert.Single(remaining);
-        Assert.Equal(2, Seq(survivor.Item));
+        Assert.Equal(2, Seq(survivor.DecodeJson<JsonElement>()));
 
         // And present, intact, on the conventional "{queueId}-deadletter" queue.
         var dead = await DrainAsync(client, deadLetterQueueId);
         var deadItem = Assert.Single(dead);
-        Assert.Equal(1, Seq(deadItem.Item));
-        Assert.True(deadItem.Item.GetProperty("poison").GetBoolean());
+        Assert.Equal(1, Seq(deadItem.DecodeJson<JsonElement>()));
+        Assert.True(deadItem.DecodeJson<JsonElement>().GetProperty("poison").GetBoolean());
 
         // Dead-lettering voids the lock; it can't then be acked.
         await Assert.ThrowsAsync<LockNotFoundException>(

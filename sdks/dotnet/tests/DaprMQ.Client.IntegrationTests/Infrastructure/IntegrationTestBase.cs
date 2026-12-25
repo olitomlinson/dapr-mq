@@ -39,7 +39,7 @@ public abstract class IntegrationTestBase(DaprTestFixture fixture)
     protected async Task EnqueueSeqAsync(DaprMQClient client, string queueId, int firstSeq, int count, int priority = 1, string? sessionId = null)
     {
         var items = Enumerable.Range(firstSeq, count)
-            .Select(seq => new EnqueueItemDto(new { seq }, priority, SessionId: sessionId))
+            .Select(seq => EnqueueItemDto.Json(new { seq }, priority, SessionId: sessionId))
             .ToList();
         var result = await client.EnqueueAsync(queueId, items);
         Assert.True(result.Success);

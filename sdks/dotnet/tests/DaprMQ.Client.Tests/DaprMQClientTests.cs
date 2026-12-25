@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Net;
 using DaprMQ.Client.Exceptions;
 using Grpc.Net.Client;
@@ -22,7 +23,7 @@ public class DaprMQClientTests
             """{"success":true,"message":"Enqueued 1 items to queue my-queue","itemsEnqueued":1,"itemsDeduplicated":0}""");
         var client = CreateClient(handler);
 
-        var result = await client.EnqueueAsync("my-queue", [new EnqueueItemDto(new { task = "send_email" }, Priority: 0, SessionId: "order-42")]);
+        var result = await client.EnqueueAsync("my-queue", [EnqueueItemDto.Json(new { task = "send_email" }, Priority: 0, SessionId: "order-42")]);
 
         Assert.True(result.Success);
         Assert.Equal(1, result.ItemsEnqueued);
@@ -33,13 +34,56 @@ public class DaprMQClientTests
     }
 
     [Fact]
+    public async Task EnqueueAsync_Json_SendsPayloadText()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.OK,
+            """{"success":true,"message":"ok","itemsEnqueued":1,"itemsDeduplicated":0}""");
+
+        await CreateClient(handler).EnqueueAsync("q", [EnqueueItemDto.Json(new { orderId = 42 })]);
+
+        var item = JsonDocument.Parse(handler.LastRequestBody!).RootElement.GetProperty("items")[0];
+        Assert.Equal("""{"orderId":42}""", item.GetProperty("payload").GetString());
+        Assert.False(item.TryGetProperty("payloadBase64", out var b64) && b64.ValueKind != JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_Bytes_SendsPayloadBase64AndContentType()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.OK,
+            """{"success":true,"message":"ok","itemsEnqueued":1,"itemsDeduplicated":0}""");
+
+        await CreateClient(handler).EnqueueAsync("q", [new EnqueueItemDto { Bytes = [1, 2, 3], ContentType = "image/png" }]);
+
+        var item = JsonDocument.Parse(handler.LastRequestBody!).RootElement.GetProperty("items")[0];
+        Assert.Equal("AQID", item.GetProperty("payloadBase64").GetString());
+        Assert.Equal("image/png", item.GetProperty("contentType").GetString());
+        Assert.False(item.TryGetProperty("payload", out var text) && text.ValueKind != JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task DequeueLockedAsync_MapsPayloadFormsAndContentType()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.OK,
+            """{"items":[{"payload":"hi","contentType":"text/plain","priority":1,"lockId":"L1","lockExpiresAt":1},{"payloadBase64":"AQID","contentType":"image/png","priority":1,"lockId":"L2","lockExpiresAt":1}],"locked":false}""");
+
+        var result = await CreateClient(handler).DequeueLockedAsync("q", count: 2);
+
+        Assert.Equal("hi", result!.Items[0].Text);
+        Assert.Null(result.Items[0].Bytes);
+        Assert.Equal("text/plain", result.Items[0].ContentType);
+        Assert.Null(result.Items[1].Text);
+        Assert.Equal([1, 2, 3], result.Items[1].Bytes);
+        Assert.Equal("image/png", result.Items[1].ContentType);
+    }
+
+    [Fact]
     public async Task EnqueueAsync_ExpiryTtlSeconds_IsSent()
     {
         var handler = new FakeHttpMessageHandler(HttpStatusCode.OK,
             """{"success":true,"message":"ok","itemsEnqueued":1,"itemsDeduplicated":0}""");
         var client = CreateClient(handler);
 
-        await client.EnqueueAsync("q", [new EnqueueItemDto(new { }, ExpiryTtlSeconds: 3600)]);
+        await client.EnqueueAsync("q", [EnqueueItemDto.Json(new { }, ExpiryTtlSeconds: 3600)]);
 
         Assert.Contains("\"expiryTtlSeconds\":3600", handler.LastRequestBody);
     }
@@ -48,7 +92,7 @@ public class DaprMQClientTests
     public async Task DequeueLockedAsync_MapsEachItemsExpiry()
     {
         var handler = new FakeHttpMessageHandler(HttpStatusCode.OK,
-            """{"items":[{"item":{},"priority":0,"lockId":"L1","lockExpiresAt":123.0,"expiryAt":1800003600.0,"expiryTtlSeconds":3600,"originalExpiryTtlSeconds":600},{"item":{},"priority":0,"lockId":"L2","lockExpiresAt":123.0}],"locked":false}""");
+            """{"items":[{"payload":"{}","priority":0,"lockId":"L1","lockExpiresAt":123.0,"expiryAt":1800003600.0,"expiryTtlSeconds":3600,"originalExpiryTtlSeconds":600},{"payload":"{}","priority":0,"lockId":"L2","lockExpiresAt":123.0}],"locked":false}""");
         var client = CreateClient(handler);
 
         var result = await client.DequeueLockedAsync("q", count: 2);
@@ -68,7 +112,7 @@ public class DaprMQClientTests
             """{"success":true,"message":"ok","itemsEnqueued":0,"itemsScheduled":1,"scheduleIds":["1794218700.0.k3Jq9xZ2LmA"]}""");
         var client = CreateClient(handler);
 
-        await client.EnqueueAsync("q", [new EnqueueItemDto(new { }, DeliverAt: new DateTimeOffset(2026, 11, 9, 11, 5, 0, TimeSpan.FromHours(1)))]);
+        await client.EnqueueAsync("q", [EnqueueItemDto.Json(new { }, DeliverAt: new DateTimeOffset(2026, 11, 9, 11, 5, 0, TimeSpan.FromHours(1)))]);
 
         Assert.Contains("\"deliverAt\":\"2026-11-09T10:05:00\u002B00:00\"", handler.LastRequestBody);
     }
@@ -80,7 +124,7 @@ public class DaprMQClientTests
             """{"success":true,"message":"ok","itemsEnqueued":0,"itemsScheduled":2,"scheduleIds":["a","b"]}""");
         var client = CreateClient(handler);
 
-        var result = await client.EnqueueAsync("q", [new EnqueueItemDto(new { }, DeliverAt: DateTimeOffset.UtcNow.AddHours(1)), new EnqueueItemDto(new { })]);
+        var result = await client.EnqueueAsync("q", [EnqueueItemDto.Json(new { }, DeliverAt: DateTimeOffset.UtcNow.AddHours(1)), EnqueueItemDto.Json(new { })]);
 
         Assert.Equal(2, result.ItemsScheduled);
         Assert.Equal(["a", "b"], result.ScheduleIds);
@@ -93,7 +137,7 @@ public class DaprMQClientTests
             """{"success":true,"message":"ok","itemsEnqueued":1,"itemsDeduplicated":0}""");
         var client = CreateClient(handler);
 
-        var result = await client.EnqueueAsync("q", [new EnqueueItemDto(new { })]);
+        var result = await client.EnqueueAsync("q", [EnqueueItemDto.Json(new { })]);
 
         Assert.Equal(0, result.ItemsScheduled);
         Assert.Null(result.ScheduleIds);
@@ -119,7 +163,7 @@ public class DaprMQClientTests
         var client = CreateClient(new FakeHttpMessageHandler(HttpStatusCode.RequestEntityTooLarge,
             """{"message":"raise dapr.maxBodySize","success":false,"errorCode":"PAYLOAD_TOO_LARGE"}"""));
 
-        var ex = await Assert.ThrowsAsync<PayloadTooLargeException>(() => client.EnqueueAsync("q", [new EnqueueItemDto(new { })]));
+        var ex = await Assert.ThrowsAsync<PayloadTooLargeException>(() => client.EnqueueAsync("q", [EnqueueItemDto.Json(new { })]));
 
         Assert.Equal("raise dapr.maxBodySize", ex.Message);
     }
@@ -151,7 +195,7 @@ public class DaprMQClientTests
         var handler = new FakeHttpMessageHandler(HttpStatusCode.BadRequest, """{"message":"bad item","success":false}""");
         var client = CreateClient(handler);
 
-        await Assert.ThrowsAsync<ValidationException>(() => client.EnqueueAsync("q", [new EnqueueItemDto(new { })]));
+        await Assert.ThrowsAsync<ValidationException>(() => client.EnqueueAsync("q", [EnqueueItemDto.Json(new { })]));
     }
 
     // ---- DequeueLocked ----
@@ -160,7 +204,7 @@ public class DaprMQClientTests
     public async Task DequeueLockedAsync_Success_SendsHeadersAndMapsItems()
     {
         var handler = new FakeHttpMessageHandler(HttpStatusCode.OK,
-            """{"items":[{"item":{"task":"x"},"priority":0,"lockId":"L1","lockExpiresAt":123.0}],"locked":false}""");
+            """{"items":[{"payload":"{\"task\":\"x\"}","priority":0,"lockId":"L1","lockExpiresAt":123.0}],"locked":false}""");
         var client = CreateClient(handler);
 
         var result = await client.DequeueLockedAsync("q", count: 5, lockTtlSeconds: 60, leaseId: "lease-1");
