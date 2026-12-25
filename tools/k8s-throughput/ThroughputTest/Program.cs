@@ -68,7 +68,8 @@ public static class Program
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             Interlocked.CompareExchange(ref firstHandledMs, now, 0);
-            if (ctx.Item.TryGetProperty("publishedAt", out var publishedAt))
+            var item = ctx.DecodeJson<JsonElement>();
+            if (item.TryGetProperty("publishedAt", out var publishedAt))
             {
                 latency.Record(now - publishedAt.GetInt64());
             }
@@ -94,7 +95,7 @@ public static class Program
                 Interlocked.Read(ref processed), Volatile.Read(ref busy), first == 0 ? null : first, latency.Snapshot());
             try
             {
-                await client.EnqueueAsync(StatsQueue(settings), [new EnqueueItemDto(report)]);
+                await client.EnqueueAsync(StatsQueue(settings), [EnqueueItemDto.Json(report)]);
             }
             catch (Exception ex)
             {
@@ -156,11 +157,12 @@ public static class Program
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             Interlocked.CompareExchange(ref firstHandledMs, now, 0);
-            if (ctx.Item.TryGetProperty("publishedAt", out var publishedAt))
+            var item = ctx.DecodeJson<JsonElement>();
+            if (item.TryGetProperty("publishedAt", out var publishedAt))
             {
                 latency.Record(now - publishedAt.GetInt64());
             }
-            order.Observe(ctx.SessionId, ctx.Item.GetProperty("seq").GetInt64());
+            order.Observe(ctx.SessionId, item.GetProperty("seq").GetInt64());
             Interlocked.Increment(ref busy);
             try
             {
@@ -189,7 +191,7 @@ public static class Program
             };
             try
             {
-                await client.EnqueueAsync(StatsQueue(settings), [new EnqueueItemDto(report)]);
+                await client.EnqueueAsync(StatsQueue(settings), [EnqueueItemDto.Json(report)]);
             }
             catch (Exception ex)
             {
@@ -350,7 +352,7 @@ public static class Program
             {
                 return reports;
             }
-            reports.AddRange(batch.Items.Select(i => i.Item.Deserialize<ConsumerStatsReport>(JsonSerializerOptions.Web)!));
+            reports.AddRange(batch.Items.Select(i => i.DecodeJson<ConsumerStatsReport>()!));
             await client.AcknowledgeBatchAsync(StatsQueue(settings), batch.Items.Select(i => i.LockId).ToList());
         }
     }
@@ -363,7 +365,7 @@ public static class Program
             foreach (var batch in mine.Chunk(settings.PublishBatch))
             {
                 var publishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var items = batch.Select(n => new EnqueueItemDto(new { publisher, n, publishedAt })).ToList();
+                var items = batch.Select(n => EnqueueItemDto.Json(new { publisher, n, publishedAt })).ToList();
                 for (var attempt = 1; ; attempt++)
                 {
                     try
@@ -404,7 +406,7 @@ public static class Program
                 foreach (var batch in Enumerable.Range(0, planned.Messages).Chunk(settings.PublishBatch))
                 {
                     var publishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    var items = batch.Select(seq => new EnqueueItemDto(new { session, seq, publishedAt }, SessionId: sessionId)).ToList();
+                    var items = batch.Select(seq => EnqueueItemDto.Json(new { session, seq, publishedAt }, SessionId: sessionId)).ToList();
                     for (var attempt = 1; ; attempt++)
                     {
                         try
