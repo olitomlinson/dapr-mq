@@ -2,7 +2,6 @@ package daprmq
 
 import (
 	"context"
-	"encoding/json"
 	"sync"
 	"time"
 )
@@ -16,20 +15,14 @@ type QueueHandler func(ctx context.Context, msg QueueMessage) error
 type QueueMessage struct {
 	QueueID  string
 	LockID   string
-	Item     json.RawMessage
 	Priority int
 	// DeliveryCount is 1 on a first delivery, 2 on the first redelivery, and so on.
 	DeliveryCount int
 	MessageExpiry
-	// Payload is set, with Item empty, when the payload is too large to deliver inline.
-	Payload
+	// Body is the payload: Text or Bytes, or a claim token when it is too large to deliver inline.
+	Body
 	// ApplicationProperties are the producer's string key/value pairs, delivered with the item; nil when none.
 	ApplicationProperties map[string]string
-}
-
-// OpenPayload opens the payload as a stream: fetched by its claim token, or the inline Item's JSON.
-func (m QueueMessage) OpenPayload(ctx context.Context) (*PayloadStream, error) {
-	return m.Payload.openPayload(ctx, m.Item)
 }
 
 // QueueHandlerFailureAction is what a [QueueConsumer] does when its handler returns an error.
@@ -301,8 +294,8 @@ func (c *QueueConsumer) serveStream() (delivered bool) {
 // needs nothing more: the server returns the message.
 func (c *QueueConsumer) handle(d *QueueDelivery) {
 	err := c.handler(c.handlerCtx, QueueMessage{
-		QueueID: c.queueID, LockID: d.LockID, Item: d.Item, Priority: d.Priority, DeliveryCount: d.DeliveryCount,
-		MessageExpiry: d.MessageExpiry, Payload: d.Payload, ApplicationProperties: d.ApplicationProperties,
+		QueueID: c.queueID, LockID: d.LockID, Priority: d.Priority, DeliveryCount: d.DeliveryCount,
+		MessageExpiry: d.MessageExpiry, Body: d.Body, ApplicationProperties: d.ApplicationProperties,
 	})
 	if err == nil {
 		_ = d.Ack()

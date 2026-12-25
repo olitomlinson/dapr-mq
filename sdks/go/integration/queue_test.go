@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"testing"
 
@@ -16,7 +15,7 @@ func seqs(t *testing.T, items []daprmq.DequeueLockedItem) []int {
 		var v struct {
 			Seq int `json:"seq"`
 		}
-		if err := json.Unmarshal(item.Item, &v); err != nil {
+		if err := item.DecodeJSON(&v); err != nil {
 			t.Fatal(err)
 		}
 		out[i] = v.Seq
@@ -29,7 +28,7 @@ func TestQ01_Enqueue_DequeueLocked_Ack_Round_Trips(t *testing.T) {
 	ctx := context.Background()
 	queueID := newQueueID()
 
-	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: map[string]int{"seq": 1}}}, nil); err != nil {
+	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(map[string]int{"seq": 1})}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	result, err := client.DequeueLocked(ctx, queueID, nil)
@@ -63,7 +62,7 @@ func TestB01_AcknowledgeBatch_Settles_Every_Lock_From_One_Bulk_Dequeue(t *testin
 	queueID := newQueueID()
 	var items []daprmq.EnqueueItem
 	for seq := 1; seq <= 5; seq++ {
-		items = append(items, daprmq.EnqueueItem{Item: map[string]int{"seq": seq}})
+		items = append(items, daprmq.EnqueueItem{Text: jsonText(map[string]int{"seq": seq})})
 	}
 	if _, err := client.Enqueue(ctx, queueID, items, nil); err != nil {
 		t.Fatal(err)
@@ -104,7 +103,7 @@ func TestS01_Session_Items_Are_Served_In_Order_Under_A_Targeted_Lease(t *testing
 	ctx := context.Background()
 	queueID := newQueueID()
 	for seq := 1; seq <= 3; seq++ {
-		if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: map[string]int{"seq": seq}, SessionID: "order-42"}}, nil); err != nil {
+		if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(map[string]int{"seq": seq}), SessionID: "order-42"}}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -79,9 +79,14 @@ client, err := daprmq.NewClient(httpURL, grpcAddress, &daprmq.ClientOptions{
 ## Basic queue operations
 
 ```go
-_, err := client.Enqueue(ctx, "my-queue", []daprmq.EnqueueItem{
-    {Item: map[string]string{"task": "send_email"}},
-    {Item: urgent, Priority: daprmq.Ptr(daprmq.PriorityFastLane)},
+task, err := daprmq.JSONItem(map[string]string{"task": "send_email"})
+if err != nil {
+    return err
+}
+_, err = client.Enqueue(ctx, "my-queue", []daprmq.EnqueueItem{
+    task,
+    {Text: "Order 42 shipped", ContentType: "text/plain", Priority: daprmq.Ptr(daprmq.PriorityFastLane)},
+    {Bytes: pngBytes, ContentType: "image/png"},
 }, nil)
 
 result, err := client.DequeueLocked(ctx, "my-queue", &daprmq.DequeueLockedOptions{LockTTL: 60 * time.Second})
@@ -90,7 +95,7 @@ if err != nil {
 }
 for _, item := range result.Items {
     var task Task
-    _ = json.Unmarshal(item.Item, &task) // Item is json.RawMessage
+    _ = item.DecodeJSON(&task) // or item.Text / item.Bytes, in the form it was sent, with item.ContentType
     // ... process ...
     if err := client.Acknowledge(ctx, "my-queue", item.LockID, nil); err != nil {
         return err
@@ -98,7 +103,7 @@ for _, item := range result.Items {
 }
 ```
 
-`EnqueueItem.Item` is marshalled with `encoding/json`. `Priority` is a `*int` because 0 is a real lane (the fast lane): leave it nil for the normal lane (1).
+An item's payload is `Text` or `Bytes`, exactly one, with a `ContentType` (application/json when empty). `JSONItem(v)` marshals `v` into `Text`. A delivery comes back in the form it was sent: `Text` or `Bytes`, with `ContentType`; `Payload()` returns the bytes of either and `DecodeJSON(&v)` parses either. These come from the embedded `Body`, as do the claim-token fields below. `Priority` is a `*int` because 0 is a real lane (the fast lane): leave it nil for the normal lane (1).
 
 **Message expiry.** Every message expires. Set `ExpiryTTL` on an `EnqueueItem` (also used by `Publish`) to give it a time to live; zero uses the server's default (one year unless configured). The server rejects values below its minimum (10 minutes by default) or over 10 years with `CodeValidation`. An item still waiting in the queue past its expiry is never delivered. One already locked can still be acknowledged, nacked or dead-lettered. Every delivered type (`DequeueLockedItem`, `QueueDelivery`, `SessionDelivery`, `QueueMessage`, `SessionMessage`) embeds `MessageExpiry{ExpiryAt, ExpiryTTL, OriginalExpiryTTL}`, zero when absent. Items from a dead-letter queue get the dead-letter period (28 days by default) as their expiry, with the producer's time to live in `OriginalExpiryTTL`.
 
@@ -121,7 +126,7 @@ Durations sent to the server (`TTL`, `LeaseDuration`, `ExtendLock`'s `additional
 Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
 
 - **Streaming calls** (`EnqueueStream`, `DequeueStream`) carry the payload as bytes, of any content type, up to the server's object limit (1 GiB by default). Neither the SDK nor the server holds it in memory.
-- **Buffered calls** (`DequeueLocked`, `Consume`, `ConsumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver JSON of up to 4 MiB inline in `Item`. A larger payload, or one that isn't JSON, arrives with `Item` nil and `ObjectClaimToken`, `PayloadSize` and `ContentType` set (the embedded `Payload`): open it with `OpenObject`.
+- **Buffered calls** (`DequeueLocked`, `Consume`, `ConsumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `Text` or `Bytes`. A larger one arrives with neither, and `ObjectClaimToken` and `PayloadSize` set (with `ContentType`, on the embedded `Body`): open it with `OpenObject`. A small `EnqueueStream` body is stored inline, and delivered as `Bytes`.
 
 ```go
 // Stream in. An io.ReadSeeker (*os.File, *bytes.Reader) is rewound and retried after a failed
@@ -153,7 +158,7 @@ for _, i := range locked.Items {
 
 The lock on a streamed item starts when `DequeueStream` returns, before the body is read, so reading the payload counts against `LockTTL` (default 30 seconds). For a large payload, pass a longer one or call `ExtendLock` while reading. Settle only after the read succeeds: `Acknowledge`, or `Nack`/`DeadLetter` on failure. An unsettled lock expires and the item returns to its position with `DeliveryCount` + 1. Closing the item closes the HTTP response; it does not release the lock. An empty queue returns a nil `Item`; a locked one returns `Locked: true`.
 
-Deliveries from `Consume`/`ConsumeSession` and the consumers' messages have `OpenPayload(ctx)`, which returns the payload as a stream either way: fetched by its token, or the inline `Item`'s JSON. A handler that never calls it transfers nothing extra.
+Deliveries from `Consume`/`ConsumeSession` and the consumers' messages have `OpenPayload(ctx)`, which returns the payload as a stream either way: fetched by its token, or the inline payload with its content type. A handler that never calls it transfers nothing extra.
 
 ```go
 consumer := daprmq.NewQueueConsumer(client, "orders", func(ctx context.Context, m daprmq.QueueMessage) error {
@@ -186,7 +191,7 @@ for {
     if err != nil {
         return err // io.EOF once the stream ends after Close
     }
-    // ... process delivery.Item; delivery.DeliveryCount is 1 on a first delivery ...
+    // ... process delivery.Text or delivery.Bytes; delivery.DeliveryCount is 1 on a first delivery ...
     _ = delivery.Ack() // or Nack() / DeadLetter()
 }
 ```
@@ -199,8 +204,8 @@ for {
 
 ```go
 handler := func(ctx context.Context, msg daprmq.QueueMessage) error {
-    // msg.LockID, msg.Item (json.RawMessage), msg.Priority, msg.DeliveryCount
-    return process(ctx, msg.Item) // nil acks; an error applies OnHandlerError
+    // msg.LockID, msg.Text or msg.Bytes, msg.ContentType, msg.Priority, msg.DeliveryCount
+    return process(ctx, msg.Payload()) // nil acks; an error applies OnHandlerError
 }
 
 consumer := daprmq.NewQueueConsumer(client, "my-queue", handler, &daprmq.QueueConsumerOptions{
@@ -236,7 +241,7 @@ if errors.As(err, &mqErr) && mqErr.Code == daprmq.CodeSubscriberExists {
     sub.QueueID, err = daprmq.TopicSubscriberQueueID("orders", "billing"), nil
 }
 
-_, err = client.Publish(ctx, "orders", []daprmq.EnqueueItem{{Item: order}}, nil)
+_, err = client.Publish(ctx, "orders", []daprmq.EnqueueItem{orderItem} // orderItem, err := daprmq.JSONItem(order), nil)
 
 result, err := client.DequeueLocked(ctx, sub.QueueID, nil)
 ```
@@ -279,7 +284,7 @@ for {
     if err != nil {
         return err // e.g. CodeNoSessionsAvailable, CodeSessionLocked, CodeSessionLost
     }
-    // ... process delivery.Item ...
+    // ... process delivery.Text or delivery.Bytes ...
     _ = delivery.Ack() // or DeadLetter() / Nack()
 }
 ```
@@ -292,8 +297,8 @@ Call `Receive` from one goroutine; `Ack`/`DeadLetter`/`Nack` may be called from 
 
 ```go
 handler := func(ctx context.Context, msg daprmq.SessionMessage) error {
-    // msg.SessionID, msg.LockID, msg.Item (json.RawMessage), msg.Priority
-    return process(ctx, msg.Item) // nil acks; an error applies OnHandlerError
+    // msg.SessionID, msg.LockID, msg.Text or msg.Bytes, msg.ContentType, msg.Priority
+    return process(ctx, msg.Payload()) // nil acks; an error applies OnHandlerError
 }
 
 consumer, err := daprmq.NewSessionQueueConsumer(client, "my-queue", handler, &daprmq.SessionQueueConsumerOptions{

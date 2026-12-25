@@ -2,7 +2,6 @@ package daprmq
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"sync"
@@ -35,24 +34,18 @@ type QueueStream struct {
 // QueueDelivery is one delivered, locked item from a [QueueStream].
 type QueueDelivery struct {
 	LockID        string
-	Item          json.RawMessage
 	Priority      int
 	LockExpiresAt time.Time
 	// DeliveryCount counts this delivery: 1 is the first, 2 the first redelivery after a Nack or
 	// a lapsed lock, and so on.
 	DeliveryCount int
 	MessageExpiry
-	// Payload is set, with Item empty, when the payload is too large to deliver inline.
-	Payload
+	// Body is the payload: Text or Bytes, or a claim token when it is too large to deliver inline.
+	Body
 	// ApplicationProperties are the producer's string key/value pairs, delivered with the item; nil when none.
 	ApplicationProperties map[string]string
 
 	stream *QueueStream
-}
-
-// OpenPayload opens the payload as a stream: fetched by its claim token, or the inline Item's JSON.
-func (d *QueueDelivery) OpenPayload(ctx context.Context) (*PayloadStream, error) {
-	return d.Payload.openPayload(ctx, d.Item)
 }
 
 // Consume opens a Consume stream on a plain queue. Cancelling ctx ends the stream at once.
@@ -103,10 +96,10 @@ func (s *QueueStream) Receive() (*QueueDelivery, error) {
 		case *pb.ConsumeResponse_Delivered:
 			d := p.Delivered
 			return &QueueDelivery{
-				LockID: d.LockId, Item: inlineItem(d.ItemJson), Priority: int(d.Priority),
+				LockID: d.LockId, Priority: int(d.Priority),
 				LockExpiresAt: unixSeconds(d.LockExpiresAt), DeliveryCount: int(d.DeliveryCount),
 				MessageExpiry: messageExpiry(d.ExpiryAt, d.ExpiryTtlSeconds, d.OriginalExpiryTtlSeconds),
-				Payload:       payloadOf(d.ObjectClaimToken, d.PayloadSize, d.ContentType, s.open), stream: s,
+				Body:          bodyOf(d.GetPayload(), d.GetPayloadBytes(), d.ContentType, d.ObjectClaimToken, d.PayloadSize, s.open), stream: s,
 				ApplicationProperties: properties(d.ApplicationProperties),
 			}, nil
 		case *pb.ConsumeResponse_SettleFailed:

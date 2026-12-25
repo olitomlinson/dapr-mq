@@ -42,8 +42,8 @@ func TestEnqueueSendsExpiryTTLInWholeSecondsAndOmitsItWhenUnset(t *testing.T) {
 	transport := newSequence(okEnqueue)
 
 	if _, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{
-		{Item: 1, ExpiryTTL: time.Hour},
-		{Item: 2},
+		{Text: jsonText(1), ExpiryTTL: time.Hour},
+		{Text: jsonText(2)},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestEnqueueSendsExpiryTTLInWholeSecondsAndOmitsItWhenUnset(t *testing.T) {
 func TestPublishSendsExpiryTTL(t *testing.T) {
 	transport := newSequence(respond(202, map[string]any{"accepted": true, "publishId": "p1", "sequence": 0}, nil))
 
-	if _, err := newTestClient(t, transport, fastRetry).Publish(bg, "t", []EnqueueItem{{Item: 1, ExpiryTTL: 10 * time.Minute}}, nil); err != nil {
+	if _, err := newTestClient(t, transport, fastRetry).Publish(bg, "t", []EnqueueItem{{Text: jsonText(1), ExpiryTTL: 10 * time.Minute}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -72,9 +72,9 @@ func TestPublishSendsExpiryTTL(t *testing.T) {
 func TestDequeueLockedReturnsEachItemsExpiry(t *testing.T) {
 	transport := newSequence(ok(map[string]any{
 		"items": []any{
-			map[string]any{"item": 1, "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0,
+			map[string]any{"payload": "1", "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0,
 				"expiryAt": 1800003600.0, "expiryTtlSeconds": 3600, "originalExpiryTtlSeconds": 600},
-			map[string]any{"item": 2, "priority": 1, "lockId": "L2", "lockExpiresAt": 1.0},
+			map[string]any{"payload": "2", "priority": 1, "lockId": "L2", "lockExpiresAt": 1.0},
 		},
 	}))
 

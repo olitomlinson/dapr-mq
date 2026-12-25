@@ -26,7 +26,7 @@ func TestConsumeSessionSendsStartAndYieldsADeliveryWhoseAckSendsAnAckFrame(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivery.SessionID != "s1" || delivery.LockID != "L1" || string(delivery.Item) != `{"n":1}` || delivery.Priority != 1 ||
+	if delivery.SessionID != "s1" || delivery.LockID != "L1" || delivery.Text != `{"n":1}` || delivery.Priority != 1 ||
 		!delivery.LockExpiresAt.Equal(time.Unix(1700000030, 0)) {
 		t.Fatalf("delivery = %+v", delivery)
 	}

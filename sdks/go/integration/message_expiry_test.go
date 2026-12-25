@@ -19,7 +19,7 @@ func TestE01_Expired_Item_Is_Not_Delivered(t *testing.T) {
 	ctx := context.Background()
 	queueID := newQueueID()
 
-	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: map[string]int{"seq": 1}, ExpiryTTL: time.Second}}, nil); err != nil {
+	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(map[string]int{"seq": 1}), ExpiryTTL: time.Second}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2500 * time.Millisecond)
@@ -37,8 +37,8 @@ func TestE02_Dequeued_And_Consumed_Items_Carry_Their_Expiry(t *testing.T) {
 	before := time.Now()
 
 	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{
-		{Item: map[string]int{"seq": 1}, ExpiryTTL: time.Hour},
-		{Item: map[string]int{"seq": 2}, ExpiryTTL: 2 * time.Hour},
+		{Text: jsonText(map[string]int{"seq": 1}), ExpiryTTL: time.Hour},
+		{Text: jsonText(map[string]int{"seq": 2}), ExpiryTTL: 2 * time.Hour},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestE03_Dead_Lettered_Item_Carries_The_Original_Time_To_Live(t *testing.T) 
 	ctx := context.Background()
 	queueID := newQueueID()
 
-	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: map[string]int{"seq": 1}, ExpiryTTL: time.Hour}}, nil); err != nil {
+	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(map[string]int{"seq": 1}), ExpiryTTL: time.Hour}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	result, err := client.DequeueLocked(ctx, queueID, nil)

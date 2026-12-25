@@ -96,8 +96,9 @@ func TestLP_EnqueueStream_Small_JSON_Is_Delivered_Inline_By_DequeueLocked(t *tes
 	if err != nil || len(result.Items) != 1 {
 		t.Fatalf("DequeueLocked: %+v %v", result, err)
 	}
-	if string(result.Items[0].Item) != `{"n":1}` || result.Items[0].ObjectClaimToken != "" {
-		t.Fatalf("item %s token %q", result.Items[0].Item, result.Items[0].ObjectClaimToken)
+	// A stream's body is bytes: the server can't know they are text.
+	if string(result.Items[0].Bytes) != `{"n":1}` || result.Items[0].Text != "" || result.Items[0].ObjectClaimToken != "" {
+		t.Fatalf("item %+v", result.Items[0])
 	}
 }
 
@@ -105,7 +106,7 @@ func TestLP_DequeueLocked_Over_The_Delivery_Cap_Returns_A_Claim_Token_And_OpenOb
 	ctx := context.Background()
 	client := newClient(t, nil)
 	queueID := newQueueID()
-	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: bigJSON()}}, nil); err != nil {
+	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(bigJSON())}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,7 +137,7 @@ func TestLP_Consume_Large_Item_Carries_A_Token_And_OpenPayload_Reads_Either(t *t
 	defer cancel()
 	client := newClient(t, nil)
 	queueID := newQueueID()
-	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: bigJSON()}, {Item: map[string]int{"n": 2}}}, nil); err != nil {
+	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(bigJSON())}, {Text: jsonText(map[string]int{"n": 2})}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -175,7 +176,7 @@ func TestLP_ConsumeSession_Large_Item_Carries_A_Token_And_OpenPayload_Reads_It(t
 	defer cancel()
 	client := newClient(t, nil)
 	queueID := newQueueID()
-	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: bigJSON(), SessionID: "s1"}}, nil); err != nil {
+	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(bigJSON()), SessionID: "s1"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -203,7 +204,7 @@ func TestLP_ConsumeSession_Large_Item_Carries_A_Token_And_OpenPayload_Reads_It(t
 func TestLP_QueueConsumer_Handler_Opens_A_Large_Payload(t *testing.T) {
 	client := newClient(t, nil)
 	queueID := newQueueID()
-	if _, err := client.Enqueue(context.Background(), queueID, []daprmq.EnqueueItem{{Item: bigJSON()}}, nil); err != nil {
+	if _, err := client.Enqueue(context.Background(), queueID, []daprmq.EnqueueItem{{Text: jsonText(bigJSON())}}, nil); err != nil {
 		t.Fatal(err)
 	}
 

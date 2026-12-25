@@ -16,7 +16,7 @@ func TestSD01_Scheduled_Item_Is_Delivered_Only_After_It_Is_Due(t *testing.T) {
 	ctx := context.Background()
 	queueID := newQueueID()
 
-	result, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: map[string]int{"seq": 1}, DeliverAt: time.Now().Add(3 * time.Second)}}, nil)
+	result, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(map[string]int{"seq": 1}), DeliverAt: time.Now().Add(3 * time.Second)}}, nil)
 	if err != nil || len(result.ScheduleIDs) != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -44,7 +44,7 @@ func TestSD02_Cancelled_Item_Is_Never_Delivered_And_A_Second_Cancel_Is_Not_Found
 	ctx := context.Background()
 	queueID := newQueueID()
 
-	result, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: map[string]int{"seq": 1}, DeliverAt: time.Now().Add(2 * time.Second)}}, nil)
+	result, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(map[string]int{"seq": 1}), DeliverAt: time.Now().Add(2 * time.Second)}}, nil)
 	if err != nil || len(result.ScheduleIDs) != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

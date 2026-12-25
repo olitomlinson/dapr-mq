@@ -19,8 +19,8 @@ func TestAP01_Properties_Reach_DequeueLocked_And_Consume(t *testing.T) {
 	client := newClient(t, nil)
 	queueID := newQueueID()
 	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{
-		{Item: map[string]int{"seq": 1}, ApplicationProperties: apProps},
-		{Item: map[string]int{"seq": 2}},
+		{Text: jsonText(map[string]int{"seq": 1}), ApplicationProperties: apProps},
+		{Text: jsonText(map[string]int{"seq": 2})},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestAP02_Properties_Round_Trip_Through_The_Streaming_Calls(t *testing.T) {
 
 func TestAP03_Invalid_Properties_Raise_Validation(t *testing.T) {
 	_, err := newClient(t, nil).Enqueue(context.Background(), newQueueID(),
-		[]daprmq.EnqueueItem{{Item: 1, ApplicationProperties: map[string]string{"has space": "v"}}}, nil)
+		[]daprmq.EnqueueItem{{Text: jsonText(1), ApplicationProperties: map[string]string{"has space": "v"}}}, nil)
 
 	var e *daprmq.Error
 	if !errors.As(err, &e) || e.Code != daprmq.CodeValidation {

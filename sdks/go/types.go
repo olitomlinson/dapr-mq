@@ -56,8 +56,13 @@ type RetryOptions struct {
 
 // EnqueueItem is one item to enqueue.
 type EnqueueItem struct {
-	// Item is marshalled to JSON.
-	Item any
+	// Text is the payload as text, sent as is. Set exactly one of Text and Bytes: each is delivered
+	// back in the same form. [JSONItem] builds a JSON item.
+	Text string
+	// Bytes is the payload as raw bytes (base64 on the HTTP wire, raw on gRPC).
+	Bytes []byte
+	// ContentType is the payload's media type, at most 255 characters; "" means application/json.
+	ContentType string
 	// Priority defaults to PriorityNormal (1). Use Ptr(PriorityFastLane) for the fast lane.
 	Priority *int
 	// IdempotencyKey, when set and the queue has de-duplication on, makes a repeat of this item
@@ -77,6 +82,16 @@ type EnqueueItem struct {
 	// ApplicationProperties are string key/value pairs stored and delivered with the item. Keys are
 	// case-insensitive HTTP header names; the server rejects more than 64, or more than 64 KiB in all.
 	ApplicationProperties map[string]string
+}
+
+// JSONItem is an item whose payload is v marshalled to JSON, as application/json. Set the other
+// fields on the result.
+func JSONItem(v any) (EnqueueItem, error) {
+	text, err := json.Marshal(v)
+	if err != nil {
+		return EnqueueItem{}, err
+	}
+	return EnqueueItem{Text: string(text)}, nil
 }
 
 // MessageExpiry is a delivered message's expiry, embedded in every delivered type. Zero values mean
@@ -157,16 +172,14 @@ type DequeueLockedOptions struct {
 }
 
 type DequeueLockedItem struct {
-	Item          json.RawMessage
 	Priority      int
 	LockID        string
 	LockExpiresAt time.Time
 	// DeliveryCount is how many times the item has been delivered, counting this delivery (1 on the first).
 	DeliveryCount int
 	MessageExpiry
-	// Payload is set, with Item empty, when the payload is too large to deliver inline: read it
-	// with [Client.OpenObject].
-	Payload
+	// Body is the payload: Text or Bytes, or a claim token when it is too large to deliver inline.
+	Body
 	// ApplicationProperties are the producer's string key/value pairs, delivered with the item; nil when none.
 	ApplicationProperties map[string]string
 }

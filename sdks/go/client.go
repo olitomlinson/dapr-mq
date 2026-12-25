@@ -3,6 +3,7 @@ package daprmq
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -97,7 +98,9 @@ func (c *Client) Close() error {
 }
 
 type enqueueWireItem struct {
-	Item             any    `json:"item"`
+	Payload          string `json:"payload,omitempty"`
+	PayloadBase64    string `json:"payloadBase64,omitempty"`
+	ContentType      string `json:"contentType,omitempty"`
 	Priority         int    `json:"priority"`
 	IdempotencyKey   string `json:"idempotencyKey,omitempty"`
 	SessionID        string `json:"sessionId,omitempty"`
@@ -105,6 +108,14 @@ type enqueueWireItem struct {
 	DeliverAt        string `json:"deliverAt,omitempty"`
 
 	ApplicationProperties map[string]string `json:"applicationProperties,omitempty"`
+}
+
+// base64Of is an item's bytes as sent on HTTP, or "" for none.
+func base64Of(b []byte) string {
+	if b == nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(b)
 }
 
 // properties is a delivered item's application properties: nil when it has none.
@@ -148,7 +159,7 @@ func (c *Client) Enqueue(ctx context.Context, queueID string, items []EnqueueIte
 		if item.Priority != nil {
 			priority = *item.Priority
 		}
-		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: keys[i], SessionID: item.SessionID, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt), ApplicationProperties: item.ApplicationProperties}
+		wire[i] = enqueueWireItem{Payload: item.Text, PayloadBase64: base64Of(item.Bytes), ContentType: item.ContentType, Priority: priority, IdempotencyKey: keys[i], SessionID: item.SessionID, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt), ApplicationProperties: item.ApplicationProperties}
 	}
 
 	// An unknown outcome is only safe to repeat when the server can de-duplicate every item.
@@ -197,7 +208,7 @@ func (c *Client) Publish(ctx context.Context, topicID string, items []EnqueueIte
 		if item.Priority != nil {
 			priority = *item.Priority
 		}
-		wire[i] = enqueueWireItem{Item: item.Item, Priority: priority, IdempotencyKey: item.IdempotencyKey, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt), ApplicationProperties: item.ApplicationProperties}
+		wire[i] = enqueueWireItem{Payload: item.Text, PayloadBase64: base64Of(item.Bytes), ContentType: item.ContentType, Priority: priority, IdempotencyKey: item.IdempotencyKey, ExpiryTTLSeconds: expiryTTLSeconds(item.ExpiryTTL), DeliverAt: deliverAt(item.DeliverAt), ApplicationProperties: item.ApplicationProperties}
 	}
 
 	resp, err := c.send(ctx, request{
@@ -289,17 +300,18 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 
 	var wire struct {
 		Items []struct {
-			Item                     json.RawMessage `json:"item"`
-			Priority                 int             `json:"priority"`
-			LockID                   string          `json:"lockId"`
-			LockExpiresAt            float64         `json:"lockExpiresAt"`
-			ExpiryAt                 *float64        `json:"expiryAt"`
-			ExpiryTTLSeconds         *int32          `json:"expiryTtlSeconds"`
-			OriginalExpiryTTLSeconds *int32          `json:"originalExpiryTtlSeconds"`
-			ObjectClaimToken         string          `json:"objectClaimToken"`
-			PayloadSize              int64           `json:"payloadSize"`
-			ContentType              string          `json:"contentType"`
-			DeliveryCount            int             `json:"deliveryCount"`
+			Payload                  string   `json:"payload"`
+			PayloadBase64            *string  `json:"payloadBase64"`
+			Priority                 int      `json:"priority"`
+			LockID                   string   `json:"lockId"`
+			LockExpiresAt            float64  `json:"lockExpiresAt"`
+			ExpiryAt                 *float64 `json:"expiryAt"`
+			ExpiryTTLSeconds         *int32   `json:"expiryTtlSeconds"`
+			OriginalExpiryTTLSeconds *int32   `json:"originalExpiryTtlSeconds"`
+			ObjectClaimToken         string   `json:"objectClaimToken"`
+			PayloadSize              int64    `json:"payloadSize"`
+			ContentType              string   `json:"contentType"`
+			DeliveryCount            int      `json:"deliveryCount"`
 
 			ApplicationProperties map[string]string `json:"applicationProperties"`
 		} `json:"items"`
@@ -311,15 +323,18 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 	}
 	result := DequeueLockedResult{Locked: wire.Locked, Message: wire.Message, Items: make([]DequeueLockedItem, len(wire.Items))}
 	for i, item := range wire.Items {
+		var payloadBytes []byte
+		if item.PayloadBase64 != nil {
+			if payloadBytes, err = base64.StdEncoding.DecodeString(*item.PayloadBase64); err != nil {
+				return DequeueLockedResult{}, fmt.Errorf("daprmq: invalid payloadBase64: %w", err)
+			}
+		}
 		result.Items[i] = DequeueLockedItem{
-			Item: item.Item, Priority: item.Priority, LockID: item.LockID, LockExpiresAt: unixSeconds(item.LockExpiresAt),
+			Priority: item.Priority, LockID: item.LockID, LockExpiresAt: unixSeconds(item.LockExpiresAt),
 			DeliveryCount:         item.DeliveryCount,
 			MessageExpiry:         messageExpiry(item.ExpiryAt, item.ExpiryTTLSeconds, item.OriginalExpiryTTLSeconds),
-			Payload:               payloadOf(item.ObjectClaimToken, item.PayloadSize, item.ContentType, c.OpenObject),
+			Body:                  bodyOf(item.Payload, payloadBytes, item.ContentType, item.ObjectClaimToken, item.PayloadSize, c.OpenObject),
 			ApplicationProperties: properties(item.ApplicationProperties),
-		}
-		if item.ObjectClaimToken != "" || string(item.Item) == "null" {
-			result.Items[i].Item = nil
 		}
 	}
 	return result, nil

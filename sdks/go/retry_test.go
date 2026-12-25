@@ -74,7 +74,7 @@ func TestAcknowledgeBatchUnknownIsRetriedBecauseResendingIsHarmless(t *testing.T
 func TestEveryAttemptSendsTheRemainingRetryTimeNotACallDeadline(t *testing.T) {
 	transport := newSequence(okEnqueue)
 
-	if _, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q", []EnqueueItem{{Item: map[string]int{"n": 1}}}, nil); err != nil {
+	if _, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q", []EnqueueItem{{Text: jsonText(map[string]int{"n": 1})}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,7 +95,7 @@ func TestASlowResponseOutlivesTheRetryTimeout(t *testing.T) {
 	}
 	retry := RetryOptions{Timeout: 50 * time.Millisecond, MinAttemptWindow: 10 * time.Millisecond, InitialBackoff: time.Millisecond}
 
-	result, err := newTestClient(t, newSequence(slow), retry).Enqueue(context.Background(), "q", []EnqueueItem{{Item: 1}}, nil)
+	result, err := newTestClient(t, newSequence(slow), retry).Enqueue(context.Background(), "q", []EnqueueItem{{Text: jsonText(1)}}, nil)
 
 	if err != nil || !result.Success {
 		t.Fatalf("result=%+v err=%v", result, err)
@@ -132,7 +132,7 @@ func TestConnectionRefusedIsNotDeliveredAndRetried(t *testing.T) {
 	}
 	transport := newSequence(refused, refused, okEnqueue)
 
-	if _, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q", []EnqueueItem{{Item: 1}}, nil); err != nil {
+	if _, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q", []EnqueueItem{{Text: jsonText(1)}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -170,7 +170,7 @@ func TestUnknownIsNotRetriedForAnEnqueueWithUnkeyedItemsAndReportsTheKeys(t *tes
 	transport := newSequence(unknown)
 
 	_, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q",
-		[]EnqueueItem{{Item: 1, IdempotencyKey: "k1"}, {Item: 2}}, nil)
+		[]EnqueueItem{{Text: jsonText(1), IdempotencyKey: "k1"}, {Text: jsonText(2)}}, nil)
 
 	e := requireCode(t, err, CodeDeliveryUnknown)
 	if transport.count() != 1 {
@@ -184,7 +184,7 @@ func TestUnknownIsNotRetriedForAnEnqueueWithUnkeyedItemsAndReportsTheKeys(t *tes
 func TestUnknownIsRetriedForAFullyKeyedEnqueue(t *testing.T) {
 	transport := newSequence(unknown, okEnqueue)
 
-	if _, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q", []EnqueueItem{{Item: 1, IdempotencyKey: "k1"}}, nil); err != nil {
+	if _, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q", []EnqueueItem{{Text: jsonText(1), IdempotencyKey: "k1"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -199,7 +199,7 @@ func TestAutoIdempotencyKeysFillMissingKeysKeepGivenOnesAndMakeUnknownRetryable(
 	retry.AutoIdempotencyKeys = true
 
 	if _, err := newTestClient(t, transport, retry).Enqueue(context.Background(), "q",
-		[]EnqueueItem{{Item: 1, IdempotencyKey: "mine"}, {Item: 2}}, nil); err != nil {
+		[]EnqueueItem{{Text: jsonText(1), IdempotencyKey: "mine"}, {Text: jsonText(2)}}, nil); err != nil {
 		t.Fatal(err)
 	}
 

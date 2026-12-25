@@ -2,7 +2,6 @@ package daprmq
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"sync"
@@ -39,21 +38,15 @@ type SessionStream struct {
 type SessionDelivery struct {
 	SessionID     string
 	LockID        string
-	Item          json.RawMessage
 	Priority      int
 	LockExpiresAt time.Time
 	MessageExpiry
-	// Payload is set, with Item empty, when the payload is too large to deliver inline.
-	Payload
+	// Body is the payload: Text or Bytes, or a claim token when it is too large to deliver inline.
+	Body
 	// ApplicationProperties are the producer's string key/value pairs, delivered with the item; nil when none.
 	ApplicationProperties map[string]string
 
 	stream *SessionStream
-}
-
-// OpenPayload opens the payload as a stream: fetched by its claim token, or the inline Item's JSON.
-func (d *SessionDelivery) OpenPayload(ctx context.Context) (*PayloadStream, error) {
-	return d.Payload.openPayload(ctx, d.Item)
 }
 
 // ConsumeSession opens a ConsumeSession stream: it claims options.SessionID, or any available
@@ -121,10 +114,10 @@ func (s *SessionStream) Receive() (*SessionDelivery, error) {
 		case *pb.ConsumeSessionResponse_Delivered:
 			d := p.Delivered
 			return &SessionDelivery{
-				SessionID: s.SessionID(), LockID: d.LockId, Item: inlineItem(d.ItemJson),
+				SessionID: s.SessionID(), LockID: d.LockId,
 				Priority: int(d.Priority), LockExpiresAt: unixSeconds(d.LockExpiresAt),
 				MessageExpiry: messageExpiry(d.ExpiryAt, d.ExpiryTtlSeconds, d.OriginalExpiryTtlSeconds),
-				Payload:       payloadOf(d.ObjectClaimToken, d.PayloadSize, d.ContentType, s.open), stream: s,
+				Body:          bodyOf(d.GetPayload(), d.GetPayloadBytes(), d.ContentType, d.ObjectClaimToken, d.PayloadSize, s.open), stream: s,
 				ApplicationProperties: properties(d.ApplicationProperties),
 			}, nil
 		case *pb.ConsumeSessionResponse_Error:
