@@ -190,7 +190,7 @@ export class LoadScenario {
 
   private static items(worker: number, seq: number, count: number, pad: string): EnqueueItem[] {
     const publishedAt = Date.now();
-    return Array.from({ length: count }, (_, i) => ({ item: { worker, seq: seq + i, publishedAt, pad } }));
+    return Array.from({ length: count }, (_, i) => ({ text: JSON.stringify({ worker, seq: seq + i, publishedAt, pad }) }));
   }
 
   private async seed(queueIds: string[], pad: string): Promise<void> {
@@ -292,7 +292,7 @@ export class SessionDrainScenario {
       },
       async (ctx) => {
         const start = clock.ms();
-        const item = ctx.item as { seq: number; publishedAt: number };
+        const item = ctx.decodeJson() as { seq: number; publishedAt: number };
         const deliveryLatencyMs = Date.now() - item.publishedAt;
         await sleep(s.settleMs);
         const end = clock.ms();
@@ -369,7 +369,7 @@ export class SessionDrainScenario {
   private async enqueue(queueId: string, session: string, seqs: number[]): Promise<void> {
     // Same process publishes and consumes, so wall-clock ms is a consistent publish -> handler clock.
     const publishedAt = Date.now();
-    const items = seqs.map((seq) => ({ item: { session, seq, publishedAt }, sessionId: session }));
+    const items = seqs.map((seq) => ({ text: JSON.stringify({ session, seq, publishedAt }), sessionId: session }));
     const result = await this.client.enqueue(queueId, items);
     if (!result.success || result.itemsEnqueued !== items.length) {
       throw new Error(`Publishing to session ${session} failed: ${result.message}`);
@@ -406,7 +406,7 @@ export class QueueDrainScenario {
       { maxActiveMessages: s.maxActiveMessages, maxConcurrentHandlers: s.maxConcurrentHandlers, strictOrder: s.strictOrder, drainTimeoutMs: 5000 },
       async (ctx) => {
         const start = clock.ms();
-        const item = ctx.item as { seq: number; publishedAt: number };
+        const item = ctx.decodeJson() as { seq: number; publishedAt: number };
         const deliveryLatencyMs = Date.now() - item.publishedAt;
         const settleMs = s.handlerMs(item.seq);
         if (settleMs > 0) {
@@ -476,7 +476,7 @@ export class QueueDrainScenario {
 
   private async enqueue(queueId: string, seqs: number[]): Promise<void> {
     const publishedAt = Date.now();
-    const result = await this.client.enqueue(queueId, seqs.map((seq) => ({ item: { seq, publishedAt } })));
+    const result = await this.client.enqueue(queueId, seqs.map((seq) => ({ text: JSON.stringify({ seq, publishedAt }) })));
     if (!result.success || result.itemsEnqueued !== seqs.length) {
       throw new Error(`Publishing to ${queueId} failed: ${result.message}`);
     }

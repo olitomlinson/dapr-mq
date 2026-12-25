@@ -27,7 +27,7 @@ describe.skipIf(!dockerAvailable())("SessionQueueConsumer (integration)", () => 
     try {
       for (let seq = 1; seq <= ITEMS_PER_SESSION; seq++) {
         for (const sessionId of ["fast", "slow"]) {
-          await client.enqueue(queueId, [{ item: { sessionId, seq }, priority: 1, sessionId }]);
+          await client.enqueue(queueId, [{ text: JSON.stringify({ sessionId, seq }), priority: 1, sessionId }]);
         }
       }
 
@@ -45,7 +45,7 @@ describe.skipIf(!dockerAvailable())("SessionQueueConsumer (integration)", () => 
           if (ctx.sessionId === "slow") {
             await sleep(SLOW_HANDLER_MS);
           }
-          observed[ctx.sessionId]!.push((ctx.item as { seq: number }).seq);
+          observed[ctx.sessionId]!.push((ctx.decodeJson() as { seq: number }).seq);
           if (ctx.sessionId === "fast" && observed.fast!.length === ITEMS_PER_SESSION) {
             fastCompletedMs = Date.now() - started;
           }
@@ -87,7 +87,7 @@ describe.skipIf(!dockerAvailable())("SessionQueueConsumer (integration)", () => 
     const client = new DaprMQClient({ httpBaseUrl: server.httpUrl, grpcAddress: server.grpcAddress });
 
     try {
-      await client.enqueue(queueId, [{ item: { seq: 1 }, priority: 1, sessionId }]);
+      await client.enqueue(queueId, [{ text: JSON.stringify({ seq: 1 }), priority: 1, sessionId }]);
       let entered!: () => void;
       const handlerEntered = new Promise<void>((resolve) => (entered = resolve));
       let completed = false;

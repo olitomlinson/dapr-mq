@@ -35,7 +35,7 @@ describe.skipIf(!dockerAvailable())("retries and readiness (integration)", () =>
     try {
       await client.waitForReady({ signal: AbortSignal.timeout(30_000) });
 
-      const result = await client.enqueue(newQueueId(), [{ item: { seq: 1 } }]);
+      const result = await client.enqueue(newQueueId(), [{ text: JSON.stringify({ seq: 1 }) }]);
       expect(result.itemsEnqueued).toBe(1);
     } finally {
       client.close();
@@ -47,7 +47,7 @@ describe.skipIf(!dockerAvailable())("retries and readiness (integration)", () =>
     const client = new DaprMQClient({ httpBaseUrl: `http://127.0.0.1:${port}`, grpcAddress: `127.0.0.1:${port}`, retry: { timeoutMs: 2000 } });
     try {
       const started = Date.now();
-      const error = await client.enqueue(newQueueId(), [{ item: { seq: 1 } }]).catch((e) => e);
+      const error = await client.enqueue(newQueueId(), [{ text: JSON.stringify({ seq: 1 }) }]).catch((e) => e);
 
       expect(error).toBeInstanceOf(DaprMQUnavailableError);
       expect(error.operation).toBe("enqueue");
@@ -61,7 +61,7 @@ describe.skipIf(!dockerAvailable())("retries and readiness (integration)", () =>
     const client = new DaprMQClient({ httpBaseUrl: server.httpUrl, grpcAddress: server.grpcAddress, retry: { autoIdempotencyKeys: true } });
     try {
       const queueId = newQueueId();
-      const items = [{ item: { seq: 1 }, idempotencyKey: `mine-${randomUUID()}` }, { item: { seq: 2 } }];
+      const items = [{ text: JSON.stringify({ seq: 1 }), idempotencyKey: `mine-${randomUUID()}` }, { text: JSON.stringify({ seq: 2 }) }];
 
       await client.enqueue(queueId, items);
       const second = await client.enqueue(queueId, items);

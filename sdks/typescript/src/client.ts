@@ -32,7 +32,7 @@ import {
 } from "./grpc/daprmqGrpcClient.js";
 import { createHealthGrpcClient, type HealthGrpcClient } from "./grpc/healthGrpcClient.js";
 import { AsyncMessageQueue } from "./asyncMessageQueue.js";
-import { PayloadStream, StreamedItem, payloadReference, type DequeueStreamResult } from "./payload.js";
+import { PayloadStream, StreamedItem, deliveredPayload, type DequeueStreamResult } from "./payload.js";
 import type {
   AcknowledgeBatchResult,
   ConsumeOptions,
@@ -128,9 +128,20 @@ function toReadableStream(source: ReadableStream<Uint8Array> | AsyncIterable<Uin
   });
 }
 
-/** A delivered item; undefined when it came as a claim token. */
-function inlineItem(itemJson: string): unknown {
-  return itemJson ? JSON.parse(itemJson) : undefined;
+/** An item's payload fields as sent on HTTP: text as is, bytes as base64. */
+function payloadWire(item: EnqueueItem): { payload?: string; payloadBase64?: string; contentType?: string } {
+  return {
+    payload: item.text,
+    payloadBase64: item.bytes ? Buffer.from(item.bytes.buffer, item.bytes.byteOffset, item.bytes.byteLength).toString("base64") : undefined,
+    contentType: item.contentType,
+  };
+}
+
+/** A gRPC delivery's payload in the form it was sent: the `body` oneof names the field set. */
+function grpcPayload(delivered: { body?: string; payload?: string; payloadBytes?: Uint8Array }): { text?: string; bytes?: Uint8Array } {
+  if (delivered.body === "payload") return { text: delivered.payload };
+  if (delivered.body === "payloadBytes") return { bytes: new Uint8Array(delivered.payloadBytes!) };
+  return {};
 }
 
 function headerNumber(headers: Headers, name: string): number | undefined {
@@ -255,7 +266,7 @@ export class DaprMQClient {
     const keys = items.map((i) => i.idempotencyKey ?? (this.retry.autoIdempotencyKeys ? randomUUID().replaceAll("-", "") : undefined));
     const body = {
       items: items.map((i, n) => ({
-        item: i.item,
+        ...payloadWire(i),
         priority: i.priority ?? 1,
         idempotencyKey: keys[n],
         sessionId: i.sessionId,
@@ -496,14 +507,16 @@ export class DaprMQClient {
     const result = this.requireParsed<DequeueLockedResponseWire>(text, response.url);
     return {
       items: result.items.map((i) => ({
-        item: i.item,
         priority: i.priority,
         lockId: i.lockId,
         lockExpiresAt: i.lockExpiresAt,
         deliveryCount: i.deliveryCount ?? 1,
         ...expiryOf(i),
         applicationProperties: propertiesOf(i),
-        ...payloadReference(i.item, i, this.open),
+        ...deliveredPayload(
+          { ...i, text: i.payload, bytes: i.payloadBase64 !== undefined ? new Uint8Array(Buffer.from(i.payloadBase64, "base64")) : undefined },
+          this.open,
+        ),
       })),
       locked: result.locked,
       message: result.message,
@@ -780,12 +793,11 @@ export class DaprMQClient {
             yield {
               sessionId: assignedSessionId,
               lockId: delivered.lockId,
-              item: inlineItem(delivered.itemJson),
               priority: delivered.priority,
               lockExpiresAt: delivered.lockExpiresAt,
               ...expiryOf(delivered),
               applicationProperties: propertiesOf(delivered),
-              ...payloadReference(inlineItem(delivered.itemJson), delivered, this.open),
+              ...deliveredPayload({ ...delivered, ...grpcPayload(delivered) }, this.open),
               ack: () => settle({ ack: { lockId: delivered.lockId } }),
               deadLetter: () => settle({ deadLetter: { lockId: delivered.lockId } }),
               nack: () => settle({ nack: { lockId: delivered.lockId } }),
@@ -891,13 +903,12 @@ export class DaprMQClient {
             const delivered = response.delivered!;
             yield {
               lockId: delivered.lockId,
-              item: inlineItem(delivered.itemJson),
               priority: delivered.priority,
               lockExpiresAt: delivered.lockExpiresAt,
               deliveryCount: delivered.deliveryCount,
               ...expiryOf(delivered),
               applicationProperties: propertiesOf(delivered),
-              ...payloadReference(inlineItem(delivered.itemJson), delivered, this.open),
+              ...deliveredPayload({ ...delivered, ...grpcPayload(delivered) }, this.open),
               ack: () => settle({ ack: { lockId: delivered.lockId } }),
               nack: () => settle({ nack: { lockId: delivered.lockId } }),
               deadLetter: () => settle({ deadLetter: { lockId: delivered.lockId } }),

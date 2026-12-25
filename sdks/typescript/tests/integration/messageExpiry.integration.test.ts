@@ -35,7 +35,7 @@ describe.skipIf(!dockerAvailable())("Message expiry (integration)", () => {
 
   it("E01_ExpiredItem_IsNotDelivered", async () => {
     const queueId = newQueueId();
-    await client.enqueue(queueId, [{ item: { seq: 1 }, expiryTtlSeconds: 1 }]);
+    await client.enqueue(queueId, [{ text: JSON.stringify({ seq: 1 }), expiryTtlSeconds: 1 }]);
 
     await sleep(2500);
 
@@ -46,8 +46,8 @@ describe.skipIf(!dockerAvailable())("Message expiry (integration)", () => {
     const queueId = newQueueId();
     const before = Date.now() / 1000;
     await client.enqueue(queueId, [
-      { item: { seq: 1 }, expiryTtlSeconds: 3600 },
-      { item: { seq: 2 }, expiryTtlSeconds: 7200 },
+      { text: JSON.stringify({ seq: 1 }), expiryTtlSeconds: 3600 },
+      { text: JSON.stringify({ seq: 2 }), expiryTtlSeconds: 7200 },
     ]);
 
     const [locked] = (await client.dequeueLocked(queueId))!.items;
@@ -66,7 +66,7 @@ describe.skipIf(!dockerAvailable())("Message expiry (integration)", () => {
 
   it("E03_DeadLetteredItem_CarriesTheOriginalTimeToLive", async () => {
     const queueId = newQueueId();
-    await client.enqueue(queueId, [{ item: { seq: 1 }, expiryTtlSeconds: 3600 }]);
+    await client.enqueue(queueId, [{ text: JSON.stringify({ seq: 1 }), expiryTtlSeconds: 3600 }]);
     const [locked] = (await client.dequeueLocked(queueId))!.items;
     await client.deadLetter(queueId, locked.lockId);
 

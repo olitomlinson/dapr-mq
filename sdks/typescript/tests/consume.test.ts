@@ -12,7 +12,7 @@ function createClient(stream: FakeDuplexStream): DaprMQClient {
 function delivered(lockId: string, deliveryCount = 1): ConsumeResponseMessage {
   return {
     payload: "delivered",
-    delivered: { lockId, itemJson: '{"task":"x"}', priority: 1, lockExpiresAt: 123.0, deliveryCount },
+    delivered: { lockId, body: "payload", payload: '{"task":"x"}', priority: 1, lockExpiresAt: 123.0, deliveryCount },
   };
 }
 
@@ -48,7 +48,7 @@ describe("DaprMQClient.consume", () => {
 
     expect(deliveries).toHaveLength(1);
     const d = deliveries[0];
-    expect([d.lockId, d.item, d.priority, d.lockExpiresAt, d.deliveryCount]).toEqual(["L1", { task: "x" }, 1, 123.0, 2]);
+    expect([d.lockId, d.decodeJson(), d.priority, d.lockExpiresAt, d.deliveryCount]).toEqual(["L1", { task: "x" }, 1, 123.0, 2]);
     expect(stream.written).toHaveLength(2); // Start, then Ack
     expect(stream.written[1].ack?.lockId).toBe("L1");
   });

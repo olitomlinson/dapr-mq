@@ -26,7 +26,7 @@ describe.skipIf(!dockerAvailable())("Application properties (integration)", () =
 
   it("AP01_Properties_ReachDequeueLockedAndConsume", async () => {
     const queueId = newQueueId();
-    await client.enqueue(queueId, [{ item: { seq: 1 }, applicationProperties: PROPS }, { item: { seq: 2 } }]);
+    await client.enqueue(queueId, [{ text: JSON.stringify({ seq: 1 }), applicationProperties: PROPS }, { text: JSON.stringify({ seq: 2 }) }]);
 
     const locked = (await client.dequeueLocked(queueId, { count: 2, allowCompetingConsumers: true }))!;
     expect(locked.items[0].applicationProperties).toEqual(PROPS);
@@ -54,7 +54,7 @@ describe.skipIf(!dockerAvailable())("Application properties (integration)", () =
   });
 
   it("AP03_InvalidProperties_RaiseValidation", async () => {
-    await expect(client.enqueue(newQueueId(), [{ item: { seq: 1 }, applicationProperties: { "has space": "v" } }]))
+    await expect(client.enqueue(newQueueId(), [{ text: JSON.stringify({ seq: 1 }), applicationProperties: { "has space": "v" } }]))
       .rejects.toBeInstanceOf(ValidationError);
   });
 });

@@ -27,7 +27,7 @@ describe("DaprMQClient.enqueue", () => {
     const fake = fakeFetch(200, { success: true, message: "Enqueued 1 items", itemsEnqueued: 1, itemsDeduplicated: 0 });
     const client = createClient(fake.fetch);
 
-    const result = await client.enqueue("my-queue", [{ item: { task: "send_email" }, priority: 0, sessionId: "order-42" }]);
+    const result = await client.enqueue("my-queue", [{ text: JSON.stringify({ task: "send_email" }), priority: 0, sessionId: "order-42" }]);
 
     expect(result.success).toBe(true);
     expect(result.itemsEnqueued).toBe(1);
@@ -41,7 +41,7 @@ describe("DaprMQClient.enqueue", () => {
     const fake = fakeFetch(400, { message: "bad item", success: false });
     const client = createClient(fake.fetch);
 
-    await expect(client.enqueue("q", [{ item: {} }])).rejects.toBeInstanceOf(ValidationError);
+    await expect(client.enqueue("q", [{ text: JSON.stringify({}) }])).rejects.toBeInstanceOf(ValidationError);
   });
 });
 
@@ -51,7 +51,7 @@ describe("DaprMQClient message expiry", () => {
   it("enqueue sends expiryTtlSeconds only when set", async () => {
     const fake = fakeFetch(200, { success: true, message: "ok", itemsEnqueued: 2, itemsDeduplicated: 0 });
 
-    await createClient(fake.fetch).enqueue("q", [{ item: 1, expiryTtlSeconds: 3600 }, { item: 2 }]);
+    await createClient(fake.fetch).enqueue("q", [{ text: JSON.stringify(1), expiryTtlSeconds: 3600 }, { text: JSON.stringify(2) }]);
 
     const [first, second] = JSON.parse(fake.lastRequest!.body!).items;
     expect(first.expiryTtlSeconds).toBe(3600);
@@ -61,8 +61,8 @@ describe("DaprMQClient message expiry", () => {
   it("dequeueLocked maps each item's expiry", async () => {
     const fake = fakeFetch(200, {
       items: [
-        { item: 1, priority: 1, lockId: "L1", lockExpiresAt: 1, expiryAt: 1800003600, expiryTtlSeconds: 3600, originalExpiryTtlSeconds: 600 },
-        { item: 2, priority: 1, lockId: "L2", lockExpiresAt: 1 },
+        { payload: JSON.stringify(1), priority: 1, lockId: "L1", lockExpiresAt: 1, expiryAt: 1800003600, expiryTtlSeconds: 3600, originalExpiryTtlSeconds: 600 },
+        { payload: JSON.stringify(2), priority: 1, lockId: "L2", lockExpiresAt: 1 },
       ],
       locked: false,
     });
@@ -77,7 +77,7 @@ describe("DaprMQClient message expiry", () => {
 describe("DaprMQClient.dequeueLocked", () => {
   it("sends headers and maps items", async () => {
     const fake = fakeFetch(200, {
-      items: [{ item: { task: "x" }, priority: 0, lockId: "L1", lockExpiresAt: 123.0 }],
+      items: [{ payload: JSON.stringify({ task: "x" }), priority: 0, lockId: "L1", lockExpiresAt: 123.0 }],
       locked: false,
     });
     const client = createClient(fake.fetch);
@@ -336,7 +336,7 @@ describe("DaprMQClient constructor", () => {
 
   it("enqueue throws PayloadTooLargeError with the server's advice on 413", async () => {
     const fake = fakeFetch(413, { message: "raise dapr.maxBodySize", success: false, errorCode: "PAYLOAD_TOO_LARGE" });
-    const error = await createClient(fake.fetch).enqueue("q", [{ item: {} }]).catch((e: unknown) => e);
+    const error = await createClient(fake.fetch).enqueue("q", [{ text: JSON.stringify({}) }]).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(PayloadTooLargeError);
     expect((error as Error).message).toBe("raise dapr.maxBodySize");

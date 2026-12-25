@@ -32,7 +32,7 @@ describe("application properties", () => {
   it("enqueue sends them only when set", async () => {
     const { fetchImpl, requests } = fakeFetch(json(OK));
 
-    await httpClient(fetchImpl).enqueue("q", [{ item: 1, applicationProperties: PROPS }, { item: 2 }]);
+    await httpClient(fetchImpl).enqueue("q", [{ text: JSON.stringify(1), applicationProperties: PROPS }, { text: JSON.stringify(2) }]);
 
     const [first, second] = JSON.parse(requests[0].body).items;
     expect(first.applicationProperties).toEqual(PROPS);
@@ -42,8 +42,8 @@ describe("application properties", () => {
   it("dequeueLocked maps each item's, empty when it has none", async () => {
     const { fetchImpl } = fakeFetch(json({
       items: [
-        { item: 1, priority: 1, lockId: "L1", lockExpiresAt: 1, applicationProperties: PROPS },
-        { item: 2, priority: 1, lockId: "L2", lockExpiresAt: 1 },
+        { payload: JSON.stringify(1), priority: 1, lockId: "L1", lockExpiresAt: 1, applicationProperties: PROPS },
+        { payload: JSON.stringify(2), priority: 1, lockId: "L2", lockExpiresAt: 1 },
       ],
       locked: false,
     }));
@@ -56,7 +56,7 @@ describe("application properties", () => {
 
   it("dequeueLocked also maps each item's delivery count", async () => {
     const { fetchImpl } = fakeFetch(json({
-      items: [{ item: 1, priority: 1, lockId: "L1", lockExpiresAt: 1, deliveryCount: 3 }],
+      items: [{ payload: JSON.stringify(1), priority: 1, lockId: "L1", lockExpiresAt: 1, deliveryCount: 3 }],
       locked: false,
     }));
 
@@ -87,8 +87,8 @@ describe("application properties", () => {
 
   it("consume deliveries carry them", async () => {
     const stream = new FakeDuplexStream();
-    stream.emitData({ payload: "delivered", delivered: { lockId: "L1", itemJson: "{}", priority: 1, lockExpiresAt: 1, deliveryCount: 1, applicationProperties: PROPS } });
-    stream.emitData({ payload: "delivered", delivered: { lockId: "L2", itemJson: "{}", priority: 1, lockExpiresAt: 1, deliveryCount: 1 } });
+    stream.emitData({ payload: "delivered", delivered: { lockId: "L1", body: "payload", payload: "{}", priority: 1, lockExpiresAt: 1, deliveryCount: 1, applicationProperties: PROPS } });
+    stream.emitData({ payload: "delivered", delivered: { lockId: "L2", body: "payload", payload: "{}", priority: 1, lockExpiresAt: 1, deliveryCount: 1 } });
     stream.emitEnd();
 
     const deliveries: QueueDelivery[] = [];
@@ -103,7 +103,7 @@ describe("application properties", () => {
   it("consumeSession deliveries carry them", async () => {
     const stream = new FakeDuplexStream();
     stream.emitData({ payload: "sessionAssigned", sessionAssigned: { sessionId: "s1", leaseExpiresAt: 1 } });
-    stream.emitData({ payload: "delivered", delivered: { lockId: "L1", itemJson: "{}", priority: 0, lockExpiresAt: 1, applicationProperties: PROPS } });
+    stream.emitData({ payload: "delivered", delivered: { lockId: "L1", body: "payload", payload: "{}", priority: 0, lockExpiresAt: 1, applicationProperties: PROPS } });
     stream.emitEnd();
 
     const deliveries: SessionDelivery[] = [];

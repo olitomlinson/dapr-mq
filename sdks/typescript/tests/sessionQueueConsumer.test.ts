@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { NoSessionsAvailableError } from "../src/errors.js";
+import { deliveredPayload } from "../src/payload.js";
 import { SessionQueueConsumer, type SessionCapableClient, type SessionMessageContext } from "../src/sessionQueueConsumer.js";
 import type { SessionDelivery } from "../src/types.js";
 
@@ -14,7 +15,7 @@ function makeDelivery(
   const delivery: SessionDelivery = {
     sessionId,
     lockId,
-    item: {},
+    ...deliveredPayload({ text: "{}" }, () => Promise.reject(new Error("no object"))),
     priority: 0,
     lockExpiresAt: 0,
     ack: async () => {

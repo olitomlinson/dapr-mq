@@ -13,7 +13,7 @@ describe("scheduled delivery", () => {
     const fake = fakeFetch(200, { success: true, message: "ok", itemsEnqueued: 0, itemsScheduled: 2, scheduleIds: ["a", "b"] });
     const client = createClient(fake.fetch);
 
-    await client.enqueue("q", [{ item: 1, deliverAt: new Date("2026-11-09T11:05:00+01:00") }, { item: 2 }]);
+    await client.enqueue("q", [{ text: JSON.stringify(1), deliverAt: new Date("2026-11-09T11:05:00+01:00") }, { text: JSON.stringify(2) }]);
 
     const [first, second] = JSON.parse(fake.lastRequest!.body!).items;
     expect(first.deliverAt).toBe("2026-11-09T10:05:00.000Z");
@@ -24,7 +24,7 @@ describe("scheduled delivery", () => {
     const fake = fakeFetch(200, { success: true, message: "ok", itemsEnqueued: 0, itemsScheduled: 2, scheduleIds: ["a", "b"] });
     const client = createClient(fake.fetch);
 
-    const result = await client.enqueue("q", [{ item: 1, deliverAt: new Date() }, { item: 2 }]);
+    const result = await client.enqueue("q", [{ text: JSON.stringify(1), deliverAt: new Date() }, { text: JSON.stringify(2) }]);
 
     expect(result.itemsScheduled).toBe(2);
     expect(result.scheduleIds).toEqual(["a", "b"]);
@@ -34,7 +34,7 @@ describe("scheduled delivery", () => {
     const fake = fakeFetch(200, { success: true, message: "ok", itemsEnqueued: 1, itemsDeduplicated: 0 });
     const client = createClient(fake.fetch);
 
-    const result = await client.enqueue("q", [{ item: 1 }]);
+    const result = await client.enqueue("q", [{ text: JSON.stringify(1) }]);
 
     expect(result.itemsScheduled).toBe(0);
     expect(result.scheduleIds).toBeUndefined();
