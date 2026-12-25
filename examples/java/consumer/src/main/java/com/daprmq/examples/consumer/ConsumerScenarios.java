@@ -45,7 +45,7 @@ final class ConsumerScenarios {
         List<String> lockIds = new ArrayList<>();
         for (DequeueLockedItem item : result.items()) {
             lockIds.add(item.lockId());
-            Log.info("Dequeued item " + item.item() + " from queue " + queueId + " lockId=" + item.lockId());
+            Log.info("Dequeued item " + item.json() + " from queue " + queueId + " lockId=" + item.lockId());
         }
         steps.add(step("dequeue", "dequeued " + result.items().size() + " items, lockIds=" + lockIds));
 
@@ -79,7 +79,7 @@ final class ConsumerScenarios {
 
         boolean expirePending = false;
         for (DequeueLockedItem item : first.items()) {
-            String outcome = outcomeOf(item.item());
+            String outcome = outcomeOf(item.json());
             switch (outcome) {
                 case "deadletter" -> {
                     client.deadLetter(queueId, item.lockId());
@@ -124,7 +124,7 @@ final class ConsumerScenarios {
             steps.add(step("dequeue", "dead-letter queue " + dlqId + " is empty"));
         } else {
             DequeueLockedItem dlqItem = dlqDequeue.items().get(0);
-            Log.info("Dequeued dead-lettered item from " + dlqId + " content=" + dlqItem.item() + " lockId=" + dlqItem.lockId());
+            Log.info("Dequeued dead-lettered item from " + dlqId + " content=" + dlqItem.json() + " lockId=" + dlqItem.lockId());
             steps.add(step("dequeue", "dequeued item from dead-letter queue " + dlqId));
 
             client.acknowledge(dlqId, dlqItem.lockId());
@@ -148,7 +148,7 @@ final class ConsumerScenarios {
 
         List<Integer> order = new ArrayList<>();
         for (DequeueLockedItem item : result.items()) {
-            int n = fieldAsInt(item.item(), "n");
+            int n = fieldAsInt(item.json(), "n");
             order.add(n);
             Log.info("Dequeued item n=" + n + " priority=" + item.priority() + " from queue " + queueId);
         }
@@ -214,7 +214,7 @@ final class ConsumerScenarios {
         } else {
             List<Integer> seqs = new ArrayList<>();
             for (DequeueLockedItem item : dequeued.items()) {
-                int seq = fieldAsInt(item.item(), "seq");
+                int seq = fieldAsInt(item.json(), "seq");
                 seqs.add(seq);
                 Log.info("Dequeued item sessionId=" + sessionId + " seq=" + seq + " from " + sessionQueueId);
             }
@@ -250,7 +250,7 @@ final class ConsumerScenarios {
 
         List<Integer> order = new ArrayList<>();
         for (DequeueLockedItem item : result.items()) {
-            order.add(fieldAsInt(item.item(), "n"));
+            order.add(fieldAsInt(item.json(), "n"));
         }
         Log.info("Dequeued " + result.items().size() + " item(s) n=" + order + " from queue " + queueId
                 + " - expecting 2 (n=1, n=3); the duplicate n=2 should have been silently dropped by idempotency dedup");
@@ -258,7 +258,7 @@ final class ConsumerScenarios {
 
         for (DequeueLockedItem item : result.items()) {
             client.acknowledge(queueId, item.lockId());
-            Log.info("Acknowledged item n=" + fieldAsInt(item.item(), "n") + " from queue " + queueId);
+            Log.info("Acknowledged item n=" + fieldAsInt(item.json(), "n") + " from queue " + queueId);
         }
         steps.add(step("acknowledge", "acknowledged " + result.items().size() + " items"));
 

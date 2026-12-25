@@ -430,7 +430,34 @@ public class AdminReadServiceTests
         var message = Assert.Single(page.Value!.Items);
         Assert.True(message.IsBlobReference);
         Assert.Equal(100_000, message.BlobSize);
-        Assert.Equal("application/json", message.BlobContentType);
+        Assert.Equal("application/json", message.ContentType);
+    }
+
+    [Fact]
+    public async Task Messages_CarryTheirContentType_AndSayWhenTheTextIsBase64()
+    {
+        Queue("orders", Meta((1, 0, 0, 2)));
+        Segment("orders", 1, 0,
+            Item(1, "Order 42 shipped") with { ContentType = "text/plain" },
+            Item(2, json: null!) with { Payload = null, PayloadBase64 = "AQID", ContentType = "image/png" });
+
+        var page = await CreateService().ListMessagesAsync("orders", null, null, 10);
+
+        Assert.Equal(("text/plain", false, "Order 42 shipped"), (page.Value!.Items[0].ContentType, page.Value.Items[0].TextIsBase64, page.Value.Items[0].Text));
+        Assert.Equal(("image/png", true, "AQID", 3L), (page.Value.Items[1].ContentType, page.Value.Items[1].TextIsBase64, page.Value.Items[1].Text, page.Value.Items[1].SizeBytes));
+    }
+
+    [Fact]
+    public async Task Lock_CarriesItsContentType_AndSaysWhenTheTextIsBase64()
+    {
+        _reader.State[("QueueActor", "orders", "lockB-lock")] = new LockState
+        {
+            LockId = "lockB", Sequence = 1, PayloadBase64 = "AQID", ContentType = "image/png", Priority = 1, CreatedAt = 0, ExpiresAt = 0
+        };
+
+        var found = await CreateService().GetLockAsync("orders", "lockB");
+
+        Assert.Equal(("image/png", true, "AQID"), (found.Value!.ContentType, found.Value.TextIsBase64, found.Value.Text));
     }
 
     [Fact]

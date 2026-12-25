@@ -93,7 +93,10 @@ interface ItemText {
   textTruncated: boolean
   isBlobReference: boolean
   blobSize?: number | null
-  blobContentType?: string | null
+  /** The payload's media type, application/json by default. */
+  contentType: string
+  /** True when text is base64 of a payload sent as bytes. */
+  textIsBase64: boolean
 }
 
 export interface Message extends ItemText {

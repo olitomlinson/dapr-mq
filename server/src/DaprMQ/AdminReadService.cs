@@ -421,7 +421,8 @@ public class AdminReadService : IAdminReadService
             TextTruncated = truncated,
             IsBlobReference = item.Blob != null,
             BlobSize = item.Blob?.Size,
-            BlobContentType = item.Blob == null ? null : item.MediaType()
+            ContentType = item.MediaType(),
+            TextIsBase64 = item.PayloadBase64 != null
         };
     }
 
@@ -445,7 +446,8 @@ public class AdminReadService : IAdminReadService
             TextTruncated = truncated,
             IsBlobReference = lockState.Blob != null,
             BlobSize = lockState.Blob?.Size,
-            BlobContentType = lockState.Blob == null ? null : lockState.MediaType()
+            ContentType = lockState.MediaType(),
+            TextIsBase64 = lockState.PayloadBase64 != null
         };
     }
 

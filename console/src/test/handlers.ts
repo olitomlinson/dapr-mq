@@ -63,6 +63,8 @@ const message = (sequence: number, text: string, extra: Partial<Message> = {}): 
   text,
   textTruncated: false,
   isBlobReference: false,
+  contentType: 'application/json',
+  textIsBase64: false,
   ...extra,
 })
 
@@ -70,7 +72,7 @@ export const messagePage: MessagePage = {
   items: [
     message(1040011, '{"orderId":"A-991","total":42.1}'),
     message(1040015, '{"orderId":"A-993","total":8.0}', { deliveryCount: 2 }),
-    message(1040016, '{"__daprmq_blob_ref__":"ref-1","size":4404019}', { isBlobReference: true, blobSize: 4404019 }),
+    message(1040016, '', { isBlobReference: true, blobSize: 4404019 }),
   ],
   nextCursor: '1:3:1040016',
 }
@@ -87,6 +89,8 @@ export const lock: Lock = {
   text: '{"orderId":"A-990"}',
   textTruncated: false,
   isBlobReference: false,
+  contentType: 'application/json',
+  textIsBase64: false,
 }
 
 export const topic: TopicDetail = {

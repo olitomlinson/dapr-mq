@@ -74,7 +74,7 @@ public static class Scenarios
         foreach (var item in dequeued.Items)
         {
             await client.AcknowledgeAsync(queueId, item.LockId);
-            Step(steps, log, "acknowledge", $"acknowledged item n={GetField(item.Item, "n")} (lockId={item.LockId})");
+            Step(steps, log, "acknowledge", $"acknowledged item n={GetField(item.DecodeJson<JsonElement>(), "n")} (lockId={item.LockId})");
         }
 
         return (queueId, steps);
@@ -86,7 +86,7 @@ public static class Scenarios
         var queueId = $"{queuePrefix}-ackdlq";
         var steps = new List<StepDto>();
 
-        var dequeued = await client.DequeueLockedAsync(queueId, count: 3, ttlSeconds: 10);
+        var dequeued = await client.DequeueLockedAsync(queueId, count: 3, lockTtlSeconds: 10);
         if (dequeued is null || dequeued.Items.Count == 0)
         {
             Step(steps, log, "dequeue", "queue empty — run the producer's scenario first");
@@ -97,7 +97,7 @@ public static class Scenarios
 
         foreach (var item in dequeued.Items)
         {
-            var outcome = GetOutcome(item.Item);
+            var outcome = GetOutcome(item.DecodeJson<JsonElement>());
             switch (outcome)
             {
                 case "deadletter":
@@ -120,14 +120,14 @@ public static class Scenarios
         Step(steps, log, "wait", "waiting 11s for outcome=expire item's lock to expire");
         await Task.Delay(TimeSpan.FromSeconds(11));
 
-        var redelivered = await client.DequeueLockedAsync(queueId, count: 3, ttlSeconds: 10);
+        var redelivered = await client.DequeueLockedAsync(queueId, count: 3, lockTtlSeconds: 10);
         if (redelivered is not null && redelivered.Items.Count > 0)
         {
             Step(steps, log, "dequeue", "dequeued expired item again via redelivery");
             foreach (var item in redelivered.Items)
             {
                 await client.AcknowledgeAsync(queueId, item.LockId);
-                Step(steps, log, "acknowledge", $"acked redelivered item n={GetField(item.Item, "n")} (drained)");
+                Step(steps, log, "acknowledge", $"acked redelivered item n={GetField(item.DecodeJson<JsonElement>(), "n")} (drained)");
             }
         }
         else
@@ -136,12 +136,12 @@ public static class Scenarios
         }
 
         var dlqQueueId = $"{queueId}-deadletter";
-        var dlqDequeued = await client.DequeueLockedAsync(dlqQueueId, count: 1, ttlSeconds: 10);
+        var dlqDequeued = await client.DequeueLockedAsync(dlqQueueId, count: 1, lockTtlSeconds: 10);
         if (dlqDequeued is not null && dlqDequeued.Items.Count > 0)
         {
             foreach (var item in dlqDequeued.Items)
             {
-                Step(steps, log, "dequeue", $"dequeued dead-lettered item from {dlqQueueId}: n={GetField(item.Item, "n")}");
+                Step(steps, log, "dequeue", $"dequeued dead-lettered item from {dlqQueueId}: n={GetField(item.DecodeJson<JsonElement>(), "n")}");
                 await client.AcknowledgeAsync(dlqQueueId, item.LockId);
                 Step(steps, log, "acknowledge", $"acked item in {dlqQueueId} (drained)");
             }
@@ -167,13 +167,13 @@ public static class Scenarios
             return (queueId, steps);
         }
 
-        var order = string.Join(",", dequeued.Items.Select(i => $"n={GetField(i.Item, "n")}"));
+        var order = string.Join(",", dequeued.Items.Select(i => $"n={GetField(i.DecodeJson<JsonElement>(), "n")}"));
         Step(steps, log, "dequeue", $"dequeued {dequeued.Items.Count} items from {queueId} in order: [{order}]");
 
         foreach (var item in dequeued.Items)
         {
             await client.AcknowledgeAsync(queueId, item.LockId);
-            Step(steps, log, "acknowledge", $"acked item n={GetField(item.Item, "n")}");
+            Step(steps, log, "acknowledge", $"acked item n={GetField(item.DecodeJson<JsonElement>(), "n")}");
         }
 
         return (queueId, steps);
@@ -229,7 +229,7 @@ public static class Scenarios
         IDaprMQClient client, string queueId, string sessionId, string leaseId, List<StepDto> steps, Action<string, string> log)
     {
         var sessionQueueId = $"{queueId}-session-{sessionId}";
-        var dequeued = await client.DequeueLockedAsync(sessionQueueId, count: 10, ttlSeconds: 30, leaseId: leaseId);
+        var dequeued = await client.DequeueLockedAsync(sessionQueueId, count: 10, lockTtlSeconds: 30, leaseId: leaseId);
 
         if (dequeued is null || dequeued.Items.Count == 0)
         {
@@ -237,13 +237,13 @@ public static class Scenarios
         }
         else
         {
-            var order = string.Join(",", dequeued.Items.Select(i => $"seq={GetField(i.Item, "seq")}"));
+            var order = string.Join(",", dequeued.Items.Select(i => $"seq={GetField(i.DecodeJson<JsonElement>(), "seq")}"));
             Step(steps, log, "dequeue", $"dequeued {dequeued.Items.Count} items from {sessionQueueId} in order: [{order}]");
 
             foreach (var item in dequeued.Items)
             {
                 await client.AcknowledgeAsync(sessionQueueId, item.LockId, leaseId);
-                Step(steps, log, "acknowledge", $"acked item seq={GetField(item.Item, "seq")} for session {sessionId}");
+                Step(steps, log, "acknowledge", $"acked item seq={GetField(item.DecodeJson<JsonElement>(), "seq")} for session {sessionId}");
             }
         }
 
@@ -269,14 +269,14 @@ public static class Scenarios
             return (queueId, steps);
         }
 
-        var order = string.Join(",", dequeued.Items.Select(i => $"n={GetField(i.Item, "n")}"));
+        var order = string.Join(",", dequeued.Items.Select(i => $"n={GetField(i.DecodeJson<JsonElement>(), "n")}"));
         Step(steps, log, "dequeue",
             $"dequeued {dequeued.Items.Count} item(s) from {queueId} in order: [{order}] - expecting 2 (n=1, n=3); the duplicate n=2 should have been silently dropped by idempotency dedup");
 
         foreach (var item in dequeued.Items)
         {
             await client.AcknowledgeAsync(queueId, item.LockId);
-            Step(steps, log, "acknowledge", $"acked item n={GetField(item.Item, "n")}");
+            Step(steps, log, "acknowledge", $"acked item n={GetField(item.DecodeJson<JsonElement>(), "n")}");
         }
 
         return (queueId, steps);

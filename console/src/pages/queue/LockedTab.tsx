@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLocks, type ItemRef } from '../../api/hooks'
 import type { Lock } from '../../api/types'
-import { formatCount, formatTimeLeft } from '../../util/format'
+import { formatCount, formatTimeLeft, preview } from '../../util/format'
 import { QueryState, ui } from '../../components/ui'
 import { MessageDrawer } from '../../components/MessageDrawer'
 
@@ -45,7 +45,7 @@ export function LockedTab({ queueId, maxDeliveryCount }: { queueId: string; maxD
                   <td className={ui.num}>{lock.deliveryCount} / {maxDeliveryCount}</td>
                   <td><Countdown lock={lock} now={now} /></td>
                   <td>{lock.competingConsumerMode ? 'competing' : 'exclusive'}</td>
-                  <td className={ui.preview}>{lock.isBlobReference ? '📦 blob reference' : lock.text}</td>
+                  <td className={ui.preview}>{preview(lock)}</td>
                 </tr>
               ))}
               {items.length === 0 && <tr><td colSpan={7} className={ui.muted}>No locked messages.</td></tr>}

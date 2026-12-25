@@ -171,6 +171,20 @@ describe('Queue detail', () => {
     expect(await screen.findByText('Consumed since listed.')).toBeInTheDocument()
   })
 
+  it('shows a payload sent as bytes by its content type, and its bytes in the drawer', async () => {
+    const png = { location: '1:3:21', priority: 1, sequence: 21, deliveryCount: 0, sizeBytes: 4, text: btoa('\x89PNG'), textTruncated: false, isBlobReference: false, contentType: 'image/png', textIsBase64: true }
+    server.use(http.get(api('/queues/orders/messages'), () => HttpResponse.json({ items: [png], nextCursor: null })))
+    server.use(http.get(api('/queues/orders/messages/:location'), () => HttpResponse.json(png)))
+    renderAt('/queues/orders?tab=messages')
+
+    const row = (await screen.findByText('21')).closest('tr')!
+    expect(within(row).getByText('image/png · bytes')).toBeInTheDocument()
+    await userEvent.click(row)
+    const drawer = await screen.findByRole('dialog')
+    expect(await within(drawer).findByText('image/png')).toBeInTheDocument()
+    expect(within(drawer).getByText(/00000000\s+89 50 4e 47/)).toBeInTheDocument()
+  })
+
   it('loads a blob payload only on request', async () => {
     let payloadCalls = 0
     server.use(http.get(api('/queues/orders/messages/:location/payload'), () => {

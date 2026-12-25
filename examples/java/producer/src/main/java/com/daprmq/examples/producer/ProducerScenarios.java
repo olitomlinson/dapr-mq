@@ -36,7 +36,7 @@ final class ProducerScenarios {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("n", n);
             payload.put("message", "hello from producer");
-            items.add(new EnqueueItem(payload));
+            items.add(EnqueueItem.json(payload));
         }
         client.enqueue(queueId, items);
         for (int n = 1; n <= 3; n++) {
@@ -55,7 +55,7 @@ final class ProducerScenarios {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("outcome", outcomes[i]);
             payload.put("n", i + 1);
-            items.add(new EnqueueItem(payload));
+            items.add(EnqueueItem.json(payload));
         }
         client.enqueue(queueId, items);
         for (int i = 0; i < outcomes.length; i++) {
@@ -74,7 +74,7 @@ final class ProducerScenarios {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("priority", 1);
             payload.put("n", n);
-            normalItems.add(new EnqueueItem(payload, 1));
+            normalItems.add(EnqueueItem.json(payload, 1));
         }
         client.enqueue(queueId, normalItems);
         for (int n = 1; n <= 3; n++) {
@@ -86,7 +86,7 @@ final class ProducerScenarios {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("priority", 0);
             payload.put("n", n);
-            fastItems.add(new EnqueueItem(payload, 0));
+            fastItems.add(EnqueueItem.json(payload, 0));
         }
         client.enqueue(queueId, fastItems);
         for (int n = 4; n <= 6; n++) {
@@ -114,7 +114,7 @@ final class ProducerScenarios {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("sessionId", d.sessionId());
             payload.put("seq", d.seq());
-            items.add(new EnqueueItem(payload, 1, null, d.sessionId()));
+            items.add(EnqueueItem.json(payload, 1, null, d.sessionId()));
         }
         client.enqueue(queueId, items);
         for (SessionItem d : defs) {
@@ -139,7 +139,7 @@ final class ProducerScenarios {
 
         Map<String, Object> payload1 = new LinkedHashMap<>();
         payload1.put("n", 1);
-        EnqueueResult first = client.enqueue(queueId, List.of(new EnqueueItem(payload1, 1, key, null)));
+        EnqueueResult first = client.enqueue(queueId, List.of(EnqueueItem.json(payload1, 1, key, null)));
         Log.info("Enqueued item n=1 with idempotencyKey=" + key
                 + " (itemsEnqueued=" + first.itemsEnqueued() + ", itemsDeduplicated=" + first.itemsDeduplicated() + ")");
         steps.add(step("enqueue", "enqueued item n=1 with idempotencyKey=" + key
@@ -147,7 +147,7 @@ final class ProducerScenarios {
 
         Map<String, Object> payload2 = new LinkedHashMap<>();
         payload2.put("n", 2);
-        EnqueueResult duplicate = client.enqueue(queueId, List.of(new EnqueueItem(payload2, 1, key, null)));
+        EnqueueResult duplicate = client.enqueue(queueId, List.of(EnqueueItem.json(payload2, 1, key, null)));
         Log.info("Enqueued item n=2 reusing idempotencyKey=" + key
                 + " (itemsEnqueued=" + duplicate.itemsEnqueued() + ", itemsDeduplicated=" + duplicate.itemsDeduplicated()
                 + ") - expected to be deduplicated");
@@ -157,7 +157,7 @@ final class ProducerScenarios {
         String distinctKey = key + "-b";
         Map<String, Object> payload3 = new LinkedHashMap<>();
         payload3.put("n", 3);
-        EnqueueResult distinct = client.enqueue(queueId, List.of(new EnqueueItem(payload3, 1, distinctKey, null)));
+        EnqueueResult distinct = client.enqueue(queueId, List.of(EnqueueItem.json(payload3, 1, distinctKey, null)));
         Log.info("Enqueued item n=3 with a different idempotencyKey=" + distinctKey
                 + " (itemsEnqueued=" + distinct.itemsEnqueued() + ", itemsDeduplicated=" + distinct.itemsDeduplicated() + ")");
         steps.add(step("enqueue", "enqueued item n=3 with a different idempotencyKey=" + distinctKey

@@ -104,7 +104,7 @@ def producer(queue):
                 item = payload(queue, n)
                 if random.uniform(0, 100) < poison:
                     item["poison"] = True
-                items.append({"item": item, "priority": 0 if random.uniform(0, 100) < p0 else 1})
+                items.append({"payload": json.dumps(item), "priority": 0 if random.uniform(0, 100) < p0 else 1})
             status, _ = post(f"/queue/{queue}/enqueue", {"items": items})
             if status == 200:
                 count("enqueued", batch)
@@ -126,7 +126,10 @@ def consumer(queue):
 
         acks = []
         for entry in items:
-            item = entry.get("item") or {}
+            try:
+                item = json.loads(entry.get("payload") or "{}")
+            except ValueError:
+                item = {}
             if isinstance(item, dict) and item.get("poison"):
                 if post(f"/queue/{queue}/nack", {"lockId": entry["lockId"]})[0] == 200:
                     count("nacked")
@@ -152,7 +155,8 @@ async def stream_consumers(queues):
     async def handle(context):
         count("dequeued")
         await asyncio.sleep(work)
-        if isinstance(context.item, dict) and context.item.get("poison"):
+        item = context.decode_json() if context.text is not None or context.bytes is not None else None
+        if isinstance(item, dict) and item.get("poison"):
             count("nacked")
             raise PoisonItem()
         count("acked")
@@ -179,7 +183,7 @@ def publisher(topic):
         batch = int(owed)
         owed -= batch
         if batch:
-            items = [{"item": {"headline": f"story {n + i}", "at": time.time()}} for i in range(batch)]
+            items = [{"payload": json.dumps({"headline": f"story {n + i}", "at": time.time()})} for i in range(batch)]
             n += batch
             if post(f"/topic/{topic}/publish", {"items": items})[0] in (200, 202):
                 count("published", batch)

@@ -74,3 +74,9 @@ export function subscriptionTopic(queueId: string): string | null {
   const at = queueId.lastIndexOf('-sub-')
   return at > 0 ? queueId.slice(0, at) : null
 }
+
+/** A one-line preview: the text itself, or what it is when it is a blob or bytes. */
+export function preview(item: { text: string; isBlobReference: boolean; textIsBase64: boolean; contentType: string }): string {
+  if (item.isBlobReference) return '📦 blob reference'
+  return item.textIsBase64 ? `${item.contentType} · bytes` : item.text
+}

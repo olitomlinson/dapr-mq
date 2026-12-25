@@ -113,7 +113,7 @@ Example state for actor "my-queue" with 250 items in priority 0:
 ### State Operations
 
 **Enqueue Operation:**
-1. Validate items array (1-1000 items, non-empty ItemJson, priority >= 0 for each)
+1. Validate items array (1-1000 items, a non-empty payload, priority >= 0 for each)
 2. Group items by priority
 3. For each priority group, load metadata and get tail segment number
 4. For each item in group:
@@ -274,7 +274,7 @@ Actor "queue-3" → Enqueue()  ─┴─▶ [Processing independently]
 ### Locked dequeue
 
 `DequeueLocked` (`require-ack: true` over REST) takes items off the queue and parks each in its own lock, `{lockId}-lock`,
-which holds the item itself (`LockState.ItemJson`). A locked item no longer counts toward the queue's `Count`;
+which holds the item itself (`LockState`, with its payload). A locked item no longer counts toward the queue's `Count`;
 `ActorMetadata.LockCount` tracks how many are in flight. `Acknowledge` deletes the lock, `ExtendLock` pushes its expiry
 out, and `DeadLetter` moves the item to `{queueId}-deadletter`.
 
@@ -319,18 +319,23 @@ A null `ExpiryAt` (items planted by tests) never expires.
 ## Large payloads
 
 One storage rule, and the consumer's call decides how a payload comes back ([proposal](../proposals/done/large-payload-offload.md),
-[API reference](API_REFERENCE.md#large-payloads)).
+[typed items](../proposals/open/typed-items.md), [API reference](API_REFERENCE.md#large-payloads)).
 
-- **Storage rule.** A payload is bytes plus a content type. The API server keeps it inline in the segment when it is JSON
-  of at most `DAPRMQ_INLINE_MAX_BYTES` (64 KiB), and otherwise uploads it to the Dapr Binary Store (`blobStore.storeName`)
-  before the actor call. The item then carries a `BlobRef(Key, Size, ContentType)` in `Blob`, beside an empty `ItemJson`.
+- **Typed items.** An item's payload is text (`Payload`) or base64 bytes (`PayloadBase64`), exactly one, with a
+  `ContentType` (null in state for `application/json`). Every item record implements `ITypedPayload`; the form is never
+  worked out from the content type. gRPC carries `payload` or raw `payload_raw`, stored as base64.
+- **Storage rule.** The API server keeps a payload inline in the segment when its stored size (`PayloadStore.InlineSize`:
+  text escaped, base64 as is) is at most `DAPRMQ_INLINE_MAX_BYTES` (64 KiB), and otherwise uploads its raw bytes to the
+  Dapr Binary Store (`blobStore.storeName`) before the actor call. The item then carries a `BlobRef(Key, Size, IsText, Shared)`
+  in `Blob`, with neither payload field set; `IsText` remembers the form for inline delivery. `enqueue-stream` and
+  `publish-stream` follow the same rule, reading ahead at most the limit + 1 byte (nothing when `Content-Length` is over it).
   Only the API server sets `Blob`: the API's request types have no such field, so a producer can't forge a reference.
   Every move (lock, nack, lock expiry, session restore, dead-letter, `ScheduleActor`) carries `Blob` with the item. Any
   enqueue is capped at `DAPRMQ_OBJECT_MAX_BYTES` (1 GiB).
 - **Delivery rule.** Streaming calls (`dequeue-stream`) return the raw bytes. Buffered calls (`dequeue`, `Dequeue`,
-  `DequeueLocked`, `Consume`, `ConsumeSession`, HTTP sinks) return JSON of at most `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`
-  (4 MiB) inline, read back from the store if it was offloaded. Anything else comes back with no item and a signed claim
-  token, `payloadSize` and `contentType`. A buffered dequeue stops adding items once the response would pass 12 MiB, and
+  `DequeueLocked`, `Consume`, `ConsumeSession`, HTTP sinks) return a payload of at most `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`
+  (4 MiB) inline, in the form it was sent and read back from the store if it was offloaded. Anything larger comes back
+  with neither payload field and a signed claim token, `payloadSize` and `contentType`. A buffered dequeue stops adding items once the response would pass 12 MiB, and
   always returns at least one.
 - **Claim tokens.** An HMAC-signed JWT (`DAPRMQ_OBJECT_CLAIM_SIGNING_KEY`) carrying the blob reference and queue id,
   valid for `DAPRMQ_OBJECT_CLAIM_TOKEN_TTL_SECONDS` (24 hours). Any API server pod redeems it with `GET /object/{token}`
@@ -344,8 +349,8 @@ One storage rule, and the consumer's call decides how a payload comes back ([pro
   one reminder per blob.
 - **Transport limits.** Everything an actor saves or returns crosses a sidecar, which accepts bodies up to
   `dapr.io/max-body-size` (Helm `dapr.maxBodySize`, 16 MiB), and the SDKs receive up to 16 MiB. Sizes are measured as
-  stored: `ItemJson` is a JSON string inside actor state, so its quotes are escaped (`ItemJsonConverter` writes only the
-  escaping JSON needs). One save or call moves at most `TurnInlineMaxBytes` (8 MiB) of inline items, whether dequeued,
+  stored: a text `Payload` is a JSON string inside actor state, so its quotes are escaped (`PayloadConverter` writes only the
+  escaping JSON needs), and a `PayloadBase64` counts its base64 length. One save or call moves at most `TurnInlineMaxBytes` (8 MiB) of inline items, whether dequeued,
   locked, restored from lapsed locks, dead-lettered or delivered from a schedule. Restoring more lapsed locks than that
   takes several saves in the same turn, newest items first so that each batch goes in front of the last. Returning an
   item behind a very large head item (over a segment's limit) also takes an extra save: the head item is first copied to
@@ -588,7 +593,7 @@ await proxy.Enqueue(new EnqueueRequest
 {
     Items = new List<EnqueueItem>
     {
-        new EnqueueItem { ItemJson = itemJson, Priority = 0 }
+        new EnqueueItem { Payload = payloadJson, Priority = 0 }
     }
 });
 ```
@@ -616,7 +621,7 @@ var result = await proxy.InvokeMethodAsync<EnqueueRequest, EnqueueResponse>(
     {
         Items = new List<EnqueueItem>
         {
-            new EnqueueItem { ItemJson = itemJson, Priority = 0 }
+            new EnqueueItem { Payload = payloadJson, Priority = 0 }
         }
     }
 );

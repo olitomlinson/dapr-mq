@@ -39,12 +39,20 @@ Content-Type: application/json
 ```json
 {
   "items": [
-    { "item": { "task": "send_email", "to": "a@example.com" }, "priority": 0, "idempotencyKey": "order-42-confirmation" }
+    { "payload": "{\"task\":\"send_email\",\"to\":\"a@example.com\"}", "priority": 0, "idempotencyKey": "order-42-confirmation" },
+    { "payload": "Order 42 shipped", "contentType": "text/plain" },
+    { "payloadBase64": "iVBORw0KGgoAAAANSUhEUgAA…", "contentType": "image/png" }
   ]
 }
 ```
 
-- `item` — arbitrary JSON, stored and returned as-is.
+- `payload` or `payloadBase64` — exactly one, non-empty. `payload` is the payload as text, sent as is; `payloadBase64`
+  is its bytes, base64-encoded. The server never parses either, and never works out the form from `contentType`:
+  any content type works in either field. Each item is delivered back in the form it was sent. Neither, both, or
+  invalid base64 → `400` (`VALIDATION_ERROR`). Over gRPC, the item is `oneof body { string payload; bytes payload_raw; }`,
+  and `payload_raw` is raw bytes.
+- `contentType` — optional. A media type, at most 255 characters, parameters allowed (`text/plain; charset=utf-8`).
+  Default `application/json`. Delivered with the item.
 - `priority` — `0` is the fast lane, `1+` is normal (lower value = higher priority). Default `1`.
 - `idempotencyKey` — optional. If set and this queue has dedup enabled (the default), an item is silently skipped instead of being enqueued again if the same key was already used within the configured TTL window (`IDEMPOTENCY_KEY_TTL_SECONDS`, default 24h). Max 128 characters, no control characters (including NUL).
 - `expiryTtlSeconds` — optional, per-item. The message's time to live in seconds; omitted, the server's default applies (one year). An item still waiting in the queue past its expiry is never delivered. See [Message Expiry](#message-expiry).
@@ -68,7 +76,7 @@ A scheduled request returns `itemsEnqueued: 0`, `itemsScheduled` (the number of 
 ```bash
 curl -X POST http://localhost:8002/queue/my-queue/enqueue \
   -H "Content-Type: application/json" \
-  -d '{"items": [{"item": {"task": "send_email"}, "priority": 0}]}'
+  -d '{"items": [{"payload": "{\"task\":\"send_email\"}", "priority": 0}]}'
 ```
 
 ---
@@ -77,11 +85,14 @@ curl -X POST http://localhost:8002/queue/my-queue/enqueue \
 
 Large items need nothing from the producer: enqueue them like any other.
 
-- **Storage.** An item whose JSON, with its quotes and backslashes escaped, is over `DAPRMQ_INLINE_MAX_BYTES` (default 65536 bytes; `0` turns
-  this off) is stored in the Dapr Binary Store instead of in the queue's state.
+- **Storage.** A payload whose stored size is over `DAPRMQ_INLINE_MAX_BYTES` (default 65536 bytes; `0` turns
+  this off) is stored in the Dapr Binary Store, as its raw bytes, instead of in the queue's state. The stored
+  size of a `payload` is its length with quotes, backslashes and control characters escaped; of a
+  `payloadBase64`, its base64 length (so bytes are offloaded from about 48 KiB).
 - **Delivery.** Every dequeue, `Consume` stream and HTTP sink returns a payload of up to
-  `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` (default 4 MiB) inline, exactly as it was enqueued. A larger one
-  comes back without `item`, carrying a claim token instead:
+  `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` (default 4 MiB) inline, in the form it was sent (`payload` or
+  `payloadBase64`; `payload` or `payload_raw` over gRPC), with its `contentType`. A larger one comes back
+  with neither, carrying a claim token instead:
 
   ```json
   {
@@ -94,7 +105,7 @@ Large items need nothing from the producer: enqueue them like any other.
   }
   ```
 
-  Over gRPC, `item_json` is empty and `object_claim_token`, `payload_size` and `content_type` are set
+  Over gRPC, neither payload field is set and `object_claim_token` and `payload_size` are set
   (parallel arrays on `Dequeue`/`DequeueLocked`, fields on `Consume`/`ConsumeSession` deliveries).
 - **Batches.** A dequeue with `count` > 1 stops before its payloads pass 12 MiB, so it can return fewer
   items than asked for. It always returns at least one.
@@ -112,8 +123,8 @@ queued makes no difference, except for a request spread over many priorities or 
 The `message` gives the sizes and the ways to fix it: send fewer items per request, or have the operator
 [raise the limit](../helm/README.md#running-without-a-binary-store).
 
-An item's JSON is never
-interpreted as a reference to stored data, whatever fields it has
+A payload is never
+interpreted as a reference to stored data, whatever it contains
 ([large-payload-offload.md](../proposals/done/large-payload-offload.md)).
 
 ### Stream a payload in or out
@@ -128,9 +139,11 @@ POST /queue/{queueId}/enqueue-stream
 
 Enqueues one item. Its fields are headers: `Content-Type` (default `application/octet-stream`),
 `priority`, `idempotency-key`, `session-id`, `deliver-at`, `expiry-ttl-seconds`, and one
-`app-property-{key}` per [application property](#application-properties). JSON
-(`application/json`) no larger than `DAPRMQ_INLINE_MAX_BYTES` is stored inline, as with `enqueue`;
-anything else goes to the Binary Store. The response is the same as `enqueue`. To stream one payload
+`app-property-{key}` per [application property](#application-properties). The body follows the
+storage rule above: one within `DAPRMQ_INLINE_MAX_BYTES` (as base64) is stored inline, and is delivered
+by buffered calls as `payloadBase64` (`payload_raw` over gRPC), since the server can't know its bytes are
+text; anything larger goes to the Binary Store. The server never buffers more than that limit to decide:
+with a `Content-Length` over it, the body is piped straight to the store. The response is the same as `enqueue`. To stream one payload
 to a topic, use [`publish-stream`](#publish-stream).
 
 ```bash
@@ -140,7 +153,7 @@ curl -X POST http://localhost:8080/queue/my-queue/enqueue-stream \
 
 | Status | Meaning |
 |---|---|
-| `400 Bad Request` | An `application/json` body that isn't valid JSON (checked up to the delivery cap), or a bad header |
+| `400 Bad Request` | A bad header, such as a `Content-Type` over 255 characters |
 | `413 Payload Too Large` | The body is over `DAPRMQ_OBJECT_MAX_BYTES`. A declared `Content-Length` over it is refused before any of the body is read, so send `Expect: 100-continue` to avoid uploading it |
 | `507 Insufficient Storage` | The Binary Store is full |
 
@@ -201,10 +214,11 @@ POST /queue/{queueId}/dequeue
 **Response — `200 OK`**
 
 ```json
-{ "items": [{ "item": { "task": "send_email" }, "priority": 0, "expiryAt": 1811536000, "expiryTtlSeconds": 31536000 }] }
+{ "items": [{ "payload": "{\"task\":\"send_email\"}", "contentType": "application/json", "priority": 0, "expiryAt": 1811536000, "expiryTtlSeconds": 31536000 }] }
 ```
 
-With `require-ack: true` each item also has `lockId`, `lockExpiresAt` and `deliveryCount` (how many times it has been delivered, counting this delivery: `1` on the first). `expiryAt` and `expiryTtlSeconds` are the message's expiry, not the lock's; items from a dead-letter queue also carry `originalExpiryTtlSeconds`. See [Message Expiry](#message-expiry).
+Each item has `payload` or `payloadBase64` in the form it was sent, and its `contentType` (see
+[Large Payloads](#large-payloads) for a payload delivered as a claim token). With `require-ack: true` each item also has `lockId`, `lockExpiresAt` and `deliveryCount` (how many times it has been delivered, counting this delivery: `1` on the first). `expiryAt` and `expiryTtlSeconds` are the message's expiry, not the lock's; items from a dead-letter queue also carry `originalExpiryTtlSeconds`. See [Message Expiry](#message-expiry).
 
 **Response — `204 No Content`** — queue is empty, or every item reached had expired.
 
@@ -449,7 +463,7 @@ nack, lock expiry, dead-letter, topic fan-out and scheduled delivery. They are a
 delivered even when the payload comes back as a claim token.
 
 ```json
-{ "items": [{ "item": { "task": "send_email" }, "applicationProperties": { "tenant": "acme" } }] }
+{ "items": [{ "payload": "{\"task\":\"send_email\"}", "applicationProperties": { "tenant": "acme" } }] }
 ```
 
 | Rule | Limit |
@@ -463,14 +477,14 @@ A request that breaks a rule gets `400` (gRPC `INVALID_ARGUMENT`). Keys follow h
 can be delivered by `dequeue-stream`.
 
 Deduplication looks only at `idempotencyKey`. A retry with the same key is skipped even if its properties differ,
-just as it is when its `item` differs: the first item's properties are the ones kept.
+just as it is when its payload differs: the first item's properties are the ones kept.
 
 **Where they appear**
 
 - `enqueue`, `publish`, `dequeue` (both modes) and the HTTP sink's POST body: `applicationProperties` on each item,
   left out when there are none.
 - gRPC: `application_properties` on `EnqueueItem`, `ConsumeDelivered` and `SessionDelivered`. `DequeueSuccess`
-  and `DequeueLockedSuccess` carry a repeated `ApplicationProperties` in step with `item_json`, empty for an item
+  and `DequeueLockedSuccess` carry a repeated `ApplicationProperties` in step with the repeated `ItemPayload`, empty for an item
   without any.
 - `enqueue-stream` and `dequeue-stream`: one `app-property-{key}` header per property, its value percent-encoded
   as UTF-8 (`héllo ✓` is `h%C3%A9llo%20%E2%9C%93`). A value that isn't percent-encoded is refused with `400`,
@@ -536,7 +550,7 @@ gRPC has `rpc CancelScheduled(CancelScheduledRequest { queue_id, schedule_id })`
 ```bash
 curl -X POST http://localhost:8002/queue/my-queue/enqueue \
   -H "Content-Type: application/json" \
-  -d '{"items": [{"item": {"task": "remind"}, "deliverAt": "2026-11-10T09:00:00Z"}]}'
+  -d '{"items": [{"payload": "{\"task\":\"remind\"}", "deliverAt": "2026-11-10T09:00:00Z"}]}'
 # {"success":true,"message":"Scheduled 1 items to queue my-queue","itemsEnqueued":0,"itemsDeduplicated":0,"itemsScheduled":1,"scheduleIds":["1794301200.0.k3Jq9xZ2LmA"]}
 
 curl -X DELETE http://localhost:8002/queue/my-queue/scheduled/1794301200.0.k3Jq9xZ2LmA
@@ -551,7 +565,7 @@ See [design/scheduled-delivery.md](design/scheduled-delivery.md) for how it work
 A managed consume loop for a plain queue, gRPC only: `rpc Consume(stream ConsumeRequest) returns (stream ConsumeResponse)`. Instead of polling `DequeueLocked`, the client opens one stream and the server pushes locked items to it.
 
 1. The client sends `Start { queue_id, prefetch_count, lock_ttl_seconds, allow_competing_consumers, lock_renewal, max_renewal_seconds }` first. `prefetch_count` (1-1000, default 1) is how many delivered-but-unsettled items the stream holds; `lock_ttl_seconds` is 1-300, default 30. `lock_renewal` and `max_renewal_seconds` choose which locks are renewed (see **Locks**).
-2. The server sends a `Delivered { lock_id, item_json, priority, lock_expires_at, delivery_count, expiry_at, expiry_ttl_seconds, original_expiry_ttl_seconds }` frame per item. `delivery_count` counts this delivery: 1 is the first, 2 the first redelivery after a nack or a lapsed lock. The last three are optional; see [Message Expiry](#message-expiry).
+2. The server sends a `Delivered { lock_id, payload | payload_raw, content_type, priority, lock_expires_at, delivery_count, expiry_at, expiry_ttl_seconds, original_expiry_ttl_seconds }` frame per item. `delivery_count` counts this delivery: 1 is the first, 2 the first redelivery after a nack or a lapsed lock. The last three are optional; see [Message Expiry](#message-expiry).
 3. The client settles each item with an `Ack`, `Nack` or `DeadLetter` frame carrying its `lock_id`. When settles bring the window down to half, the server dequeues more.
 
 **Locks.** The server renews locks shortly before they expire, `min(half the remaining time, 10s)` before, as Azure Service Bus's processor does, for as long as the stream is open, so the client never calls Extend Lock. Which locks it renews depends on `lock_renewal`:
@@ -624,12 +638,12 @@ Practical implications:
 - **Idempotency matters.** Any non-`200`/non-`202` response (including a slow response that outlives the lock TTL) results in redelivery — design your endpoint to handle receiving the same item more than once. This is about *redelivery* of an item already on the queue; if you want the *queue itself* to stop a duplicate submission from landing in the first place, see `idempotencyKey` under [Enqueue](#enqueue) instead — the two are complementary, not alternatives.
 - **`202` puts you in control of the ack, but also the risk.** If your endpoint accepts the delivery (`202`) but then crashes before acknowledging, the item redelivers once the lock expires — same as a hard failure. Use `202` when your processing is genuinely async and outlives the lock TTL; use `200` when processing completes synchronously within the request.
 - **No sink-side retries or backoff on failure.** A failing endpoint doesn't get hammered with retries — the next attempt only happens on the item's normal lock-expiry/redelivery cycle, which naturally throttles retry pressure.
-- **Delivered payload shape** — the POST body is a JSON array, one entry per dequeued item: `{"item": ..., "priority": 0, "lockId": "...", "lockExpiresAt": 1780000123.45, "expiryAt": 1811536000, "expiryTtlSeconds": 31536000, "originalExpiryTtlSeconds": null}` (see [Message Expiry](#message-expiry)). That's everything your endpoint needs to call `acknowledge`/`extend-lock`/`deadletter` on a `202` response.
+- **Delivered payload shape** — the POST body is a JSON array, one entry per dequeued item: `{"payload": "...", "contentType": "application/json", "priority": 0, "lockId": "...", "lockExpiresAt": 1780000123.45, "expiryAt": 1811536000, "expiryTtlSeconds": 31536000, "originalExpiryTtlSeconds": null}` (see [Message Expiry](#message-expiry)). A payload sent as bytes arrives as `payloadBase64` instead of `payload`. That's everything your endpoint needs to call `acknowledge`/`extend-lock`/`deadletter` on a `202` response.
 
 ### Delivering large objects
 
 The sink follows the same delivery rule as `dequeue`: a payload over `DAPRMQ_INLINE_DELIVERY_MAX_BYTES`
-arrives without `item`, carrying `objectClaimToken`, `payloadSize` and `contentType`
+arrives with neither payload field, carrying `objectClaimToken`, `payloadSize` and `contentType`
 (see [Large Payloads](#large-payloads)). Your endpoint fetches it itself:
 
 ```bash
@@ -660,7 +674,7 @@ Content-Type: application/json
 ```
 
 ```json
-{ "items": [{ "item": { "task": "send_email" }, "priority": 0, "idempotencyKey": "order-42-confirmation", "expiryTtlSeconds": 3600 }] }
+{ "items": [{ "payload": "{\"task\":\"send_email\"}", "priority": 0, "idempotencyKey": "order-42-confirmation", "expiryTtlSeconds": 3600 }] }
 ```
 
 `expiryTtlSeconds` is optional, as on [Enqueue](#enqueue). The expiry is stamped once at publish, so every subscriber's copy expires at the same moment however late it's relayed.
@@ -688,8 +702,8 @@ POST /topic/{topicId}/publish-stream
 Publishes one item whose payload is the raw request body, of any content type, up to
 `DAPRMQ_OBJECT_MAX_BYTES` (default 1 GiB): [`enqueue-stream`](#stream-a-payload-in-or-out) for a
 topic. It takes the same headers except `session-id` (topics have no sessions; sending it is `400`),
-and the same `413` and `507` rules. The payload is stored once and shared by every subscriber's copy,
-as on [Publish](#publish), and JSON small enough to stay inline stays inline. The response is
+and the same `413` and `507` rules. A body small enough to stay inline is stored inline as bytes and copied
+to each subscriber, as a normal publish is; a larger one is stored once and shared by every subscriber's copy. The response is
 Publish's: `202` with `publishId` and `sequence`, or with `scheduleIds` for a future `deliver-at`.
 Subscribers read it like any large item: `dequeue-stream` returns the bytes, buffered calls inline them
 or return a claim token.

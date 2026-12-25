@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMessages, type ItemRef } from '../../api/hooks'
-import { formatBytes, formatCount, formatExpiresIn } from '../../util/format'
+import { formatBytes, formatCount, formatExpiresIn, preview } from '../../util/format'
 import { QueryState, ui } from '../../components/ui'
 import { MessageDrawer } from '../../components/MessageDrawer'
 
@@ -59,7 +59,7 @@ export function MessagesTab({ queueId, maxDeliveryCount }: { queueId: string; ma
                   <td className={ui.num}>{m.priority}</td>
                   <td className={ui.num}>{m.deliveryCount}{m.deliveryCount > 0 ? ` / ${maxDeliveryCount}` : ''}</td>
                   <td>{expiresIn}</td>
-                  <td className={ui.preview}>{m.isBlobReference ? '📦 blob reference' : m.text}</td>
+                  <td className={ui.preview}>{preview(m)}</td>
                   <td className={ui.num}>{formatBytes(m.isBlobReference && m.blobSize != null ? m.blobSize : m.sizeBytes)}</td>
                 </tr>
                 )

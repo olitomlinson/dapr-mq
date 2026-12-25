@@ -28,7 +28,7 @@ if status == 204 or not isinstance(res, dict) or not res.get("items"):
     sys.exit(0)
 
 item = res["items"][0]
-n, lock = item["item"]["n"], item["lockId"]
+n, lock = json.loads(item["payload"])["n"], item["lockId"]
 log(f"START n={n} lock={lock}")
 
 done = threading.Event()

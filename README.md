@@ -30,21 +30,20 @@ This is as simple as it gets. Use `enqueue` to add a message to the Queue. Use `
 # Enqueue a message to the queue with priority 1
 curl -X POST http://localhost:8002/queue/my-queue/enqueue \
   -H "Content-Type: application/json" \
-  -d '{ "items": [{ "item": { "task": "first" }, "priority": 1 }] }'
+  -d '{ "items": [{ "payload": "{\"task\":\"first\"}", "priority": 1 }] }'
 
 # Enqueue a message to the same queue, with priority 0
 curl -X POST http://localhost:8002/queue/my-queue/enqueue \
   -H "Content-Type: application/json" \
-  -d '{ "items": [{ "item": { "task": "second"}, "priority": 0 }] }'
+  -d '{ "items": [{ "payload": "{\"task\":\"second\"}", "priority": 0 }] }'
 
 # Dequeue a message...
 curl -X POST "http://localhost:8002/queue/my-queue/dequeue"
 # {
 #  "items": [
 #    {
-#      "item": {
-#        "task": "second"
-#      },
+#      "payload": "{\"task\":\"second\"}",
+#      "contentType": "application/json",
 #      "priority": 0
 #    }
 #  ]
@@ -55,9 +54,8 @@ curl -X POST "http://localhost:8002/queue/my-queue/dequeue"
 # {
 #  "items": [
 #    {
-#      "item": {
-#        "task": "first"
-#      },
+#      "payload": "{\"task\":\"first\"}",
+#      "contentType": "application/json",
 #      "priority": 1
 #    }
 #  ]

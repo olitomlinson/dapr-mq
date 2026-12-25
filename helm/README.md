@@ -305,7 +305,7 @@ kubectl port-forward -n <namespace> deployment/<release-name>-gateway 8080:8080
 # Test enqueue operation - note "items" is a plural array, even for a single item
 curl -X POST http://localhost:8080/queue/my-queue/enqueue \
   -H "Content-Type: application/json" \
-  -d '{"items":[{"item":{"message":"hello"},"priority":1}]}'
+  -d '{"items":[{"payload":"{\"message\":\"hello\"}","priority":1}]}'
 
 # Test dequeue operation
 curl -X POST http://localhost:8080/queue/my-queue/dequeue
@@ -317,7 +317,7 @@ curl -X POST http://localhost:8080/queue/my-queue/dequeue
 kubectl port-forward -n <namespace> deployment/<release-name>-gateway 8081:8081
 
 # Test with grpcurl
-grpcurl -plaintext -d '{"queue_id":"my-queue","item_json":"{\"message\":\"hello\"}","priority":1}' \
+grpcurl -plaintext -d '{"queue_id":"my-queue","items":[{"payload":"{\"message\":\"hello\"}","priority":1}]}' \
   localhost:8081 daprmq.DaprMQ/Enqueue
 ```
 

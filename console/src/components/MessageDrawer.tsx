@@ -13,7 +13,7 @@ export function MessageDrawer({ item, maxDeliveryCount, onClose }: { item: ItemR
   const full = useItem(item)
   const [loadPayload, setLoadPayload] = useState(false)
   const payload = usePayload(item, loadPayload)
-  const [view, setView] = useState<View>('json')
+  const [picked, setView] = useState<View | null>(null)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
@@ -23,8 +23,9 @@ export function MessageDrawer({ item, maxDeliveryCount, onClose }: { item: ItemR
 
   const data = full.data
   const gone = full.error instanceof ApiError && (full.error.status === 410 || full.error.status === 404)
-  const bytes = payload.data ? base64ToBytes(payload.data.contentBase64) : data ? utf8(data.text) : null
-  const text = payload.data ? new TextDecoder().decode(bytes!) : data?.text ?? ''
+  const bytes = payload.data ? base64ToBytes(payload.data.contentBase64) : data ? inlineBytes(data) : null
+  const text = payload.data || data?.textIsBase64 ? new TextDecoder().decode(bytes!) : data?.text ?? ''
+  const view = picked ?? (data?.textIsBase64 ? 'hex' : 'json')
   const shown = view === 'hex' && bytes ? hexDump(bytes) : view === 'json' ? prettyJson(text) ?? text : text
 
   return (
@@ -47,6 +48,7 @@ export function MessageDrawer({ item, maxDeliveryCount, onClose }: { item: ItemR
               {'location' in data && (<><dt>Location</dt><dd>{(data as Message).location}</dd></>)}
               {'lockId' in data && <LockInfo lock={data as Lock} />}
               <ExpiryInfo item={data} />
+              <dt>Content type</dt><dd>{data.contentType}</dd>
               <dt>Size</dt><dd>{formatBytes(data.sizeBytes)}{data.textTruncated ? ' (showing the first 1 MB)' : ''}</dd>
             </dl>
             {data.isBlobReference && !payload.data && (
@@ -73,6 +75,11 @@ export function MessageDrawer({ item, maxDeliveryCount, onClose }: { item: ItemR
       </aside>
     </>
   )
+}
+
+/** A payload sent as bytes arrives as base64, cut to whole groups of four if the preview was truncated. */
+function inlineBytes(item: Message | Lock): Uint8Array {
+  return item.textIsBase64 ? base64ToBytes(item.text.slice(0, item.text.length - (item.text.length % 4))) : utf8(item.text)
 }
 
 function ExpiryInfo({ item }: { item: Message | Lock }) {

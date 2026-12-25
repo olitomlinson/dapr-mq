@@ -56,7 +56,7 @@ class TestEnqueue:
 class TestDequeueLocked:
     async def test_sends_headers_and_maps_items(self) -> None:
         client, transport = make_client(
-            200, {"items": [{"item": {"task": "x"}, "priority": 0, "lockId": "L1", "lockExpiresAt": 123.0}], "locked": False}
+            200, {"items": [{"payload": '{"task":"x"}', "priority": 0, "lockId": "L1", "lockExpiresAt": 123.0}], "locked": False}
         )
 
         result = await client.dequeue_locked("q", count=5, lock_ttl_seconds=60, lease_id="lease-1")
@@ -64,6 +64,7 @@ class TestDequeueLocked:
         assert result is not None
         assert len(result.items) == 1
         assert result.items[0].lock_id == "L1"
+        assert result.items[0].decode_json() == {"task": "x"}
         assert transport.last_request.headers["require-ack"] == "true"
         assert transport.last_request.headers["count"] == "5"
         assert transport.last_request.headers["ttl-seconds"] == "60"
