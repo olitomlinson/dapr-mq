@@ -267,7 +267,12 @@ public class DaprTestEnvironment : IAsyncLifetime
         }
 
         // Initialize HTTP clients
-        ApiClient = new HttpClient { BaseAddress = new Uri(ApiServerUrl), Timeout = TimeSpan.FromMinutes(5) };
+        // Bounded so a test firing thousands of parallel requests queues them on a pool instead of
+        // opening a connection each: 10,000 connections exhausted the host and hung later tests.
+        ApiClient = new HttpClient(new SocketsHttpHandler { MaxConnectionsPerServer = 256 })
+        {
+            BaseAddress = new Uri(ApiServerUrl), Timeout = TimeSpan.FromMinutes(5)
+        };
         DaprSidecarClient = new HttpClient { BaseAddress = new Uri(DaprHttpEndpoint) };
     }
 
