@@ -53,6 +53,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -146,7 +147,15 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
                     : retry.autoIdempotencyKeys() ? UUID.randomUUID().toString().replace("-", "") : null;
             keys.add(key);
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("item", i.item());
+            if (i.text() != null) {
+                m.put("payload", i.text());
+            }
+            if (i.bytes() != null) {
+                m.put("payloadBase64", Base64.getEncoder().encodeToString(i.bytes()));
+            }
+            if (i.contentType() != null) {
+                m.put("contentType", i.contentType());
+            }
             m.put("priority", i.priority());
             m.put("idempotencyKey", key);
             m.put("sessionId", i.sessionId());
@@ -414,7 +423,8 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
                     i.hasNonNull("originalExpiryTtlSeconds") ? i.get("originalExpiryTtlSeconds").asInt() : null);
             String token = Json.textOrNull(i, "objectClaimToken");
             items.add(new DequeueLockedItem(
-                    i.hasNonNull("item") ? i.get("item") : null,
+                    Json.textOrNull(i, "payload"),
+                    i.hasNonNull("payloadBase64") ? Base64.getDecoder().decode(i.get("payloadBase64").asText()) : null,
                     i.path("priority").asInt(), i.path("lockId").asText(), i.path("lockExpiresAt").asDouble(), expiry,
                     token == null || token.isEmpty() ? null : token,
                     i.hasNonNull("payloadSize") ? i.get("payloadSize").asLong() : null,

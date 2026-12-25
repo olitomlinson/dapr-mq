@@ -51,7 +51,7 @@ class ScheduledDeliveryIT {
     void sd01_scheduledItemIsDeliveredOnlyAfterItIsDue() throws InterruptedException {
         String queueId = newQueueId();
 
-        EnqueueResult result = client.enqueue(queueId, List.of(new EnqueueItem(Map.of("seq", 1)).withDeliverAt(Instant.now().plusSeconds(3))));
+        EnqueueResult result = client.enqueue(queueId, List.of(EnqueueItem.json(Map.of("seq", 1)).withDeliverAt(Instant.now().plusSeconds(3))));
 
         assertEquals(1, result.scheduleIds().size());
         assertNull(client.dequeueLocked(queueId));
@@ -69,7 +69,7 @@ class ScheduledDeliveryIT {
     @Test
     void sd02_cancelledItemIsNeverDeliveredAndASecondCancelIsNotFound() throws InterruptedException {
         String queueId = newQueueId();
-        EnqueueResult result = client.enqueue(queueId, List.of(new EnqueueItem(Map.of("seq", 1)).withDeliverAt(Instant.now().plusSeconds(2))));
+        EnqueueResult result = client.enqueue(queueId, List.of(EnqueueItem.json(Map.of("seq", 1)).withDeliverAt(Instant.now().plusSeconds(2))));
         String scheduleId = result.scheduleIds().get(0);
 
         client.cancelScheduled(queueId, scheduleId);

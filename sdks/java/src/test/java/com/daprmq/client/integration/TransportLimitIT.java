@@ -53,11 +53,11 @@ class TransportLimitIT {
     @Test
     void consume_deliversAnItemAtTheDeliveryCap() throws Exception {
         String queueId = "java-it-" + UUID.randomUUID().toString().replace("-", "");
-        assertTrue(client.enqueue(queueId, List.of(new EnqueueItem(Map.of("data", "a".repeat(DATA_LENGTH))))).success());
+        assertTrue(client.enqueue(queueId, List.of(EnqueueItem.json(Map.of("data", "a".repeat(DATA_LENGTH))))).success());
 
         CompletableFuture<Integer> received = new CompletableFuture<>();
         try (QueueConsumer consumer = new QueueConsumer(client, queueId, new QueueConsumerOptions(),
-                ctx -> received.complete(ctx.item().path("data").asText().length()))) {
+                ctx -> received.complete(ctx.json().path("data").asText().length()))) {
             consumer.start();
             assertEquals(DATA_LENGTH, received.get(30, TimeUnit.SECONDS));
         }

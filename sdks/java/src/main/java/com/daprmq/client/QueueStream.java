@@ -212,12 +212,15 @@ public final class QueueStream implements Iterable<QueueDelivery>, AutoCloseable
                     case DELIVERED -> {
                         ConsumeDelivered delivered = response.getDelivered();
                         String lockId = delivered.getLockId();
-                        String itemJson = delivered.getItemJson();
                         String token = delivered.getObjectClaimToken().isEmpty() ? null : delivered.getObjectClaimToken();
-                        JsonNode item = token == null ? Json.tryParse(itemJson) : null;
+                        String text = delivered.getBodyCase() == ConsumeDelivered.BodyCase.PAYLOAD ? delivered.getPayload() : null;
+                        byte[] bytes = delivered.getBodyCase() == ConsumeDelivered.BodyCase.PAYLOAD_RAW ? delivered.getPayloadRaw().toByteArray() : null;
+                        String contentType = delivered.getContentType();
+                        byte[] inline = text != null ? text.getBytes(java.nio.charset.StandardCharsets.UTF_8) : bytes != null ? bytes : new byte[0];
                         nextItem = new QueueDelivery(
                                 lockId,
-                                item,
+                                text,
+                                bytes,
                                 delivered.getPriority(),
                                 delivered.getLockExpiresAt(),
                                 delivered.getDeliveryCount(),
@@ -230,8 +233,8 @@ public final class QueueStream implements Iterable<QueueDelivery>, AutoCloseable
                                         delivered.hasOriginalExpiryTtlSeconds() ? delivered.getOriginalExpiryTtlSeconds() : null),
                                 token,
                                 token == null ? null : delivered.getPayloadSize(),
-                                delivered.getContentType().isEmpty() ? null : delivered.getContentType(),
-                                token == null ? () -> PayloadStream.fromJson(itemJson) : () -> openObject.apply(token),
+                                contentType,
+                                token == null ? () -> PayloadStream.inline(inline, contentType) : () -> openObject.apply(token),
                                 delivered.getApplicationPropertiesMap());
                         fetched = true;
                         return;

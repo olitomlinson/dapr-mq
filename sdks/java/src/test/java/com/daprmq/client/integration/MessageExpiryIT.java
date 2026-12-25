@@ -59,7 +59,7 @@ class MessageExpiryIT {
     @Test
     void e01ExpiredItemIsNotDelivered() throws InterruptedException {
         String queueId = newQueueId();
-        client.enqueue(queueId, List.of(new EnqueueItem(Map.of("seq", 1)).withExpiryTtlSeconds(1)));
+        client.enqueue(queueId, List.of(EnqueueItem.json(Map.of("seq", 1)).withExpiryTtlSeconds(1)));
 
         Thread.sleep(2500);
 
@@ -71,8 +71,8 @@ class MessageExpiryIT {
         String queueId = newQueueId();
         double before = System.currentTimeMillis() / 1000.0;
         client.enqueue(queueId, List.of(
-                new EnqueueItem(Map.of("seq", 1)).withExpiryTtlSeconds(3600),
-                new EnqueueItem(Map.of("seq", 2)).withExpiryTtlSeconds(7200)));
+                EnqueueItem.json(Map.of("seq", 1)).withExpiryTtlSeconds(3600),
+                EnqueueItem.json(Map.of("seq", 2)).withExpiryTtlSeconds(7200)));
 
         DequeueLockedItem locked = client.dequeueLocked(queueId).items().get(0);
         assertEquals(3600, locked.expiry().expiryTtlSeconds());
@@ -91,7 +91,7 @@ class MessageExpiryIT {
     @Test
     void e03DeadLetteredItemCarriesTheOriginalTimeToLive() {
         String queueId = newQueueId();
-        client.enqueue(queueId, List.of(new EnqueueItem(Map.of("seq", 1)).withExpiryTtlSeconds(3600)));
+        client.enqueue(queueId, List.of(EnqueueItem.json(Map.of("seq", 1)).withExpiryTtlSeconds(3600)));
         DequeueLockedItem locked = client.dequeueLocked(queueId).items().get(0);
         client.deadLetter(queueId, locked.lockId());
 

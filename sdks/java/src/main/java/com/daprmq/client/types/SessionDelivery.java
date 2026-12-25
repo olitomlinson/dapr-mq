@@ -1,6 +1,5 @@
 package com.daprmq.client.types;
 
-import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.function.Supplier;
 import java.util.Map;
@@ -17,13 +16,13 @@ import java.util.Map;
  * @param deadLetter Moves this item to the dead letter queue.
  * @param nack       Returns this item to the front of the session for redelivery.
  * @param expiry     The message's expiry.
- * @param objectClaimToken Set, with {@code item} null, when the payload is too large to deliver inline.
- * @param openPayload Opens the payload as a stream: fetched by its claim token, or the inline item's JSON.
+ * @param objectClaimToken Set, with {@code text} and {@code bytes} null, when the payload is too large to deliver inline.
+ * @param openPayload Opens the payload as a stream: fetched by its claim token, or the inline payload.
  */
 public record SessionDelivery(
         String sessionId,
         String lockId,
-        JsonNode item,
+        String text, byte[] bytes,
         int priority,
         double lockExpiresAt,
         Runnable ack,
@@ -34,21 +33,9 @@ public record SessionDelivery(
         Long payloadSize,
         String contentType,
         Supplier<PayloadStream> openPayload,
-        Map<String, String> applicationProperties) {
+        Map<String, String> applicationProperties) implements DeliveredPayload {
     public SessionDelivery {
         applicationProperties = applicationProperties == null ? Map.of() : Map.copyOf(applicationProperties);
-    }
-
-    public SessionDelivery(String sessionId, String lockId, JsonNode item, int priority, double lockExpiresAt,
-                           Runnable ack, Runnable deadLetter, Runnable nack, MessageExpiry expiry, String objectClaimToken,
-                           Long payloadSize, String contentType, Supplier<PayloadStream> openPayload) {
-        this(sessionId, lockId, item, priority, lockExpiresAt, ack, deadLetter, nack, expiry, objectClaimToken, payloadSize,
-                contentType, openPayload, null);
-    }
-
-    public SessionDelivery(String sessionId, String lockId, JsonNode item, int priority, double lockExpiresAt,
-                           Runnable ack, Runnable deadLetter, Runnable nack, MessageExpiry expiry) {
-        this(sessionId, lockId, item, priority, lockExpiresAt, ack, deadLetter, nack, expiry, null, null, null,
-                () -> PayloadStream.fromJson(item == null ? null : item.toString()));
+        contentType = contentType == null || contentType.isEmpty() ? "application/json" : contentType;
     }
 }

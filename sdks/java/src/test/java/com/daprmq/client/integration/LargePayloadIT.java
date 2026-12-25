@@ -144,14 +144,14 @@ class LargePayloadIT {
 
         DequeueLockedItem item = client.dequeueLocked(queueId).items().get(0);
 
-        assertEquals(1, item.item().path("n").asInt());
+        assertEquals(1, item.json().path("n").asInt());
         assertNull(item.objectClaimToken());
     }
 
     @Test
     void dequeueLocked_overTheDeliveryCap_returnsAClaimToken_andOpenObjectReadsIt() throws IOException {
         String queueId = newQueueId();
-        client.enqueue(queueId, List.of(new EnqueueItem(bigJson())));
+        client.enqueue(queueId, List.of(EnqueueItem.json(bigJson())));
 
         DequeueLockedItem item = client.dequeueLocked(queueId).items().get(0);
 
@@ -169,7 +169,7 @@ class LargePayloadIT {
     @Test
     void consume_largeItemCarriesAToken_andOpenPayloadReadsEither() throws IOException {
         String queueId = newQueueId();
-        client.enqueue(queueId, List.of(new EnqueueItem(bigJson()), new EnqueueItem(Map.of("n", 2))));
+        client.enqueue(queueId, List.of(EnqueueItem.json(bigJson()), EnqueueItem.json(Map.of("n", 2))));
 
         List<QueueDelivery> deliveries = new ArrayList<>();
         try (QueueStream stream = client.consume(queueId, new ConsumeOptions(2, Duration.ofSeconds(30), false, null))) {
@@ -191,7 +191,7 @@ class LargePayloadIT {
     @Test
     void consumeSession_largeItemCarriesAToken_andOpenPayloadReadsIt() throws IOException {
         String queueId = newQueueId();
-        client.enqueue(queueId, List.of(new EnqueueItem(bigJson(), 1, null, "s1")));
+        client.enqueue(queueId, List.of(EnqueueItem.json(bigJson(), 1, null, "s1")));
 
         try (SessionStream stream = client.consumeSession(queueId, new ConsumeSessionOptions("s1", 30, 1))) {
             SessionDelivery delivery = stream.iterator().next();
@@ -204,7 +204,7 @@ class LargePayloadIT {
     @Test
     void queueConsumer_handlerOpensALargePayload() throws Exception {
         String queueId = newQueueId();
-        client.enqueue(queueId, List.of(new EnqueueItem(bigJson())));
+        client.enqueue(queueId, List.of(EnqueueItem.json(bigJson())));
 
         CompletableFuture<Integer> received = new CompletableFuture<>();
         try (QueueConsumer consumer = new QueueConsumer(client, queueId, new QueueConsumerOptions(),

@@ -50,7 +50,7 @@ class DaprMQClientTest {
     void enqueueMapsASuccessfulResponse() {
         server.respondWith(200, "{\"success\":true,\"message\":\"Enqueued 1 items\",\"itemsEnqueued\":1,\"itemsDeduplicated\":0}");
 
-        EnqueueResult result = client.enqueue("my-queue", List.of(new EnqueueItem(Map.of("task", "send_email"), 0, null, "order-42")));
+        EnqueueResult result = client.enqueue("my-queue", List.of(EnqueueItem.json(Map.of("task", "send_email"), 0, null, "order-42")));
 
         assertTrue(result.success());
         assertEquals(1, result.itemsEnqueued());
@@ -64,7 +64,7 @@ class DaprMQClientTest {
     void enqueueSendsExpiryTtlSecondsOnlyWhenSet() {
         server.respondWith(200, "{\"success\":true,\"message\":\"ok\",\"itemsEnqueued\":2,\"itemsDeduplicated\":0}");
 
-        client.enqueue("q", List.of(new EnqueueItem(1).withExpiryTtlSeconds(3600), new EnqueueItem(2)));
+        client.enqueue("q", List.of(EnqueueItem.json(1).withExpiryTtlSeconds(3600), EnqueueItem.json(2)));
 
         String body = server.lastRequest().body();
         assertTrue(body.contains("\"expiryTtlSeconds\":3600"), body);
@@ -74,8 +74,8 @@ class DaprMQClientTest {
     @Test
     void dequeueLockedMapsEachItemsExpiry() {
         server.respondWith(200, "{\"items\":["
-                + "{\"item\":1,\"priority\":1,\"lockId\":\"L1\",\"lockExpiresAt\":1.0,\"expiryAt\":1800003600.0,\"expiryTtlSeconds\":3600,\"originalExpiryTtlSeconds\":600},"
-                + "{\"item\":2,\"priority\":1,\"lockId\":\"L2\",\"lockExpiresAt\":1.0}],\"locked\":false}");
+                + "{\"payload\":\"1\",\"priority\":1,\"lockId\":\"L1\",\"lockExpiresAt\":1.0,\"expiryAt\":1800003600.0,\"expiryTtlSeconds\":3600,\"originalExpiryTtlSeconds\":600},"
+                + "{\"payload\":\"2\",\"priority\":1,\"lockId\":\"L2\",\"lockExpiresAt\":1.0}],\"locked\":false}");
 
         DequeueLockedResult result = client.dequeueLocked("q", 2, 30, null);
 
@@ -87,7 +87,7 @@ class DaprMQClientTest {
     void enqueueSendsDeliverAtAsUtcIso8601OnlyWhenSet() {
         server.respondWith(200, "{\"success\":true,\"message\":\"ok\",\"itemsEnqueued\":0,\"itemsScheduled\":2,\"scheduleIds\":[\"a\",\"b\"]}");
 
-        client.enqueue("q", List.of(new EnqueueItem(1).withDeliverAt(java.time.Instant.parse("2026-11-09T10:05:00Z")), new EnqueueItem(2)));
+        client.enqueue("q", List.of(EnqueueItem.json(1).withDeliverAt(java.time.Instant.parse("2026-11-09T10:05:00Z")), EnqueueItem.json(2)));
 
         String body = server.lastRequest().body();
         assertTrue(body.contains("\"deliverAt\":\"2026-11-09T10:05:00Z\""), body);
@@ -98,18 +98,18 @@ class DaprMQClientTest {
     void withDeliverAtAndWithExpiryTtlSecondsKeepEachOther() {
         java.time.Instant due = java.time.Instant.parse("2026-11-09T10:05:00Z");
 
-        EnqueueItem item = new EnqueueItem(1).withDeliverAt(due).withExpiryTtlSeconds(3600);
+        EnqueueItem item = EnqueueItem.json(1).withDeliverAt(due).withExpiryTtlSeconds(3600);
 
         assertEquals(due, item.deliverAt());
         assertEquals(3600, item.expiryTtlSeconds());
-        assertEquals(due, new EnqueueItem(1).withExpiryTtlSeconds(60).withDeliverAt(due).deliverAt());
+        assertEquals(due, EnqueueItem.json(1).withExpiryTtlSeconds(60).withDeliverAt(due).deliverAt());
     }
 
     @Test
     void enqueueMapsScheduleIds() {
         server.respondWith(200, "{\"success\":true,\"message\":\"ok\",\"itemsEnqueued\":0,\"itemsScheduled\":2,\"scheduleIds\":[\"a\",\"b\"]}");
 
-        EnqueueResult result = client.enqueue("q", List.of(new EnqueueItem(1).withDeliverAt(java.time.Instant.now()), new EnqueueItem(2)));
+        EnqueueResult result = client.enqueue("q", List.of(EnqueueItem.json(1).withDeliverAt(java.time.Instant.now()), EnqueueItem.json(2)));
 
         assertEquals(2, result.itemsScheduled());
         assertEquals(List.of("a", "b"), result.scheduleIds());
@@ -119,7 +119,7 @@ class DaprMQClientTest {
     void anImmediateEnqueueHasNoScheduleIds() {
         server.respondWith(200, "{\"success\":true,\"message\":\"ok\",\"itemsEnqueued\":1,\"itemsDeduplicated\":0}");
 
-        EnqueueResult result = client.enqueue("q", List.of(new EnqueueItem(1)));
+        EnqueueResult result = client.enqueue("q", List.of(EnqueueItem.json(1)));
 
         assertEquals(0, result.itemsScheduled());
         assertNull(result.scheduleIds());
@@ -139,7 +139,7 @@ class DaprMQClientTest {
     void enqueueThrowsPayloadTooLargeWithTheServersAdviceOn413() {
         server.respondWith(413, "{\"message\":\"raise dapr.maxBodySize\",\"success\":false,\"errorCode\":\"PAYLOAD_TOO_LARGE\"}");
 
-        var ex = assertThrows(com.daprmq.client.errors.PayloadTooLargeException.class, () -> client.enqueue("q", List.of(new EnqueueItem(1))));
+        var ex = assertThrows(com.daprmq.client.errors.PayloadTooLargeException.class, () -> client.enqueue("q", List.of(EnqueueItem.json(1))));
         assertEquals("raise dapr.maxBodySize", ex.getMessage());
     }
 
@@ -161,12 +161,12 @@ class DaprMQClientTest {
     void enqueueThrowsValidationExceptionOn400() {
         server.respondWith(400, "{\"message\":\"bad item\",\"success\":false}");
 
-        assertThrows(ValidationException.class, () -> client.enqueue("q", List.of(new EnqueueItem(Map.of()))));
+        assertThrows(ValidationException.class, () -> client.enqueue("q", List.of(EnqueueItem.json(Map.of()))));
     }
 
     @Test
     void dequeueLockedSendsHeadersAndMapsItems() {
-        server.respondWith(200, "{\"items\":[{\"item\":{\"task\":\"x\"},\"priority\":0,\"lockId\":\"L1\",\"lockExpiresAt\":123.0}],\"locked\":false}");
+        server.respondWith(200, "{\"items\":[{\"payload\":\"{\\\"task\\\":\\\"x\\\"}\",\"priority\":0,\"lockId\":\"L1\",\"lockExpiresAt\":123.0}],\"locked\":false}");
 
         DequeueLockedResult result = client.dequeueLocked("q", 5, 60, "lease-1");
 
@@ -368,7 +368,7 @@ class DaprMQClientTest {
     void enqueueSendsApplicationPropertiesOnlyWhenSet() {
         server.respondWith(200, "{\"success\":true,\"message\":\"ok\",\"itemsEnqueued\":2,\"itemsDeduplicated\":0}");
 
-        client.enqueue("q", List.of(new EnqueueItem(1).withApplicationProperties(Map.of("tenant", "acme")), new EnqueueItem(2)));
+        client.enqueue("q", List.of(EnqueueItem.json(1).withApplicationProperties(Map.of("tenant", "acme")), EnqueueItem.json(2)));
 
         String body = server.lastRequest().body();
         assertTrue(body.contains("\"applicationProperties\":{\"tenant\":\"acme\"}"), body);
@@ -378,8 +378,8 @@ class DaprMQClientTest {
     @Test
     void dequeueLockedMapsEachItemsApplicationProperties() {
         server.respondWith(200, "{\"items\":["
-                + "{\"item\":1,\"priority\":1,\"lockId\":\"L1\",\"lockExpiresAt\":1.0,\"applicationProperties\":{\"tenant\":\"acme\"}},"
-                + "{\"item\":2,\"priority\":1,\"lockId\":\"L2\",\"lockExpiresAt\":1.0}],\"locked\":false}");
+                + "{\"payload\":\"1\",\"priority\":1,\"lockId\":\"L1\",\"lockExpiresAt\":1.0,\"applicationProperties\":{\"tenant\":\"acme\"}},"
+                + "{\"payload\":\"2\",\"priority\":1,\"lockId\":\"L2\",\"lockExpiresAt\":1.0}],\"locked\":false}");
 
         DequeueLockedResult result = client.dequeueLocked("q", 2, 30, null);
 
@@ -389,7 +389,7 @@ class DaprMQClientTest {
 
     @Test
     void dequeueLockedMapsEachItemsDeliveryCount() {
-        server.respondWith(200, "{\"items\":[{\"item\":1,\"priority\":1,\"lockId\":\"L1\",\"lockExpiresAt\":1.0,\"deliveryCount\":3}],\"locked\":false}");
+        server.respondWith(200, "{\"items\":[{\"payload\":\"1\",\"priority\":1,\"lockId\":\"L1\",\"lockExpiresAt\":1.0,\"deliveryCount\":3}],\"locked\":false}");
 
         assertEquals(3, client.dequeueLocked("q", 1, 30, null).items().get(0).deliveryCount());
     }

@@ -37,7 +37,7 @@ class SessionStreamTest {
 
     private static ConsumeSessionResponse delivered(String lockId) {
         return ConsumeSessionResponse.newBuilder()
-                .setDelivered(SessionDelivered.newBuilder().setLockId(lockId).setItemJson("{}").setPriority(0).setLockExpiresAt(1).build())
+                .setDelivered(SessionDelivered.newBuilder().setLockId(lockId).setPayload("{}").setPriority(0).setLockExpiresAt(1).build())
                 .build();
     }
 
@@ -80,7 +80,7 @@ class SessionStreamTest {
         responseObserver.onNext(ConsumeSessionResponse.newBuilder()
                 .setDelivered(SessionDelivered.newBuilder()
                         .setLockId("L1")
-                        .setItemJson("{\"task\":\"x\"}")
+                        .setPayload("{\"task\":\"x\"}")
                         .setPriority(0)
                         .setLockExpiresAt(123.0)
                         .build())
@@ -92,7 +92,7 @@ class SessionStreamTest {
         SessionDelivery delivery = it.next();
         assertEquals("s1", delivery.sessionId());
         assertEquals("L1", delivery.lockId());
-        assertEquals("x", delivery.item().get("task").asText());
+        assertEquals("x", delivery.json().get("task").asText());
 
         delivery.ack().run();
         assertEquals("L1", requestObserver.sent.get(1).getAck().getLockId());
@@ -104,7 +104,7 @@ class SessionStreamTest {
     void deliveriesCarryTheirExpiry() {
         SessionStream stream = newStream(ConsumeSessionOptions.defaults());
         responseObserver.onNext(ConsumeSessionResponse.newBuilder()
-                .setDelivered(SessionDelivered.newBuilder().setLockId("L1").setItemJson("{}").setPriority(0).setLockExpiresAt(1)
+                .setDelivered(SessionDelivered.newBuilder().setLockId("L1").setPayload("{}").setPriority(0).setLockExpiresAt(1)
                         .setExpiryAt(1800003600.0).setExpiryTtlSeconds(3600).setOriginalExpiryTtlSeconds(600).build())
                 .build());
         responseObserver.onNext(delivered("L2"));
@@ -120,7 +120,7 @@ class SessionStreamTest {
     void deadLetterWritesToTheStream() {
         SessionStream stream = newStream(ConsumeSessionOptions.defaults());
         responseObserver.onNext(ConsumeSessionResponse.newBuilder()
-                .setDelivered(SessionDelivered.newBuilder().setLockId("L2").setItemJson("{}").setPriority(1).setLockExpiresAt(1).build())
+                .setDelivered(SessionDelivered.newBuilder().setLockId("L2").setPayload("{}").setPriority(1).setLockExpiresAt(1).build())
                 .build());
         responseObserver.onCompleted();
 
@@ -134,7 +134,7 @@ class SessionStreamTest {
     void nackWritesToTheStream() {
         SessionStream stream = newStream(ConsumeSessionOptions.defaults());
         responseObserver.onNext(ConsumeSessionResponse.newBuilder()
-                .setDelivered(SessionDelivered.newBuilder().setLockId("L3").setItemJson("{}").setPriority(1).setLockExpiresAt(1).build())
+                .setDelivered(SessionDelivered.newBuilder().setLockId("L3").setPayload("{}").setPriority(1).setLockExpiresAt(1).build())
                 .build());
         responseObserver.onCompleted();
 
@@ -247,7 +247,7 @@ class SessionStreamTest {
     void deliveriesCarryTheirApplicationProperties() {
         SessionStream stream = newStream(ConsumeSessionOptions.defaults());
         responseObserver.onNext(ConsumeSessionResponse.newBuilder()
-                .setDelivered(SessionDelivered.newBuilder().setLockId("L1").setItemJson("{}").setPriority(0).setLockExpiresAt(1)
+                .setDelivered(SessionDelivered.newBuilder().setLockId("L1").setPayload("{}").setPriority(0).setLockExpiresAt(1)
                         .putApplicationProperties("tenant", "acme").build())
                 .build());
         responseObserver.onNext(delivered("L2"));

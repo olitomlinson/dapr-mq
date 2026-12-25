@@ -31,7 +31,7 @@ class SessionQueueConsumerTest {
     }
 
     private SessionStream streamDeliveringOneItem(FakeRequestObserver<ConsumeSessionRequest> requestObserver, String lockId) {
-        return streamDeliveringOneItem(requestObserver, SessionDelivered.newBuilder().setLockId(lockId).setItemJson("{}").setPriority(0).setLockExpiresAt(1).build());
+        return streamDeliveringOneItem(requestObserver, SessionDelivered.newBuilder().setLockId(lockId).setPayload("{}").setPriority(0).setLockExpiresAt(1).build());
     }
 
     private SessionStream streamDeliveringOneItem(FakeRequestObserver<ConsumeSessionRequest> requestObserver, SessionDelivered delivered) {
@@ -79,7 +79,7 @@ class SessionQueueConsumerTest {
     void passesTheMessagesExpiryToTheHandler() throws InterruptedException {
         FakeRequestObserver<ConsumeSessionRequest> requestObserver = new FakeRequestObserver<>();
         SessionStream stream = streamDeliveringOneItem(requestObserver, SessionDelivered.newBuilder()
-                .setLockId("L1").setItemJson("{}").setPriority(0).setLockExpiresAt(1)
+                .setLockId("L1").setPayload("{}").setPriority(0).setLockExpiresAt(1)
                 .setExpiryAt(1800003600.0).setExpiryTtlSeconds(3600).setOriginalExpiryTtlSeconds(600).build());
         List<SessionMessageContext> contexts = new CopyOnWriteArrayList<>();
         CountDownLatch handled = new CountDownLatch(1);
@@ -224,7 +224,7 @@ class SessionQueueConsumerTest {
         SessionStream stream = new SessionStream(factory, "q", ConsumeSessionOptions.defaults());
         for (String lockId : lockIds) {
             captured.get().onNext(ConsumeSessionResponse.newBuilder()
-                    .setDelivered(SessionDelivered.newBuilder().setLockId(lockId).setItemJson("{}").setPriority(0).setLockExpiresAt(1).build())
+                    .setDelivered(SessionDelivered.newBuilder().setLockId(lockId).setPayload("{}").setPriority(0).setLockExpiresAt(1).build())
                     .build());
         }
         return stream;

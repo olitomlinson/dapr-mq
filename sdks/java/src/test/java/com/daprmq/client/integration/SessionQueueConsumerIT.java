@@ -62,7 +62,7 @@ class SessionQueueConsumerIT {
         String sessionId = "drain-on-stop";
 
         try (DaprMQClient client = DaprMQClient.create(server.httpUrl(), server.grpcAddress())) {
-            client.enqueue(queueId, List.of(new EnqueueItem(Map.of("seq", 1), 1, null, sessionId)));
+            client.enqueue(queueId, List.of(EnqueueItem.json(Map.of("seq", 1), 1, null, sessionId)));
             CountDownLatch entered = new CountDownLatch(1);
             AtomicBoolean completed = new AtomicBoolean();
             AtomicBoolean interrupted = new AtomicBoolean();
@@ -103,7 +103,7 @@ class SessionQueueConsumerIT {
                     Map<String, Object> item = new LinkedHashMap<>();
                     item.put("sessionId", sessionId);
                     item.put("seq", seq);
-                    client.enqueue(queueId, List.of(new EnqueueItem(item, 1, null, sessionId)));
+                    client.enqueue(queueId, List.of(EnqueueItem.json(item, 1, null, sessionId)));
                 }
             }
 
@@ -126,7 +126,7 @@ class SessionQueueConsumerIT {
                     Thread.sleep(SLOW_HANDLER_MILLIS);
                 }
                 List<Integer> seen = observed.get(ctx.sessionId());
-                seen.add(ctx.item().path("seq").asInt());
+                seen.add(ctx.json().path("seq").asInt());
                 if (seen.size() == ITEMS_PER_SESSION) {
                     if ("fast".equals(ctx.sessionId())) {
                         fastCompletedMillis.set((System.nanoTime() - started) / 1_000_000);

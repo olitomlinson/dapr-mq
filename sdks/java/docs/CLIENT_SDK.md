@@ -78,27 +78,32 @@ waits only for the server instance itself.
 ```java
 import com.daprmq.client.types.EnqueueItem;
 
-client.enqueue("my-queue", List.of(new EnqueueItem(Map.of("task", "send_email"))));
+client.enqueue("my-queue", List.of(
+        EnqueueItem.json(Map.of("task", "send_email")),
+        EnqueueItem.text("Order 42 shipped", "text/plain").withPriority(0),
+        EnqueueItem.bytes(pngBytes, "image/png")));
 
 var result = client.dequeueLocked("my-queue", 1, 60, null);
 if (result != null) {
     for (var item : result.items()) {
-        // ... process item.item() (a Jackson JsonNode) ...
+        Task task = item.decodeJson(Task.class); // or item.text() / item.bytes(), as sent, with item.contentType()
         client.acknowledge("my-queue", item.lockId());
     }
 }
 ```
 
+An item's payload is `text` or `bytes`, exactly one, with a `contentType` (application/json when null). `EnqueueItem.json(value, ...)` serializes `value` with Jackson into `text`; `EnqueueItem.text(...)` and `EnqueueItem.bytes(...)` take the payload as is, and the `with...` methods set the other fields. Every delivered type implements `DeliveredPayload`: `text()` or `bytes()` in the form it was sent, `contentType()`, `payload()` for the bytes of either, and `decodeJson(type)` / `json()` to parse either.
+
 **Message expiry.** Every message expires. Give an item a time to live with `withExpiryTtlSeconds` (or the `expiryTtlSeconds` record component); left null, the server's default applies (one year unless configured). The server rejects values below its minimum (10 minutes by default) or over 10 years with a `ValidationException`. An item still waiting in the queue past its expiry is never delivered. One already locked can still be acked, nacked or dead-lettered. Delivered items (`DequeueLockedItem`, `QueueDelivery`, `SessionDelivery` and the consumer contexts) have an `expiry()` component, a `MessageExpiry(expiryAt, expiryTtlSeconds, originalExpiryTtlSeconds)` whose fields are null when absent. Items from a dead-letter queue get the dead-letter period (28 days by default) as their expiry and also carry `originalExpiryTtlSeconds`, the producer's time to live.
 
 ```java
-client.enqueue("quotes", List.of(new EnqueueItem(Map.of("price", 42)).withExpiryTtlSeconds(3600)));
+client.enqueue("quotes", List.of(EnqueueItem.json(Map.of("price", 42)).withExpiryTtlSeconds(3600)));
 ```
 
 **Scheduled delivery.** Use `withDeliverAt(Instant)` on an `EnqueueItem` to deliver it no sooner than that time (up to about a second after). If any item in a call has a future `deliverAt`, the whole call is scheduled: `EnqueueResult.scheduleIds()` then has one id per item, and items without a future `deliverAt` arrive about a second later. A scheduled item's expiry counts from its `deliverAt`. Cancel one before it is delivered with `cancelScheduled(queueId, scheduleId)`; once it has been delivered, was already cancelled, or never existed, that throws `ScheduleNotFoundException`.
 
 ```java
-EnqueueResult result = client.enqueue("reminders", List.of(new EnqueueItem(Map.of("userId", 7)).withDeliverAt(Instant.now().plus(Duration.ofHours(24)))));
+EnqueueResult result = client.enqueue("reminders", List.of(EnqueueItem.json(Map.of("userId", 7)).withDeliverAt(Instant.now().plus(Duration.ofHours(24)))));
 client.cancelScheduled("reminders", result.scheduleIds().get(0));
 ```
 
@@ -111,9 +116,9 @@ Items of any size need nothing special to enqueue. How a large one comes back de
 - **Streaming calls** (`enqueueStream`, `dequeueStream`) carry the payload as bytes, up to the
   server's object limit (1 GiB by default), without buffering it in memory. Any content type.
 - **Buffered calls** (`dequeueLocked`, `consume`, `consumeSession`, `QueueConsumer`,
-  `SessionQueueConsumer`) deliver JSON of up to 4 MiB inline in `item`. A larger payload, or one
-  that isn't JSON, arrives with `item` null and an `objectClaimToken`, plus `payloadSize` and
-  `contentType`: open it with `openObject(token)`.
+  `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `text()` or `bytes()`. A larger
+  one arrives with both null and an `objectClaimToken`, plus `payloadSize`: open it with
+  `openObject(token)`. A small `enqueueStream` body is stored inline, and delivered as `bytes()`.
 
 ```java
 // Stream in. A Supplier is opened once per attempt, so a failed attempt is retried;
@@ -149,7 +154,7 @@ release the lock.
 
 Deliveries from `consume`/`consumeSession` and the consumers' handler contexts have
 `openPayload()`, a `Supplier<PayloadStream>`: `delivery.openPayload().get()` returns the payload as
-a stream either way, fetched by its token, or the inline item's JSON. A handler that never opens a
+a stream either way, fetched by its token, or the inline payload with its content type. A handler that never opens a
 large payload costs no download.
 
 ## Consuming a queue over a stream (`consume`, `QueueConsumer`)
@@ -161,7 +166,7 @@ ConsumeOptions options = new ConsumeOptions(50, Duration.ofSeconds(30), true,
         (lockId, err) -> log.warn("settle {}: {}", lockId, err.getMessage()));
 try (QueueStream stream = client.consume("my-queue", options)) {
     for (QueueDelivery delivery : stream) {
-        // ... process delivery.item(); delivery.deliveryCount() is 1 on a first delivery ...
+        // ... process delivery.text() or delivery.bytes(); delivery.deliveryCount() is 1 on a first delivery ...
         delivery.ack().run(); // or nack() / deadLetter()
     }
 }
@@ -174,7 +179,7 @@ A rejected settle doesn't end the stream: it goes to `onSettleFailed`. `close()`
 ```java
 try (QueueConsumer consumer = new QueueConsumer(client, "my-queue",
         new QueueConsumerOptions().maxConcurrentHandlers(10),
-        ctx -> process(ctx.item()))) { // ctx.lockId(), ctx.priority(), ctx.deliveryCount(); returning acks, throwing applies onHandlerError
+        ctx -> process(ctx.json()))) { // ctx.text() or ctx.bytes(), ctx.contentType(), ctx.lockId(), ctx.priority(), ctx.deliveryCount(); returning acks, throwing applies onHandlerError
     consumer.start();
     // ... run your application ...
 }
@@ -224,8 +229,8 @@ var options = new SessionQueueConsumerOptions()
         .onHandlerException(SessionHandlerFailureAction.DEAD_LETTER_MESSAGE);
 
 var consumer = new SessionQueueConsumer(client, "my-queue", options, context -> {
-    // context.sessionId(), context.lockId(), context.item(), context.priority()
-    process(context.item());
+    // context.sessionId(), context.lockId(), context.text() or context.bytes(), context.contentType(), context.priority()
+    process(context.json());
     // returning normally acks the item; throwing triggers onHandlerException's behavior
 });
 

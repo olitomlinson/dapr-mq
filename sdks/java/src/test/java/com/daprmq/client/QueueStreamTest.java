@@ -42,7 +42,7 @@ class QueueStreamTest {
 
     private static ConsumeResponse delivered(String lockId, int deliveryCount) {
         return ConsumeResponse.newBuilder()
-                .setDelivered(ConsumeDelivered.newBuilder().setLockId(lockId).setItemJson("{\"task\":\"x\"}")
+                .setDelivered(ConsumeDelivered.newBuilder().setLockId(lockId).setPayload("{\"task\":\"x\"}")
                         .setPriority(1).setLockExpiresAt(123.0).setDeliveryCount(deliveryCount).build())
                 .build();
     }
@@ -91,7 +91,7 @@ class QueueStreamTest {
         it.next().deadLetter().run();
 
         assertEquals("L1", d1.lockId());
-        assertEquals("x", d1.item().get("task").asText());
+        assertEquals("x", d1.json().get("task").asText());
         assertEquals(1, d1.priority());
         assertEquals(123.0, d1.lockExpiresAt());
         assertEquals(2, d1.deliveryCount());
@@ -104,7 +104,7 @@ class QueueStreamTest {
     void deliveriesCarryTheirExpiry() {
         QueueStream stream = newStream(ConsumeOptions.defaults());
         responseObserver.onNext(ConsumeResponse.newBuilder().setDelivered(ConsumeDelivered.newBuilder()
-                .setLockId("L1").setItemJson("{}").setPriority(1).setLockExpiresAt(1).setDeliveryCount(1)
+                .setLockId("L1").setPayload("{}").setPriority(1).setLockExpiresAt(1).setDeliveryCount(1)
                 .setExpiryAt(1800003600.0).setExpiryTtlSeconds(3600).setOriginalExpiryTtlSeconds(600)).build());
         responseObserver.onNext(delivered("L2", 1));
 
@@ -194,7 +194,7 @@ class QueueStreamTest {
     void deliveriesCarryTheirApplicationProperties() {
         QueueStream stream = newStream(ConsumeOptions.defaults());
         responseObserver.onNext(ConsumeResponse.newBuilder().setDelivered(ConsumeDelivered.newBuilder()
-                .setLockId("L1").setItemJson("{}").setPriority(1).setLockExpiresAt(1).setDeliveryCount(1)
+                .setLockId("L1").setPayload("{}").setPriority(1).setLockExpiresAt(1).setDeliveryCount(1)
                 .putApplicationProperties("tenant", "acme")).build());
         responseObserver.onNext(delivered("L2", 1));
 
