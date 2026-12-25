@@ -29,9 +29,11 @@ The component doesn't know about payloads yet:
   So `handleStreamDelivery` (and `handle` in poll mode) dead-letters the message as "undecodable".
   This happens as soon as the component moves to the phase 5 SDK.
 - **Dapr can't stream a payload to the app.** `NewMessage.Data` is a whole `[]byte`. The sidecar
-  holds it in memory and sends it to the app as one message, bound by the sidecar's
-  `max-body-size` (4 MB by default). This is true for declarative, programmatic and streaming
-  subscriptions alike: a streaming subscription streams *events*, not one event's body.
+  holds it in memory and sends it to the app as one message. This is true for declarative,
+  programmatic and streaming subscriptions alike: a streaming subscription streams *events*, not one
+  event's body. The sidecar's `max-body-size` doesn't limit that message: tested with a 6 MiB
+  delivery to an HTTP and a gRPC app through sidecars at the default 4 MB, it limits only what an
+  app sends the sidecar, such as a publish.
 - **A Dapr publish is stored whole, wrapping and all.** The runtime wraps the app's body in a
   CloudEvent before calling the component's `Publish` (daprd `pkg/api/http/http.go` and
   `pkg/api/grpc/grpc.go`, `NewCloudEvent`). The component wraps the CloudEvent in its `envelope`,
@@ -207,7 +209,7 @@ within `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` arrives inline and is delivered as abo
 | Metadata | Default | Description |
 |---|---|---|
 | `payloadMode` | `buffer` | `buffer` or `claimToken`. |
-| `maxBufferedPayloadBytes` | `3145728` (3 MiB) | `buffer` mode: the largest offloaded payload read into a message. Keep it under the sidecar's `max-body-size`. |
+| `maxBufferedPayloadBytes` | `16777216` (16 MiB) | `buffer` mode: the largest offloaded payload read into a message. Only payloads over the server's 4 MiB inline delivery limit are offloaded, so a value at or below that buffers nothing. |
 
 ### `buffer` mode (default)
 
@@ -252,6 +254,14 @@ Messages delivered without the payload carry these metadata keys:
 | `metadata.daprmq.payloadSize` | The payload's size in bytes. |
 | `metadata.daprmq.contentType` | The payload's content type. |
 | `metadata.daprmq.blobKey` | The blob key, only once the server shares it (`DAPRMQ_SHARE_BLOB_KEYS`, see [client-sidecar-blob-reads.md](client-sidecar-blob-reads.md)). |
+
+A CloudEvent without its payload also carries the claim as extension attributes:
+`daprmqclaimtoken`, `daprmqpayloadsize` (an integer) and `daprmqcontenttype`. The component sets
+them after the event's own attributes, so a publisher can't forge them. They're for a streaming
+subscription (`SubscribeTopicEventsAlpha1`): daprd builds its event from the CloudEvent alone and
+drops the message metadata, but passes extension attributes through as `extensions`. A `rawPayload`
+streaming subscription has no CloudEvent of the component's, so it can't get the claim and needs
+`buffer` mode.
 
 The app fetches the body itself, inside its handler and before returning, since the component
 settles the message when the handler returns:
@@ -299,11 +309,15 @@ returns its own payload, never a wrapper. Structured mode is the exception, and 
 1. **A CloudEvent with no `data`, all the way to the app.** It works. daprd's subscriber parses the
    CloudEvent JSON without requiring `data` (`pkg/runtime/subscription/subscription.go`). The HTTP
    app channel posts the CloudEvent as the body, without `data`, and the message metadata as
-   headers. The gRPC channel and streaming subscriptions (`GRPCEnvelopeFromSubscriptionMessage`)
-   leave `Data` empty and pass the metadata as gRPC metadata.
-2. **Default `maxBufferedPayloadBytes`: 3 MiB.** It leaves room under the sidecar's 4 MB limit for
-   the rebuilt CloudEvent's attributes and for base64's growth when the payload goes in
-   `data_base64`. Anyone buffering larger payloads raises it together with `max-body-size`.
+   headers. The gRPC channel leaves `Data` empty and passes the metadata as gRPC metadata. A
+   streaming subscription gets no metadata at all (`GRPCEnvelopeFromSubscriptionMessage` builds its
+   event from the CloudEvent alone), which is why the claim is also in the event's extension
+   attributes.
+2. **Default `maxBufferedPayloadBytes`: 16 MiB.** It must be over the server's 4 MiB inline
+   delivery limit to do anything: smaller payloads arrive inline anyway, and testing showed the
+   first choice, 3 MiB, dead-lettered every offloaded payload. The sidecar's `max-body-size` turned
+   out not to bound deliveries, so it doesn't bound this either. The cost is memory: each message
+   being handled holds its payload, up to `maxActiveMessages` (100) of them.
 3. **Metadata key names: `metadata.daprmq.*`.** This fits the `metadata.*` keys the component
    already delivers (`metadata.DeliveryCount`), and the `daprmq.` part keeps them clear of producer
    properties of the same name.
