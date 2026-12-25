@@ -1,6 +1,21 @@
 // API request/response types matching the DaprMQ API
+
+/**
+ * A delivered payload in the form it was sent: `payload` (text) or `payloadBase64` (bytes), with its
+ * `contentType`. One over the inline delivery cap has neither: `objectClaimToken` and `payloadSize` are set.
+ */
+export interface PayloadFields {
+  payload?: string;
+  payloadBase64?: string;
+  contentType?: string;
+  objectClaimToken?: string;
+  payloadSize?: number;
+}
+
 export interface EnqueueItem {
-  item: unknown;
+  payload?: string;
+  payloadBase64?: string;
+  contentType?: string;
   priority: number;
   idempotencyKey?: string;
   applicationProperties?: Record<string, string>;
@@ -17,8 +32,7 @@ export interface EnqueueResponse {
   itemsDeduplicated?: number;
 }
 
-export interface DequeueResponseItem {
-  item: unknown;
+export interface DequeueResponseItem extends PayloadFields {
   priority?: number;
   lockId?: string;
   lockExpiresAt?: number;
@@ -31,8 +45,7 @@ export interface DequeueResponse {
   message?: string;
 }
 
-export interface DequeueLockedResponseItem {
-  item: unknown;
+export interface DequeueLockedResponseItem extends PayloadFields {
   priority: number;
   lockId: string;
   lockExpiresAt: number;
@@ -70,8 +83,7 @@ export interface NackResponse {
 }
 
 // UI state types
-export interface DequeuedMessage {
-  item: unknown;
+export interface DequeuedMessage extends PayloadFields {
   priority?: number;
   applicationProperties?: Record<string, string>;
   locked?: boolean;
@@ -116,8 +128,7 @@ export interface SinkConfig {
 }
 
 // WireMock types
-export interface WiremockRequestItem {
-  item: unknown;
+export interface WiremockRequestItem extends PayloadFields {
   priority?: number;
   lockId?: string;
   lockExpiresAt?: number;

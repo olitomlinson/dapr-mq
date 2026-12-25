@@ -299,8 +299,8 @@ export const queueApi = {
       try {
         const parsed = JSON.parse(bodyStr);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Check if items have the expected structure (item, priority, lockId, lockExpiresAt)
-          if (parsed[0].item !== undefined) {
+          // Check if items have the expected structure (a payload or claim token, priority, lockId, lockExpiresAt)
+          if (parsed[0].lockId !== undefined) {
             parsedItems = parsed;
           }
         }

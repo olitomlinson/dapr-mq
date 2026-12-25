@@ -2,7 +2,7 @@ import type { WiremockRequest } from '../types/queue';
 import { PriorityBadge } from './PriorityBadge';
 import { LockInfo } from './LockInfo';
 import { API_BASE } from '../services/queueApi';
-import { isObjectClaim, withTruncatedClaimToken, truncateClaimTokensDeep } from '../utils/queueHelpers';
+import { claimDownloadUrl, describePayload, truncateClaimTokensDeep } from '../utils/queueHelpers';
 import styles from './WiremockRequestItem.module.css';
 
 interface WiremockRequestItemProps {
@@ -50,8 +50,7 @@ export const WiremockRequestItem = ({ request, onAcknowledge, onDeadLetter, lock
         request.parsedItems!.map((parsedItem, index) => {
           // Merge lockStates with parsedItem data
           const lockState = parsedItem.lockId ? lockStates?.[parsedItem.lockId] : undefined;
-          const claim = isObjectClaim(parsedItem.item) ? parsedItem.item : null;
-          const downloadUrl = claim ? `${API_BASE}/object/${claim.objectClaimToken}` : undefined;
+          const downloadUrl = claimDownloadUrl(API_BASE, parsedItem);
           // A 200 OK response auto-acknowledges every delivered item server-side (see
           // HttpSinkActor), so its lock is already gone - render as already-acknowledged rather
           // than offering Acknowledge/Dead Letter buttons that would fail against a stale lock.
@@ -61,12 +60,16 @@ export const WiremockRequestItem = ({ request, onAcknowledge, onDeadLetter, lock
             <div key={index} style={{ marginTop: index > 0 ? '12px' : '8px' }}>
               {parsedItem.priority !== undefined && <PriorityBadge priority={parsedItem.priority} />}
               <pre className={styles.requestBody}>
-                {JSON.stringify(withTruncatedClaimToken(parsedItem.item), null, 2)}
+                {describePayload(parsedItem)}
               </pre>
               {parsedItem.lockId && (
                 <LockInfo
                   message={{
-                    item: parsedItem.item,
+                    payload: parsedItem.payload,
+                    payloadBase64: parsedItem.payloadBase64,
+                    contentType: parsedItem.contentType,
+                    objectClaimToken: parsedItem.objectClaimToken,
+                    payloadSize: parsedItem.payloadSize,
                     priority: parsedItem.priority,
                     locked: true,
                     lockId: parsedItem.lockId,

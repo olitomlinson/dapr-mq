@@ -2,7 +2,7 @@ import type { DequeuedMessage } from '../types/queue';
 import { PriorityBadge } from './PriorityBadge';
 import { LockInfo } from './LockInfo';
 import { API_BASE } from '../services/queueApi';
-import { isObjectClaim, withTruncatedClaimToken } from '../utils/queueHelpers';
+import { claimDownloadUrl, describePayload } from '../utils/queueHelpers';
 import styles from './MessageItem.module.css';
 import lockStyles from './LockInfo.module.css';
 
@@ -15,22 +15,20 @@ interface MessageItemProps {
 
 export const MessageItem = ({ message, onAcknowledge, onDeadLetter, onNack }: MessageItemProps) => {
   const hasLockInfo = message.locked && message.lockId;
-  const claim = isObjectClaim(message.item) ? message.item : null;
-  const downloadUrl = claim ? `${API_BASE}/object/${claim.objectClaimToken}` : undefined;
-  const displayItem = withTruncatedClaimToken(message.item);
+  const downloadUrl = claimDownloadUrl(API_BASE, message);
 
   return (
     <div className={styles.container}>
       <PriorityBadge priority={message.priority} />
       <pre className={hasLockInfo ? styles.preWithLock : ''}>
-        {JSON.stringify(displayItem, null, 2)}
+        {describePayload(message)}
       </pre>
       {message.applicationProperties && Object.keys(message.applicationProperties).length > 0 && (
         <pre title="Application properties">
           {JSON.stringify(message.applicationProperties, null, 2)}
         </pre>
       )}
-      {claim && !hasLockInfo && (
+      {downloadUrl && !hasLockInfo && (
         <div className={lockStyles.lockActions}>
           <a
             href={downloadUrl}

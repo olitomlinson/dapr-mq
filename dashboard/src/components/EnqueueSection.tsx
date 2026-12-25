@@ -45,7 +45,7 @@ export const EnqueueSection = ({ queueId, currentPayload, isEnqueuing, lastEnque
   }, [currentPayload]);
 
   const generateCurl = (queueId: string, payload: QueuePayload, priority: number): string => {
-    const item: Record<string, unknown> = { item: payload, priority };
+    const item: Record<string, unknown> = { payload: JSON.stringify(payload), priority };
     if (idempotencyKey) item.idempotencyKey = idempotencyKey;
     if (properties) item.applicationProperties = properties;
     const body = JSON.stringify({ items: [item] });
