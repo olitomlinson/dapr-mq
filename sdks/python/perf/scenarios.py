@@ -15,6 +15,7 @@ from typing import Any
 from daprmq_client import (
     DaprMQClient,
     EnqueueItem,
+    json_item,
     QueueConsumer,
     QueueConsumerOptions,
     QueueMessageContext,
@@ -177,7 +178,7 @@ class LoadScenario:
     @staticmethod
     def _items(worker: int, seq: int, count: int, pad: str) -> list[EnqueueItem]:
         published_at = _now_unix_ms()
-        return [EnqueueItem(item={"worker": worker, "seq": n, "publishedAt": published_at, "pad": pad}) for n in range(seq, seq + count)]
+        return [json_item({"worker": worker, "seq": n, "publishedAt": published_at, "pad": pad}) for n in range(seq, seq + count)]
 
     async def _seed(self, queue_ids: list[str], pad: str) -> None:
         per_queue = self.load.seed_per_queue
@@ -257,10 +258,10 @@ class SessionDrainScenario:
         async def handler(ctx: SessionMessageContext) -> None:
             nonlocal completed_ms
             start = clock.ms()
-            delivery_latency_ms = _now_unix_ms() - ctx.item["publishedAt"]
+            delivery_latency_ms = _now_unix_ms() - ctx.decode_json()["publishedAt"]
             await asyncio.sleep(s.settle_ms / 1000)
             end = clock.ms()
-            seq = ctx.item["seq"]
+            seq = ctx.decode_json()["seq"]
             handlers.append(HandlerRecord(ctx.session_id, seq, start, end, delivery_latency_ms))
             key = (ctx.session_id, seq)
             if key not in seen:
@@ -341,7 +342,7 @@ class SessionDrainScenario:
     async def _enqueue(self, queue_id: str, session_id: str, seqs) -> None:
         # Same process publishes and consumes, so wall-clock ms is a consistent publish -> handler clock.
         published_at = _now_unix_ms()
-        items = [EnqueueItem(item={"session": session_id, "seq": seq, "publishedAt": published_at}, session_id=session_id) for seq in seqs]
+        items = [json_item({"session": session_id, "seq": seq, "publishedAt": published_at}, session_id=session_id) for seq in seqs]
         result = await self.client.enqueue(queue_id, items)
         if not result.success or result.items_enqueued != len(items):
             raise RuntimeError(f"Publishing to session {session_id} failed: {result.message}")
@@ -372,8 +373,8 @@ class QueueDrainScenario:
         async def handler(ctx: QueueMessageContext) -> None:
             nonlocal completed_ms
             start = clock.ms()
-            delivery_latency_ms = _now_unix_ms() - ctx.item["publishedAt"]
-            seq = ctx.item["seq"]
+            delivery_latency_ms = _now_unix_ms() - ctx.decode_json()["publishedAt"]
+            seq = ctx.decode_json()["seq"]
             settle_ms = s.handler_ms(seq)
             if settle_ms > 0:
                 await asyncio.sleep(settle_ms / 1000)
@@ -439,7 +440,7 @@ class QueueDrainScenario:
 
     async def _enqueue(self, queue_id: str, seqs) -> None:
         published_at = _now_unix_ms()
-        items = [EnqueueItem(item={"seq": seq, "publishedAt": published_at}) for seq in seqs]
+        items = [json_item({"seq": seq, "publishedAt": published_at}) for seq in seqs]
         result = await self.client.enqueue(queue_id, items)
         if not result.success or result.items_enqueued != len(items):
             raise RuntimeError(f"Publishing to {queue_id} failed: {result.message}")

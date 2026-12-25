@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import math
 import random
@@ -87,20 +88,31 @@ def _properties_from_headers(headers: httpx.Headers) -> dict[str, str]:
     }
 
 
-def _token(message) -> dict:
-    """A delivered frame's claim token, size and content type; all None when the item is inline."""
-    if not message.object_claim_token:
-        return {}
-    return {
-        "object_claim_token": message.object_claim_token,
-        "payload_size": message.payload_size,
-        "content_type": message.content_type,
+def _grpc_payload(message) -> dict:
+    """A delivered frame's payload in the form it was sent, its content type, and its claim token
+    and size when it came as one."""
+    body = message.WhichOneof("body")
+    fields: dict = {
+        "text": message.payload if body == "payload" else None,
+        "bytes": bytes(message.payload_bytes) if body == "payload_bytes" else None,
+        "content_type": message.content_type or "application/json",
     }
+    if message.object_claim_token:
+        fields["object_claim_token"] = message.object_claim_token
+        fields["payload_size"] = message.payload_size
+    return fields
 
 
-def _item_json(item_json: str) -> Any:
-    """A delivered item; None when it came as a claim token."""
-    return json.loads(item_json) if item_json else None
+def _payload_wire(item: EnqueueItem) -> dict:
+    """An item's payload fields as sent on HTTP: text as is, bytes as base64."""
+    wire: dict = {}
+    if item.text is not None:
+        wire["payload"] = item.text
+    if item.bytes is not None:
+        wire["payloadBase64"] = base64.b64encode(item.bytes).decode("ascii")
+    if item.content_type is not None:
+        wire["contentType"] = item.content_type
+    return wire
 
 
 def _enqueue_result(result: dict[str, Any]) -> EnqueueResult:
@@ -212,7 +224,7 @@ class DaprMQClient:
         body = {
             "items": [
                 {
-                    "item": i.item,
+                    **_payload_wire(i),
                     "priority": i.priority,
                     "idempotencyKey": key,
                     "sessionId": i.session_id,
@@ -396,7 +408,8 @@ class DaprMQClient:
         result = self._require_parsed(response)
         items = [
             DequeueLockedItem(
-                item=i.get("item"),
+                text=i.get("payload"),
+                bytes=base64.b64decode(i["payloadBase64"]) if i.get("payloadBase64") is not None else None,
                 priority=i["priority"],
                 lock_id=i["lockId"],
                 lock_expires_at=i["lockExpiresAt"],
@@ -406,7 +419,7 @@ class DaprMQClient:
                 original_expiry_ttl_seconds=i.get("originalExpiryTtlSeconds"),
                 object_claim_token=i.get("objectClaimToken"),
                 payload_size=i.get("payloadSize"),
-                content_type=i.get("contentType"),
+                content_type=i.get("contentType") or "application/json",
                 application_properties=dict(i.get("applicationProperties") or {}),
                 _open_object=self.open_object,
             )
@@ -652,14 +665,13 @@ class DaprMQClient:
                     yield SessionDelivery(
                         session_id=assigned_session_id,
                         lock_id=lock_id,
-                        item=_item_json(delivered.item_json),
                         priority=delivered.priority,
                         lock_expires_at=delivered.lock_expires_at,
                         ack=ack,
                         dead_letter=dead_letter,
                         nack=nack,
                         **_expiry(delivered),
-                        **_token(delivered),
+                        **_grpc_payload(delivered),
                         application_properties=dict(delivered.application_properties),
                         _open_object=self.open_object,
                     )
@@ -785,7 +797,6 @@ class DaprMQClient:
 
                     yield QueueDelivery(
                         lock_id=lock_id,
-                        item=_item_json(delivered.item_json),
                         priority=delivered.priority,
                         lock_expires_at=delivered.lock_expires_at,
                         delivery_count=delivered.delivery_count,
@@ -793,7 +804,7 @@ class DaprMQClient:
                         nack=nack,
                         dead_letter=dead_letter,
                         **_expiry(delivered),
-                        **_token(delivered),
+                        **_grpc_payload(delivered),
                         application_properties=dict(delivered.application_properties),
                         _open_object=self.open_object,
                     )

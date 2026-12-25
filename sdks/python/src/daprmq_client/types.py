@@ -1,16 +1,27 @@
 from __future__ import annotations
 
+import builtins
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .payload import OpenObject, PayloadStream, open_payload
+from .payload import DeliveredPayload, OpenObject, PayloadStream
 
 
 @dataclass
 class EnqueueItem:
-    item: Any
+    """One item to enqueue: ``text`` or ``bytes``, exactly one, with a ``content_type``
+    (application/json when None). Each comes back in the form it was sent. :func:`json_item`
+    builds a JSON item."""
+
+    text: str | None = None
+    """The payload as text, sent as is."""
+    bytes: builtins.bytes | None = None
+    """The payload as raw bytes (base64 on the HTTP wire)."""
+    content_type: str | None = None
+    """A media type, at most 255 characters; None means application/json."""
     priority: int = 1
     idempotency_key: str | None = None
     # Routes the item to that session of the queue. Every item in one enqueue call must have the
@@ -29,6 +40,12 @@ class EnqueueItem:
     names; the server rejects more than 64, or more than 64 KiB in all."""
 
 
+def json_item(value: Any, **fields: Any) -> EnqueueItem:
+    """An item whose payload is ``value`` serialized as JSON, as application/json; ``fields`` are
+    the item's other fields (priority, session_id, ...)."""
+    return EnqueueItem(text=json.dumps(value, separators=(",", ":"), ensure_ascii=False), **fields)
+
+
 @dataclass
 class EnqueueResult:
     success: bool
@@ -41,9 +58,7 @@ class EnqueueResult:
 
 
 @dataclass
-class DequeueLockedItem:
-    item: Any
-    """None when the payload came as ``object_claim_token``."""
+class DequeueLockedItem(DeliveredPayload):
     priority: int
     lock_id: str
     lock_expires_at: float
@@ -57,18 +72,18 @@ class DequeueLockedItem:
     """On an item from a dead-letter queue, the producer's original time to live; None otherwise."""
     application_properties: dict[str, str] = field(default_factory=dict)
     """The producer's application properties: string key/value pairs delivered with the item."""
+    text: str | None = None
+    """The payload as text, when it was sent as text."""
+    bytes: builtins.bytes | None = None
+    """The payload's raw bytes, when it was sent as bytes."""
     object_claim_token: str | None = None
-    """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
-    isn't JSON; read it with ``open_payload()``."""
+    """Set, with ``payload_size``, when the payload is over the inline delivery cap (4 MiB by default):
+    ``text`` and ``bytes`` are then None. Read it with ``open_payload()``."""
     payload_size: int | None = None
     """With ``object_claim_token``: the payload's size in bytes."""
-    content_type: str | None = None
-    """With ``object_claim_token``: the payload's media type."""
+    content_type: str = "application/json"
+    """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
-
-    async def open_payload(self) -> PayloadStream:
-        """The payload as a stream: fetched by its claim token, or else the inline item's JSON."""
-        return await open_payload(self.item, self.object_claim_token, self._open_object)
 
 
 @dataclass
@@ -122,7 +137,7 @@ class SessionLease:
 
 
 @dataclass
-class SessionDelivery:
+class SessionDelivery(DeliveredPayload):
     """One delivered, locked item from consume_session.
 
     There is no lease_id here - the ConsumeSession wire protocol never exposes one to the client
@@ -132,7 +147,6 @@ class SessionDelivery:
 
     session_id: str
     lock_id: str
-    item: Any
     priority: int
     lock_expires_at: float
     ack: Callable[[], Awaitable[None]]
@@ -147,28 +161,27 @@ class SessionDelivery:
     """On an item from a dead-letter queue, the producer's original time to live; None otherwise."""
     application_properties: dict[str, str] = field(default_factory=dict)
     """The producer's application properties: string key/value pairs delivered with the item."""
+    text: str | None = None
+    """The payload as text, when it was sent as text."""
+    bytes: builtins.bytes | None = None
+    """The payload's raw bytes, when it was sent as bytes."""
     object_claim_token: str | None = None
-    """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
-    isn't JSON; read it with ``open_payload()``."""
+    """Set, with ``payload_size``, when the payload is over the inline delivery cap (4 MiB by default):
+    ``text`` and ``bytes`` are then None. Read it with ``open_payload()``."""
     payload_size: int | None = None
     """With ``object_claim_token``: the payload's size in bytes."""
-    content_type: str | None = None
-    """With ``object_claim_token``: the payload's media type."""
+    content_type: str = "application/json"
+    """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
-
-    async def open_payload(self) -> PayloadStream:
-        """The payload as a stream: fetched by its claim token, or else the inline item's JSON."""
-        return await open_payload(self.item, self.object_claim_token, self._open_object)
 
 
 @dataclass
-class QueueDelivery:
+class QueueDelivery(DeliveredPayload):
     """One delivered, locked item from :meth:`DaprMQClient.consume`. The server renews its lock
     until it is settled. A rejected settlement arrives later through ``on_settle_failed``; the
     awaitables here only cover sending the frame."""
 
     lock_id: str
-    item: Any
     priority: int
     lock_expires_at: float
     delivery_count: int
@@ -185,18 +198,18 @@ class QueueDelivery:
     """On an item from a dead-letter queue, the producer's original time to live; None otherwise."""
     application_properties: dict[str, str] = field(default_factory=dict)
     """The producer's application properties: string key/value pairs delivered with the item."""
+    text: str | None = None
+    """The payload as text, when it was sent as text."""
+    bytes: builtins.bytes | None = None
+    """The payload's raw bytes, when it was sent as bytes."""
     object_claim_token: str | None = None
-    """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
-    isn't JSON; read it with ``open_payload()``."""
+    """Set, with ``payload_size``, when the payload is over the inline delivery cap (4 MiB by default):
+    ``text`` and ``bytes`` are then None. Read it with ``open_payload()``."""
     payload_size: int | None = None
     """With ``object_claim_token``: the payload's size in bytes."""
-    content_type: str | None = None
-    """With ``object_claim_token``: the payload's media type."""
+    content_type: str = "application/json"
+    """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
-
-    async def open_payload(self) -> PayloadStream:
-        """The payload as a stream: fetched by its claim token, or else the inline item's JSON."""
-        return await open_payload(self.item, self.object_claim_token, self._open_object)
 
 
 @dataclass(frozen=True)

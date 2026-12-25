@@ -8,6 +8,7 @@ import time
 from daprmq_client import (
     DaprMQClient,
     EnqueueItem,
+    json_item,
     QueueConsumer,
     QueueConsumerOptions,
     QueueHandlerFailureAction,
@@ -16,7 +17,7 @@ from daprmq_client import (
 
 
 async def enqueue_seqs(client: DaprMQClient, queue_id: str, *seqs: int) -> None:
-    await client.enqueue(queue_id, [EnqueueItem({"seq": s}) for s in seqs])
+    await client.enqueue(queue_id, [json_item({"seq": s}) for s in seqs])
 
 
 async def wait_for(condition, because: str, timeout: float = 30) -> None:
@@ -31,7 +32,7 @@ async def test_qc01_handler_success_acks_and_the_queue_ends_empty(client: DaprMQ
     handled: list[int] = []
 
     async def handler(ctx: QueueMessageContext) -> None:
-        handled.append(ctx.item["seq"])
+        handled.append(ctx.decode_json()["seq"])
 
     async with QueueConsumer(client, queue_id, QueueConsumerOptions(), handler):
         await wait_for(lambda: len(handled) == 20, "every message to be handled")
@@ -70,7 +71,7 @@ async def test_qc02_handler_error_dead_letter_moves_it_to_the_dead_letter_queue(
             dead = await client.dequeue_locked(f"{queue_id}-deadletter")
             await asyncio.sleep(0.1)
 
-    assert [i.item["seq"] for i in dead.items] == [7]
+    assert [i.decode_json()["seq"] for i in dead.items] == [7]
 
 
 async def test_qc03_max_concurrent_handlers_is_never_exceeded(client: DaprMQClient, queue_id: str) -> None:
@@ -98,10 +99,10 @@ async def test_qc04_strict_order_handles_in_queue_order_including_after_a_nack(c
 
     async def handler(ctx: QueueMessageContext) -> None:
         nonlocal failed_once
-        if ctx.item["seq"] == 2 and not failed_once:
+        if ctx.decode_json()["seq"] == 2 and not failed_once:
             failed_once = True
             raise RuntimeError("nack 2 once")
-        succeeded.append(ctx.item["seq"])
+        succeeded.append(ctx.decode_json()["seq"])
 
     async with QueueConsumer(client, queue_id, QueueConsumerOptions(strict_order=True), handler):
         await wait_for(lambda: len(succeeded) == 5, "every message to be handled")
@@ -119,7 +120,7 @@ async def test_qc05_stop_drains_running_handlers_and_returns_unstarted_messages_
     async def handler(ctx: QueueMessageContext) -> None:
         started.set()
         await asyncio.sleep(0.5)
-        handled.append(ctx.item["seq"])
+        handled.append(ctx.decode_json()["seq"])
 
     consumer = QueueConsumer(
         client, queue_id, QueueConsumerOptions(max_concurrent_handlers=1, max_active_messages=10, lock_ttl_seconds=300), handler
@@ -131,7 +132,7 @@ async def test_qc05_stop_drains_running_handlers_and_returns_unstarted_messages_
     assert handled == [1]
     # Well inside the 300 s lock, so only the stream's close can have returned them.
     back = await client.dequeue_locked(queue_id, count=10, allow_competing_consumers=True)
-    assert back is not None and [i.item["seq"] for i in back.items] == [2, 3]
+    assert back is not None and [i.decode_json()["seq"] for i in back.items] == [2, 3]
 
 
 class TcpProxy:
@@ -183,7 +184,7 @@ async def test_qc06_broken_stream_reconnects_and_every_message_is_handled_at_lea
 
     async def handler(ctx: QueueMessageContext) -> None:
         await asyncio.sleep(0.05)
-        handled[ctx.item["seq"]] = handled.get(ctx.item["seq"], 0) + 1
+        handled[ctx.decode_json()["seq"]] = handled.get(ctx.decode_json()["seq"], 0) + 1
 
     try:
         async with DaprMQClient(http_base_url=daprmq_server.http_url, grpc_address=address) as client:

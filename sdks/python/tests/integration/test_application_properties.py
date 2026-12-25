@@ -6,13 +6,13 @@ import contextlib
 
 import pytest
 
-from daprmq_client import DaprMQClient, EnqueueItem, ValidationError
+from daprmq_client import DaprMQClient, EnqueueItem, json_item, ValidationError
 
 PROPS = {"tenant": "acme", "greeting": "héllo ✓"}
 
 
 async def test_ap01_properties_reach_dequeue_locked_and_consume(client: DaprMQClient, queue_id: str) -> None:
-    await client.enqueue(queue_id, [EnqueueItem(item={"seq": 1}, application_properties=PROPS), EnqueueItem(item={"seq": 2})])
+    await client.enqueue(queue_id, [json_item({"seq": 1}, application_properties=PROPS), json_item({"seq": 2})])
 
     locked = await client.dequeue_locked(queue_id, count=2, allow_competing_consumers=True)
     assert locked is not None
@@ -41,4 +41,4 @@ async def test_ap02_properties_round_trip_through_the_streaming_calls(client: Da
 
 async def test_ap03_invalid_properties_raise_validation(client: DaprMQClient, queue_id: str) -> None:
     with pytest.raises(ValidationError):
-        await client.enqueue(queue_id, [EnqueueItem(item={"seq": 1}, application_properties={"has space": "v"})])
+        await client.enqueue(queue_id, [json_item({"seq": 1}, application_properties={"has space": "v"})])

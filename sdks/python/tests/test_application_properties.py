@@ -8,7 +8,7 @@ import json
 
 import httpx
 
-from daprmq_client import EnqueueItem, QueueConsumerOptions, SessionQueueConsumer, SessionQueueConsumerOptions
+from daprmq_client import EnqueueItem, json_item, QueueConsumerOptions, SessionQueueConsumer, SessionQueueConsumerOptions
 from daprmq_client.grpc import daprmq_pb2
 
 from .fake_grpc_stub import FakeStreamStreamCall
@@ -26,7 +26,7 @@ PROPS = {"tenant": "acme", "greeting": "héllo ✓"}
 async def test_enqueue_sends_the_properties_only_when_set() -> None:
     client, transport = make_client(200, {"success": True, "message": "ok", "itemsEnqueued": 2, "itemsDeduplicated": 0})
 
-    await client.enqueue("q", [EnqueueItem(item=1, application_properties=PROPS), EnqueueItem(item=2)])
+    await client.enqueue("q", [json_item(1, application_properties=PROPS), json_item(2)])
 
     first, second = json.loads(transport.last_request.content)["items"]
     assert first["applicationProperties"] == PROPS
@@ -38,8 +38,8 @@ async def test_dequeue_locked_maps_each_items_properties() -> None:
         200,
         {
             "items": [
-                {"item": 1, "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "applicationProperties": PROPS},
-                {"item": 2, "priority": 1, "lockId": "L2", "lockExpiresAt": 1.0},
+                {"payload": "1", "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "applicationProperties": PROPS},
+                {"payload": "2", "priority": 1, "lockId": "L2", "lockExpiresAt": 1.0},
             ],
             "locked": False,
         },
@@ -76,9 +76,9 @@ async def test_consume_deliveries_carry_their_properties() -> None:
     call = FakeStreamStreamCall()
     client = make_stream_client(call)
     call.emit(daprmq_pb2.ConsumeResponse(delivered=daprmq_pb2.ConsumeDelivered(
-        lock_id="L1", item_json="{}", priority=1, lock_expires_at=1.0, delivery_count=1, application_properties=PROPS)))
+        lock_id="L1", payload="{}", priority=1, lock_expires_at=1.0, delivery_count=1, application_properties=PROPS)))
     call.emit(daprmq_pb2.ConsumeResponse(delivered=daprmq_pb2.ConsumeDelivered(
-        lock_id="L2", item_json="{}", priority=1, lock_expires_at=1.0, delivery_count=1)))
+        lock_id="L2", payload="{}", priority=1, lock_expires_at=1.0, delivery_count=1)))
     call.emit_end()
 
     deliveries = [d async for d in client.consume("q")]
@@ -92,7 +92,7 @@ async def test_consume_session_deliveries_carry_their_properties() -> None:
     client = make_stream_client(call)
     call.emit(daprmq_pb2.ConsumeSessionResponse(session_assigned=daprmq_pb2.SessionAssigned(session_id="s1", lease_expires_at=1.0)))
     call.emit(daprmq_pb2.ConsumeSessionResponse(delivered=daprmq_pb2.SessionDelivered(
-        lock_id="L1", item_json="{}", application_properties=PROPS)))
+        lock_id="L1", payload="{}", application_properties=PROPS)))
     call.emit_end()
 
     deliveries = [d async for d in client.consume_session("q")]

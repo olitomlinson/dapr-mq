@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import time
 
-from daprmq_client import DaprMQClient, EnqueueItem
+from daprmq_client import DaprMQClient, EnqueueItem, json_item
 
 # Server default, DAPRMQ_DEADLETTER_EXPIRY_TTL_SECONDS unset.
 DEAD_LETTER_EXPIRY_TTL_SECONDS = 2_419_200
@@ -19,7 +19,7 @@ def near(expiry_at: float | None, want: float) -> bool:
 
 
 async def test_e01_expired_item_is_not_delivered(client: DaprMQClient, queue_id: str) -> None:
-    await client.enqueue(queue_id, [EnqueueItem({"seq": 1}, expiry_ttl_seconds=1)])
+    await client.enqueue(queue_id, [json_item({"seq": 1}, expiry_ttl_seconds=1)])
 
     await asyncio.sleep(2.5)
 
@@ -30,7 +30,7 @@ async def test_e02_dequeued_and_consumed_items_carry_their_expiry(client: DaprMQ
     before = time.time()
     await client.enqueue(
         queue_id,
-        [EnqueueItem({"seq": 1}, expiry_ttl_seconds=3600), EnqueueItem({"seq": 2}, expiry_ttl_seconds=7200)],
+        [json_item({"seq": 1}, expiry_ttl_seconds=3600), json_item({"seq": 2}, expiry_ttl_seconds=7200)],
     )
 
     (locked,) = (await client.dequeue_locked(queue_id)).items
@@ -48,7 +48,7 @@ async def test_e02_dequeued_and_consumed_items_carry_their_expiry(client: DaprMQ
 
 
 async def test_e03_dead_lettered_item_carries_the_original_time_to_live(client: DaprMQClient, queue_id: str) -> None:
-    await client.enqueue(queue_id, [EnqueueItem({"seq": 1}, expiry_ttl_seconds=3600)])
+    await client.enqueue(queue_id, [json_item({"seq": 1}, expiry_ttl_seconds=3600)])
     (locked,) = (await client.dequeue_locked(queue_id)).items
     await client.dead_letter(queue_id, locked.lock_id)
 

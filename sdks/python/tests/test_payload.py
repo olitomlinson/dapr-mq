@@ -165,14 +165,14 @@ async def test_dequeue_locked_item_over_the_cap_carries_a_token_instead_of_the_i
 
     assert result is not None
     [item] = result.items
-    assert (item.item, item.object_claim_token, item.payload_size, item.content_type) == (None, "tok", 10, "image/png")
+    assert (item.text, item.object_claim_token, item.payload_size, item.content_type) == (None, "tok", 10, "image/png")
     async with await item.open_payload() as payload:
         assert await payload.read() == b"png!"
     assert transport.requests[1].url.path == "/object/tok"
 
 
 async def test_open_payload_of_an_inline_item_is_its_json() -> None:
-    delivery = QueueDelivery(lock_id="l1", item={"n": 1}, priority=1, lock_expires_at=0, delivery_count=1, ack=noop, nack=noop, dead_letter=noop)
+    delivery = QueueDelivery(lock_id="l1", text='{"n":1}', priority=1, lock_expires_at=0, delivery_count=1, ack=noop, nack=noop, dead_letter=noop)
 
     async with await delivery.open_payload() as payload:
         assert await payload.read() == b'{"n":1}'

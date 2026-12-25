@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import builtins
+
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
@@ -16,7 +18,7 @@ from .errors import (
     SessionLostError,
     SessionNotFoundError,
 )
-from .payload import OpenObject, PayloadStream, open_payload
+from .payload import DeliveredPayload, OpenObject, PayloadStream
 from .types import SessionDelivery
 
 
@@ -45,7 +47,7 @@ class SessionQueueConsumerOptions:
 
 
 @dataclass
-class SessionMessageContext:
+class SessionMessageContext(DeliveredPayload):
     """No lease_id here (unlike the low-level unary session API) - the ConsumeSession wire
     protocol never exposes one to the client, since the server tracks the lease internally. See
     `SessionDelivery`."""
@@ -53,7 +55,6 @@ class SessionMessageContext:
     queue_id: str
     session_id: str
     lock_id: str
-    item: Any
     priority: int
     expiry_at: float | None = None
     """When the message expires, in Unix seconds; None if it never does."""
@@ -62,18 +63,18 @@ class SessionMessageContext:
     """On a message from a dead-letter queue, the producer's original time to live."""
     application_properties: dict[str, str] = field(default_factory=dict)
     """The producer's application properties: string key/value pairs delivered with the item."""
+    text: str | None = None
+    """The payload as text, when it was sent as text."""
+    bytes: builtins.bytes | None = None
+    """The payload's raw bytes, when it was sent as bytes."""
     object_claim_token: str | None = None
-    """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
-    isn't JSON; read it with ``open_payload()``."""
+    """Set, with ``payload_size``, when the payload is over the inline delivery cap (4 MiB by default):
+    ``text`` and ``bytes`` are then None. Read it with ``open_payload()``."""
     payload_size: int | None = None
     """With ``object_claim_token``: the payload's size in bytes."""
-    content_type: str | None = None
-    """With ``object_claim_token``: the payload's media type."""
+    content_type: str = "application/json"
+    """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
-
-    async def open_payload(self) -> PayloadStream:
-        """The payload as a stream: fetched by its claim token, or else the inline item's JSON."""
-        return await open_payload(self.item, self.object_claim_token, self._open_object)
 
 
 @dataclass
@@ -224,7 +225,8 @@ class SessionQueueConsumer:
             queue_id=self.queue_id,
             session_id=delivery.session_id,
             lock_id=delivery.lock_id,
-            item=delivery.item,
+            text=delivery.text,
+            bytes=delivery.bytes,
             priority=delivery.priority,
             expiry_at=delivery.expiry_at,
             expiry_ttl_seconds=delivery.expiry_ttl_seconds,

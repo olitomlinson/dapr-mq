@@ -21,7 +21,7 @@ from .errors import (
     StreamClosedError,
     ValidationError,
 )
-from .payload import DequeueStreamResult, PayloadStream, StreamedItem
+from .payload import DeliveredPayload, DequeueStreamResult, PayloadStream, StreamedItem
 from .queue_consumer import (
     QueueCapableClient,
     QueueConsumer,
@@ -42,6 +42,7 @@ from .types import (
     DequeueLockedItem,
     DequeueLockedResult,
     EnqueueItem,
+    json_item,
     EnqueueResult,
     LockAcknowledgeResult,
     NackResult,
@@ -80,6 +81,8 @@ __all__ = [
     "SessionLostError",
     "StreamClosedError",
     "EnqueueItem",
+    "json_item",
+    "DeliveredPayload",
     "EnqueueResult",
     "DequeueLockedItem",
     "DequeueLockedResult",

@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from daprmq_client import EnqueueItem, QueueConsumerOptions, SessionQueueConsumer, SessionQueueConsumerOptions
+from daprmq_client import EnqueueItem, json_item, QueueConsumerOptions, SessionQueueConsumer, SessionQueueConsumerOptions
 from daprmq_client.grpc import daprmq_pb2
 
 from .fake_grpc_stub import FakeStreamStreamCall
@@ -27,7 +27,7 @@ def expiry_of(obj) -> dict:
 async def test_enqueue_sends_expiry_ttl_seconds_only_when_set() -> None:
     client, transport = make_client(200, {"success": True, "message": "ok", "itemsEnqueued": 2, "itemsDeduplicated": 0})
 
-    await client.enqueue("q", [EnqueueItem(item=1, expiry_ttl_seconds=3600), EnqueueItem(item=2)])
+    await client.enqueue("q", [json_item(1, expiry_ttl_seconds=3600), json_item(2)])
 
     first, second = json.loads(transport.last_request.content)["items"]
     assert first["expiryTtlSeconds"] == 3600
@@ -39,9 +39,9 @@ async def test_dequeue_locked_maps_each_items_expiry() -> None:
         200,
         {
             "items": [
-                {"item": 1, "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0,
+                {"payload": "1", "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0,
                  "expiryAt": 1800003600.0, "expiryTtlSeconds": 3600, "originalExpiryTtlSeconds": 600},
-                {"item": 2, "priority": 1, "lockId": "L2", "lockExpiresAt": 1.0},
+                {"payload": "2", "priority": 1, "lockId": "L2", "lockExpiresAt": 1.0},
             ],
             "locked": False,
         },
@@ -57,10 +57,10 @@ async def test_consume_deliveries_carry_their_expiry() -> None:
     call = FakeStreamStreamCall()
     client = make_stream_client(call)
     call.emit(daprmq_pb2.ConsumeResponse(delivered=daprmq_pb2.ConsumeDelivered(
-        lock_id="L1", item_json="{}", priority=1, lock_expires_at=1.0, delivery_count=1,
+        lock_id="L1", payload="{}", priority=1, lock_expires_at=1.0, delivery_count=1,
         expiry_at=1800003600.0, expiry_ttl_seconds=3600, original_expiry_ttl_seconds=600)))
     call.emit(daprmq_pb2.ConsumeResponse(delivered=daprmq_pb2.ConsumeDelivered(
-        lock_id="L2", item_json="{}", priority=1, lock_expires_at=1.0, delivery_count=1)))
+        lock_id="L2", payload="{}", priority=1, lock_expires_at=1.0, delivery_count=1)))
     call.emit_end()
 
     deliveries = [d async for d in client.consume("q")]
@@ -74,9 +74,9 @@ async def test_consume_session_deliveries_carry_their_expiry() -> None:
     client = make_stream_client(call)
     call.emit(daprmq_pb2.ConsumeSessionResponse(session_assigned=daprmq_pb2.SessionAssigned(session_id="s1", lease_expires_at=1.0)))
     call.emit(daprmq_pb2.ConsumeSessionResponse(delivered=daprmq_pb2.SessionDelivered(
-        lock_id="L1", item_json="{}", priority=0, lock_expires_at=1.0,
+        lock_id="L1", payload="{}", priority=0, lock_expires_at=1.0,
         expiry_at=1800003600.0, expiry_ttl_seconds=3600, original_expiry_ttl_seconds=600)))
-    call.emit(daprmq_pb2.ConsumeSessionResponse(delivered=daprmq_pb2.SessionDelivered(lock_id="L2", item_json="{}")))
+    call.emit(daprmq_pb2.ConsumeSessionResponse(delivered=daprmq_pb2.SessionDelivered(lock_id="L2", payload="{}")))
     call.emit_end()
 
     deliveries = [d async for d in client.consume_session("q")]

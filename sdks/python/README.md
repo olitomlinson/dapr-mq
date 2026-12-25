@@ -7,10 +7,10 @@ pip install daprmq-client
 ```
 
 ```python
-from daprmq_client import DaprMQClient, EnqueueItem
+from daprmq_client import DaprMQClient, json_item
 
 async with DaprMQClient(http_base_url="http://localhost:8002", grpc_address="localhost:8003") as client:
-    await client.enqueue("orders", [EnqueueItem(item={"id": 1})])
+    await client.enqueue("orders", [json_item({"id": 1})])
 ```
 
 DaprMQ is pre-release: versions are `0.0.0aN`. Don't add `--pre`: it lets pip pick pre-releases of every

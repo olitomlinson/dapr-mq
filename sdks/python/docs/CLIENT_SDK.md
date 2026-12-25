@@ -90,27 +90,33 @@ client = DaprMQClient(
 ## Basic queue operations
 
 ```python
-from daprmq_client import EnqueueItem
+from daprmq_client import EnqueueItem, json_item
 
-await client.enqueue("my-queue", [EnqueueItem(item={"task": "send_email"})])
+await client.enqueue("my-queue", [
+    json_item({"task": "send_email"}),
+    EnqueueItem(text="Order 42 shipped", content_type="text/plain"),
+    EnqueueItem(bytes=png_bytes, content_type="image/png"),
+])
 
 result = await client.dequeue_locked("my-queue", lock_ttl_seconds=60)
 if result is not None:
     for item in result.items:
-        # ... process item.item ...
+        task = item.decode_json()  # or item.text / item.bytes, as sent, with item.content_type
         await client.acknowledge("my-queue", item.lock_id)
 ```
+
+An item's payload is `text` or `bytes`, exactly one, with a `content_type` (application/json when `None`). `json_item(value, **fields)` serializes `value` into `text`. A delivery comes back in the form it was sent: `text` or `bytes`, with `content_type`; `payload()` returns the bytes of either, and `decode_json()` parses either.
 
 **Message expiry.** Every message expires. Set `expiry_ttl_seconds` on an `EnqueueItem` to give it a time to live; left as `None`, the server's default applies (one year unless configured). The server rejects values below its minimum (10 minutes by default) or over 10 years with a `ValidationError`. An item still waiting in the queue past its expiry is never delivered. One already locked can still be acked, nacked or dead-lettered. Delivered items (`DequeueLockedItem`, `QueueDelivery`, `SessionDelivery` and the consumer contexts) carry `expiry_at` (Unix seconds) and `expiry_ttl_seconds`. Items from a dead-letter queue get the dead-letter period (28 days by default) as their expiry and also carry `original_expiry_ttl_seconds`, the producer's time to live.
 
 ```python
-await client.enqueue("quotes", [EnqueueItem({"price": 42}, expiry_ttl_seconds=3600)])
+await client.enqueue("quotes", [json_item({"price": 42}, expiry_ttl_seconds=3600)])
 ```
 
 **Scheduled delivery.** Set `deliver_at` (a timezone-aware `datetime`) on an `EnqueueItem` to deliver it no sooner than that time (up to about a second after). If any item in a call has a future `deliver_at`, the whole call is scheduled: `EnqueueResult.schedule_ids` then has one id per item, and items without a future `deliver_at` arrive about a second later. A scheduled item's expiry counts from its `deliver_at`. Cancel one before it is delivered with `cancel_scheduled(queue_id, schedule_id)`; once it has been delivered, was already cancelled, or never existed, that raises `ScheduleNotFoundError`.
 
 ```python
-result = await client.enqueue("reminders", [EnqueueItem({"user_id": 7}, deliver_at=datetime.now(timezone.utc) + timedelta(hours=24))])
+result = await client.enqueue("reminders", [json_item({"user_id": 7}, deliver_at=datetime.now(timezone.utc) + timedelta(hours=24))])
 await client.cancel_scheduled("reminders", result.schedule_ids[0])
 ```
 
@@ -121,7 +127,7 @@ await client.cancel_scheduled("reminders", result.schedule_ids[0])
 Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
 
 - **Streaming calls** (`enqueue_stream`, `dequeue_stream`) carry the payload as bytes, of any content type, up to the server's object limit (1 GiB by default). Neither the SDK nor the server holds it in memory.
-- **Buffered calls** (`dequeue_locked`, `consume`, `consume_session`, `QueueConsumer`, `SessionQueueConsumer`) deliver JSON of up to 4 MiB inline in `item`. A larger payload, or one that isn't JSON, arrives with `item` set to `None` and `object_claim_token`, `payload_size` and `content_type` set: open it with `open_object(token)`, or `open_payload()` on the item.
+- **Buffered calls** (`dequeue_locked`, `consume`, `consume_session`, `QueueConsumer`, `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `text` or `bytes`. A larger one arrives with both `None`, and `object_claim_token` and `payload_size` set: open it with `open_object(token)`, or `open_payload()` on the item.
 
 ```python
 # Stream in. Bytes, and a seekable binary file (sent from its current position), are re-sent after
@@ -149,7 +155,7 @@ for i in locked.items if locked else []:
 
 The lock on a streamed item starts when `dequeue_stream` returns, before the body is read, so reading the payload counts against `lock_ttl_seconds` (default 30). For a large payload, pass a longer one or call `extend_lock` while reading. Settle only after the read succeeds: `acknowledge`, or `nack`/`dead_letter` on failure. An unsettled lock expires and the item returns to its position with its delivery count + 1. Closing the item closes the HTTP response; it does not release the lock. An empty queue returns `None`; a locked one returns a result with `locked=True`.
 
-`QueueDelivery`, `SessionDelivery`, `DequeueLockedItem` and the consumers' contexts have `await open_payload()`, which returns the payload as a `PayloadStream` either way: fetched by its token, or the inline `item`'s JSON. A handler that never calls it transfers nothing extra.
+`QueueDelivery`, `SessionDelivery`, `DequeueLockedItem` and the consumers' contexts have `await open_payload()`, which returns the payload as a `PayloadStream` either way: fetched by its token, or the inline payload with its content type. A handler that never calls it transfers nothing extra.
 
 ```python
 async def handler(ctx: QueueMessageContext) -> None:
@@ -171,7 +177,7 @@ async with contextlib.aclosing(client.consume(
     on_settle_failed=lambda lock_id, err: log.warning("settle %s: %s", lock_id, err),
 )) as stream:
     async for delivery in stream:
-        # ... process delivery.item; delivery.delivery_count is 1 on a first delivery ...
+        # ... process delivery.text or delivery.bytes; delivery.delivery_count is 1 on a first delivery ...
         await delivery.ack()  # or nack() / dead_letter()
 ```
 
@@ -183,8 +189,8 @@ A rejected settle doesn't end the stream: it goes to `on_settle_failed`. Leaving
 from daprmq_client import QueueConsumer, QueueConsumerOptions, QueueMessageContext
 
 async def handler(ctx: QueueMessageContext) -> None:
-    # ctx.lock_id, ctx.item, ctx.priority, ctx.delivery_count
-    await process(ctx.item)  # returning acks; raising applies on_handler_error
+    # ctx.lock_id, ctx.text or ctx.bytes, ctx.content_type, ctx.priority, ctx.delivery_count
+    await process(ctx.decode_json())  # returning acks; raising applies on_handler_error
 
 async with QueueConsumer(client, "my-queue", QueueConsumerOptions(max_concurrent_handlers=10), handler):
     ...  # run your application
@@ -232,8 +238,8 @@ options = SessionQueueConsumerOptions(
 )
 
 async def handler(context):
-    # context.session_id, context.lock_id, context.item, context.priority
-    await process(context.item)
+    # context.session_id, context.lock_id, context.text or context.bytes, context.content_type, context.priority
+    await process(context.decode_json())
     # returning normally acks the item; raising triggers on_handler_exception's behavior
 
 async with SessionQueueConsumer(client, "my-queue", options, handler):

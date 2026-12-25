@@ -32,7 +32,7 @@ class FakeStream:
         self._queue.put_nowait(
             QueueDelivery(
                 lock_id=lock_id,
-                item={"n": 1},
+                text='{"n":1}',
                 priority=1,
                 lock_expires_at=0,
                 delivery_count=delivery_count,
@@ -131,7 +131,7 @@ async def test_handler_success_acks_and_the_context_carries_the_delivery() -> No
 
     assert stream.settled == [("ack", "L1")]
     (ctx,) = contexts
-    assert (ctx.queue_id, ctx.lock_id, ctx.item, ctx.priority, ctx.delivery_count) == ("q", "L1", {"n": 1}, 1, 3)
+    assert (ctx.queue_id, ctx.lock_id, ctx.decode_json(), ctx.priority, ctx.delivery_count) == ("q", "L1", {"n": 1}, 1, 3)
 
 
 async def test_handler_error_nacks_by_default() -> None:

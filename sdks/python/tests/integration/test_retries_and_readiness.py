@@ -9,13 +9,13 @@ import uuid
 
 import pytest
 
-from daprmq_client import DaprMQClient, DaprMQUnavailableError, EnqueueItem, RetryOptions
+from daprmq_client import DaprMQClient, DaprMQUnavailableError, EnqueueItem, json_item, RetryOptions
 
 
 async def test_r01_wait_for_ready_returns_and_an_enqueue_then_succeeds(client: DaprMQClient, queue_id: str) -> None:
     await asyncio.wait_for(client.wait_for_ready(), timeout=30)
 
-    result = await client.enqueue(queue_id, [EnqueueItem(item={"seq": 1})])
+    result = await client.enqueue(queue_id, [json_item({"seq": 1})])
     assert result.items_enqueued == 1
 
 
@@ -26,7 +26,7 @@ async def test_r04_server_unreachable_raises_unavailable_not_a_hang(queue_id: st
     ) as unreachable:
         started = time.monotonic()
         with pytest.raises(DaprMQUnavailableError) as raised:
-            await unreachable.enqueue(queue_id, [EnqueueItem(item={"seq": 1})])
+            await unreachable.enqueue(queue_id, [json_item({"seq": 1})])
 
     assert raised.value.operation == "enqueue"
     assert time.monotonic() - started < 10
@@ -38,7 +38,7 @@ async def test_r05_auto_idempotency_keys_fill_missing_keys_and_keep_given_ones(d
         grpc_address=daprmq_server.grpc_address,
         retry=RetryOptions(auto_idempotency_keys=True),
     ) as client:
-        items = [EnqueueItem(item={"seq": 1}, idempotency_key=f"mine-{uuid.uuid4().hex}"), EnqueueItem(item={"seq": 2})]
+        items = [json_item({"seq": 1}, idempotency_key=f"mine-{uuid.uuid4().hex}"), json_item({"seq": 2})]
 
         await client.enqueue(queue_id, items)
         second = await client.enqueue(queue_id, items)

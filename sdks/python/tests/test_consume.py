@@ -19,7 +19,7 @@ def make_client(call: FakeStreamStreamCall) -> DaprMQClient:
 def delivered(lock_id: str, delivery_count: int = 1) -> daprmq_pb2.ConsumeResponse:
     return daprmq_pb2.ConsumeResponse(
         delivered=daprmq_pb2.ConsumeDelivered(
-            lock_id=lock_id, item_json='{"task":"x"}', priority=1, lock_expires_at=123.0, delivery_count=delivery_count
+            lock_id=lock_id, payload='{"task":"x"}', priority=1, lock_expires_at=123.0, delivery_count=delivery_count
         )
     )
 
@@ -36,7 +36,7 @@ async def test_yields_a_delivered_item_and_ack_writes_an_ack_frame() -> None:
         await delivery.ack()
 
     (d,) = deliveries
-    assert (d.lock_id, d.item, d.priority, d.lock_expires_at, d.delivery_count) == ("L1", {"task": "x"}, 1, 123.0, 2)
+    assert (d.lock_id, d.decode_json(), d.priority, d.lock_expires_at, d.delivery_count) == ("L1", {"task": "x"}, 1, 123.0, 2)
     assert len(call.written) == 2  # Start, then Ack
     assert call.written[1].ack.lock_id == "L1"
 
