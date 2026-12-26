@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.ApiServer.Grpc;
 using DaprMQ.Client.Exceptions;
 using Grpc.Core;
@@ -33,7 +34,7 @@ public class DaprMQClientConsumeTests
     {
         Delivered = new ConsumeDelivered
         {
-            LockId = lockId, ItemJson = "{\"task\":\"x\"}", Priority = 1, LockExpiresAt = 123.0, DeliveryCount = deliveryCount
+            LockId = lockId, Payload = "{\"task\":\"x\"}", Priority = 1, LockExpiresAt = 123.0, DeliveryCount = deliveryCount
         }
     };
 
@@ -53,7 +54,7 @@ public class DaprMQClientConsumeTests
 
         var d = Assert.Single(deliveries);
         Assert.Equal("L1", d.LockId);
-        Assert.Equal("x", d.Item.GetProperty("task").GetString());
+        Assert.Equal("x", d.DecodeJson<JsonElement>().GetProperty("task").GetString());
         Assert.Equal(1, d.Priority);
         Assert.Equal(123.0, d.LockExpiresAt);
         Assert.Equal(2, d.DeliveryCount);

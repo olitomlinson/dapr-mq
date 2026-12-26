@@ -30,7 +30,7 @@ spec:
       echo "Testing enqueue operation..."
       ENQUEUE_RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "$GATEWAY_URL/queue/$QUEUE_ID/enqueue" \
         -H "Content-Type: application/json" \
-        -d '{"items":[{"item":{"test":"data","timestamp":"2024-01-01"},"priority":1}]}')
+        -d '{"items":[{"payload":"{\"test\":\"data\",\"timestamp\":\"2024-01-01\"}","priority":1}]}')
 
       ENQUEUE_HTTP_CODE=$(echo "$ENQUEUE_RESPONSE" | tail -n1)
       ENQUEUE_BODY=$(echo "$ENQUEUE_RESPONSE" | sed '$d')

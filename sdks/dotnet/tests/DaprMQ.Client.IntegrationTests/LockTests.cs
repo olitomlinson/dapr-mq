@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.Client.Exceptions;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
@@ -27,7 +28,7 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         var first = await client.DequeueLockedAsync(queueId);
         Assert.NotNull(first);
         var locked = Assert.Single(first!.Items);
-        Assert.Equal(1, Seq(locked.Item));
+        Assert.Equal(1, Seq(locked.DecodeJson<JsonElement>()));
 
         // Default (non-competing-consumer) semantics: while any lock is outstanding the queue
         // refuses to hand out more, and says so via Locked rather than an exception or a
@@ -41,7 +42,7 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         await client.AcknowledgeAsync(queueId, locked.LockId);
         var third = await client.DequeueLockedAsync(queueId);
         Assert.NotNull(third);
-        Assert.Equal(2, Seq(Assert.Single(third!.Items).Item));
+        Assert.Equal(2, Seq(Assert.Single(third!.Items).DecodeJson<JsonElement>()));
     }
 
     [Fact]
@@ -65,7 +66,7 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
             because: "the expired lock's item to become available for dequeue again");
 
         var item = Assert.Single(redelivered.Items);
-        Assert.Equal(1, Seq(item.Item));
+        Assert.Equal(1, Seq(item.DecodeJson<JsonElement>()));
         Assert.NotEqual(originalLockId, item.LockId);
     }
 
@@ -115,7 +116,7 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
 
         // The bogus ack didn't consume or disturb the real item.
         var remaining = await client.DequeueLockedAsync(queueId);
-        Assert.Equal(1, Seq(Assert.Single(remaining!.Items).Item));
+        Assert.Equal(1, Seq(Assert.Single(remaining!.Items).DecodeJson<JsonElement>()));
     }
 
     [Fact]
@@ -211,7 +212,7 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         // queue withholds everything (L-01), so the first non-empty dequeue below is necessarily
         // the post-expiry state of the whole queue - no partial-redelivery window to handle.
         var dequeued = await client.DequeueLockedAsync(queueId, count: 1, lockTtlSeconds: ShortLockTtlSeconds);
-        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).Item));
+        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).DecodeJson<JsonElement>()));
 
         var afterExpiry = await PollUntilAsync(
             async () =>
@@ -227,6 +228,6 @@ public class LockTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
         // 2 and 3 when it was locked, so it is ahead of them again once the lock lapses. Placement
         // is by the item's server-assigned sequence number, so it holds however the expiry is
         // batched - see QueueActorLockExpiryTests for the split-sweep cases.
-        Assert.Equal([1, 2, 3], afterExpiry.Items.Select(i => Seq(i.Item)));
+        Assert.Equal([1, 2, 3], afterExpiry.Items.Select(i => Seq(i.DecodeJson<JsonElement>())));
     }
 }

@@ -53,7 +53,7 @@ public class AdminReadServiceTests
         _reader.State[("QueueActor", queueId, $"queue_{priority}_seg_{segment}")] = items.ToList();
 
     private static QueueSegmentItem Item(long sequence, string json = "{}", int deliveryCount = 0) =>
-        new() { Sequence = sequence, ItemJson = json, DeliveryCount = deliveryCount };
+        new() { Sequence = sequence, Payload = json, DeliveryCount = deliveryCount };
 
     private static ActorMetadata Meta(params (int Priority, int Head, int Tail, int Count)[] queues) => new()
     {
@@ -63,7 +63,7 @@ public class AdminReadServiceTests
     private void Lock(string queueId, string lockId, long sequence, string json = "{}") =>
         _reader.State[("QueueActor", queueId, $"{lockId}-lock")] = new LockState
         {
-            LockId = lockId, CreatedAt = 1, ExpiresAt = 2, Priority = 1, HeadSegment = 0, ItemJson = json,
+            LockId = lockId, CreatedAt = 1, ExpiresAt = 2, Priority = 1, Payload = json,
             CompetingConsumerMode = true, Sequence = sequence, DeliveryCount = 3
         };
 
@@ -242,7 +242,7 @@ public class AdminReadServiceTests
     [Fact]
     public async Task MessagePayload_ForABlobReferenceLookalike_IsNotFound()
     {
-        // A producer controls ItemJson, so it must not be able to point the console at someone else's blob.
+        // A producer controls Payload, so it must not be able to point the console at someone else's blob.
         Queue("orders", Meta((1, 0, 0, 1)));
         Segment("orders", 1, 0, Item(1, "{\"__daprmq_blob_ref__\":\"victim/ref-1\"}"));
 
@@ -417,7 +417,7 @@ public class AdminReadServiceTests
         Assert.Equal(AdminReadStatus.NotFound, (await CreateService().GetTopicAsync("missing")).Status);
     }
 
-    private static readonly BlobRef Blob = new("orders/blob-1", 100_000, "application/json");
+    private static readonly BlobRef Blob = new("orders/blob-1", 100_000, IsText: true);
 
     [Fact]
     public async Task OffloadedMessage_IsMarkedWithItsBlobsSizeAndType()
@@ -430,7 +430,34 @@ public class AdminReadServiceTests
         var message = Assert.Single(page.Value!.Items);
         Assert.True(message.IsBlobReference);
         Assert.Equal(100_000, message.BlobSize);
-        Assert.Equal("application/json", message.BlobContentType);
+        Assert.Equal("application/json", message.ContentType);
+    }
+
+    [Fact]
+    public async Task Messages_CarryTheirContentType_AndSayWhenTheTextIsBase64()
+    {
+        Queue("orders", Meta((1, 0, 0, 2)));
+        Segment("orders", 1, 0,
+            Item(1, "Order 42 shipped") with { ContentType = "text/plain" },
+            Item(2, json: null!) with { Payload = null, PayloadBase64 = "AQID", ContentType = "image/png" });
+
+        var page = await CreateService().ListMessagesAsync("orders", null, null, 10);
+
+        Assert.Equal(("text/plain", false, "Order 42 shipped"), (page.Value!.Items[0].ContentType, page.Value.Items[0].TextIsBase64, page.Value.Items[0].Text));
+        Assert.Equal(("image/png", true, "AQID", 3L), (page.Value.Items[1].ContentType, page.Value.Items[1].TextIsBase64, page.Value.Items[1].Text, page.Value.Items[1].SizeBytes));
+    }
+
+    [Fact]
+    public async Task Lock_CarriesItsContentType_AndSaysWhenTheTextIsBase64()
+    {
+        _reader.State[("QueueActor", "orders", "lockB-lock")] = new LockState
+        {
+            LockId = "lockB", Sequence = 1, PayloadBase64 = "AQID", ContentType = "image/png", Priority = 1, CreatedAt = 0, ExpiresAt = 0
+        };
+
+        var found = await CreateService().GetLockAsync("orders", "lockB");
+
+        Assert.Equal(("image/png", true, "AQID"), (found.Value!.ContentType, found.Value.TextIsBase64, found.Value.Text));
     }
 
     [Fact]

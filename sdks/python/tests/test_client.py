@@ -7,6 +7,7 @@ from daprmq_client import (
     AcknowledgeOutcome,
     DaprMQClient,
     EnqueueItem,
+    json_item,
     InvalidLeaseIdError,
     LockExpiredError,
     LockAcknowledgeResult,
@@ -35,7 +36,7 @@ class TestEnqueue:
             200, {"success": True, "message": "Enqueued 1 items", "itemsEnqueued": 1, "itemsDeduplicated": 0}
         )
 
-        result = await client.enqueue("my-queue", [EnqueueItem(item={"task": "send_email"}, priority=0, session_id="order-42")])
+        result = await client.enqueue("my-queue", [json_item({"task": "send_email"}, priority=0, session_id="order-42")])
 
         assert result.success is True
         assert result.items_enqueued == 1
@@ -49,13 +50,13 @@ class TestEnqueue:
         client, _ = make_client(400, {"message": "bad item", "success": False})
 
         with pytest.raises(ValidationError):
-            await client.enqueue("q", [EnqueueItem(item={})])
+            await client.enqueue("q", [json_item({})])
 
 
 class TestDequeueLocked:
     async def test_sends_headers_and_maps_items(self) -> None:
         client, transport = make_client(
-            200, {"items": [{"item": {"task": "x"}, "priority": 0, "lockId": "L1", "lockExpiresAt": 123.0}], "locked": False}
+            200, {"items": [{"payload": '{"task":"x"}', "priority": 0, "lockId": "L1", "lockExpiresAt": 123.0}], "locked": False}
         )
 
         result = await client.dequeue_locked("q", count=5, lock_ttl_seconds=60, lease_id="lease-1")
@@ -63,6 +64,7 @@ class TestDequeueLocked:
         assert result is not None
         assert len(result.items) == 1
         assert result.items[0].lock_id == "L1"
+        assert result.items[0].decode_json() == {"task": "x"}
         assert transport.last_request.headers["require-ack"] == "true"
         assert transport.last_request.headers["count"] == "5"
         assert transport.last_request.headers["ttl-seconds"] == "60"
@@ -287,13 +289,13 @@ async def test_enqueue_413_raises_payload_too_large_with_the_servers_advice() ->
     client, _ = make_client(413, {"success": False, "message": "raise dapr.maxBodySize", "errorCode": "PAYLOAD_TOO_LARGE"})
 
     with pytest.raises(PayloadTooLargeError, match="raise dapr.maxBodySize"):
-        await client.enqueue("q", [EnqueueItem(item={})])
+        await client.enqueue("q", [json_item({})])
 
 
 async def test_dequeue_locked_maps_each_items_delivery_count() -> None:
     client, _ = make_client(
         200,
-        {"items": [{"item": 1, "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "deliveryCount": 3}], "locked": False},
+        {"items": [{"payload": "1", "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "deliveryCount": 3}], "locked": False},
     )
 
     result = await client.dequeue_locked("q")

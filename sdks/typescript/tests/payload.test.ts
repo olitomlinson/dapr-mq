@@ -190,13 +190,13 @@ describe("openPayload", () => {
 
     const [item] = (await client(fetchImpl).dequeueLocked("q"))!.items;
 
-    expect([item.item, item.objectClaimToken, item.payloadSize, item.contentType]).toEqual([undefined, "tok", 10, "image/png"]);
+    expect([item.text, item.objectClaimToken, item.payloadSize, item.contentType]).toEqual([undefined, "tok", 10, "image/png"]);
     expect(await (await item.openPayload()).text()).toBe("png!");
     expect(requests[1].url).toBe("http://localhost:5000/object/tok");
   });
 
   it("returns an inline item's JSON", async () => {
-    const locked = { items: [{ item: { n: 1 }, priority: 1, lockId: "l1", lockExpiresAt: 1 }], locked: false };
+    const locked = { items: [{ payload: JSON.stringify({ n: 1 }), priority: 1, lockId: "l1", lockExpiresAt: 1 }], locked: false };
     const [item] = (await client(sequence(json(200, locked)).fetchImpl).dequeueLocked("q"))!.items;
 
     const payload = await item.openPayload();

@@ -58,9 +58,13 @@ public partial class TopicController
             }
 
             // Stamped once, here, as on publish: every subscriber's copy expires at the same moment.
+            if (Request.ContentType is { Length: > TypedPayloadValidator.MaxContentTypeLength })
+            {
+                return BadRequest(new ApiErrorResponse($"Content-Type must be at most {TypedPayloadValidator.MaxContentTypeLength} characters", ErrorCode: "VALIDATION_ERROR"));
+            }
+
             var item = _expiryStamper.Stamp(new EnqueueItem
             {
-                ItemJson = string.Empty,
                 Priority = priority,
                 IdempotencyKey = idempotency_key,
                 ApplicationProperties = properties
@@ -69,18 +73,14 @@ public partial class TopicController
             StoredPayload stored;
             try
             {
-                stored = await _payloads.StoreSharedStreamAsync(OwnerId(topicId), Request.Body, Request.ContentType, item.ExpiryAt, cancellationToken);
-            }
-            catch (InvalidPayloadException ex)
-            {
-                return BadRequest(new ApiErrorResponse(ex.Message));
+                stored = await _payloads.StoreSharedStreamAsync(OwnerId(topicId), Request.Body, Request.ContentType, Request.ContentLength, item.ExpiryAt, cancellationToken);
             }
             catch (Exception ex) when (ex is not ObjectTooLargeException and not ObjectStoreFullException)
             {
                 throw new ActorCallException(DeliveryOutcome.NotDelivered, ex);
             }
 
-            return await PublishItemsAsync(topicId, [item with { ItemJson = stored.ItemJson, Blob = stored.Blob }], [deliver_at]);
+            return await PublishItemsAsync(topicId, [item with { PayloadBase64 = stored.PayloadBase64, ContentType = stored.ContentType, Blob = stored.Blob }], [deliver_at]);
         }
         catch (ActorCallException ex)
         {

@@ -33,7 +33,7 @@ public class TopicActorCircuitBreakerTests
     {
         var (actor, state) = await SetupWithFailingSubscriberAsync();
 
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         var circuit = (CircuitBreakerState)state["circuit_a"];
@@ -55,7 +55,7 @@ public class TopicActorCircuitBreakerTests
         double? previousGap = null;
         for (int i = 0; i < 3; i++)
         {
-            await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+            await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
 
             // Force the retry window open so each tick actually attempts (and fails) again.
             if (stateData.TryGetValue("circuit_a", out var existing))
@@ -87,14 +87,14 @@ public class TopicActorCircuitBreakerTests
         var actor = await TopicActorTests.CreateActorAsync(mockStateManager, mockInvoker, config);
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "a" });
 
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         // Simulate an hour having elapsed since the first failure, and reopen the retry window.
         var circuit = (CircuitBreakerState)stateData["circuit_a"];
         stateData["circuit_a"] = circuit with { FirstFailureAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 3601, NextRetryAt = 0 };
 
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         var updated = (CircuitBreakerState)stateData["circuit_a"];
@@ -103,7 +103,7 @@ public class TopicActorCircuitBreakerTests
 
         // Further ticks must not attempt Enqueue at all for a blacklisted subscriber.
         var invocationsBefore = mockInvoker.Invocations.Count;
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
         Assert.Equal(invocationsBefore, mockInvoker.Invocations.Count);
     }
@@ -128,12 +128,12 @@ public class TopicActorCircuitBreakerTests
         var actor = await TopicActorTests.CreateActorAsync(mockStateManager, mockInvoker);
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "a" });
 
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
         Assert.True(stateData.ContainsKey("circuit_a"));
 
         stateData["circuit_a"] = ((CircuitBreakerState)stateData["circuit_a"]) with { NextRetryAt = 0 };
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         Assert.False(stateData.ContainsKey("circuit_a"));
@@ -168,7 +168,7 @@ public class TopicActorCircuitBreakerTests
             .ReturnsAsync(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
 
         var actor2 = await TopicActorTests.CreateActorAsync(mockStateManager, successInvoker);
-        await actor2.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor2.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor2.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         var metadata = (TopicMetadata)stateData["metadata"];
@@ -230,7 +230,7 @@ public class TopicActorCircuitBreakerTests
             Blacklisted = true
         };
 
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         var metadata = (TopicMetadata)stateData["metadata"];

@@ -21,7 +21,7 @@ func TestR01_WaitForReady_Returns_And_An_Enqueue_Then_Succeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := client.Enqueue(ctx, newQueueID(), []daprmq.EnqueueItem{{Item: map[string]int{"seq": 1}}}, nil)
+	result, err := client.Enqueue(ctx, newQueueID(), []daprmq.EnqueueItem{{Text: jsonText(map[string]int{"seq": 1})}}, nil)
 	if err != nil || result.ItemsEnqueued != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -38,7 +38,7 @@ func TestR04_Server_Unreachable_Returns_Unavailable_Not_A_Hang(t *testing.T) {
 	defer unreachable.Close()
 
 	started := time.Now()
-	_, err = unreachable.Enqueue(context.Background(), newQueueID(), []daprmq.EnqueueItem{{Item: 1}}, nil)
+	_, err = unreachable.Enqueue(context.Background(), newQueueID(), []daprmq.EnqueueItem{{Text: jsonText(1)}}, nil)
 
 	var mqErr *daprmq.Error
 	if !errors.As(err, &mqErr) || mqErr.Code != daprmq.CodeUnavailable || mqErr.Operation != "Enqueue" {
@@ -53,8 +53,8 @@ func TestR05_AutoIdempotencyKeys_Fill_Missing_Keys_And_Keep_Given_Ones(t *testin
 	client := newClient(t, &daprmq.ClientOptions{Retry: daprmq.RetryOptions{AutoIdempotencyKeys: true}})
 	queueID := newQueueID()
 	items := []daprmq.EnqueueItem{
-		{Item: map[string]int{"seq": 1}, IdempotencyKey: "mine-" + newQueueID()},
-		{Item: map[string]int{"seq": 2}},
+		{Text: jsonText(map[string]int{"seq": 1}), IdempotencyKey: "mine-" + newQueueID()},
+		{Text: jsonText(map[string]int{"seq": 2})},
 	}
 
 	if _, err := client.Enqueue(context.Background(), queueID, items, nil); err != nil {

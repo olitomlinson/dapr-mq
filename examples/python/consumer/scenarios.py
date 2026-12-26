@@ -33,8 +33,8 @@ async def run_basic(client: DaprMQClient, queue_id: str, log: LogFn) -> list[dic
 
     for it in result.items:
         await client.acknowledge(queue_id, it.lock_id)
-        log("INFO", f"Acknowledged item {it.item} (lockId={it.lock_id})")
-        steps.append({"action": "acknowledge", "detail": f"acked item {it.item}"})
+        log("INFO", f"Acknowledged item {it.decode_json()} (lockId={it.lock_id})")
+        steps.append({"action": "acknowledge", "detail": f"acked item {it.decode_json()}"})
 
     return steps
 
@@ -42,7 +42,7 @@ async def run_basic(client: DaprMQClient, queue_id: str, log: LogFn) -> list[dic
 async def run_ack_deadletter(client: DaprMQClient, queue_id: str, log: LogFn) -> list[dict]:
     dlq_id = f"{queue_id}-deadletter"
 
-    result = await client.dequeue_locked(queue_id, count=3, ttl_seconds=10)
+    result = await client.dequeue_locked(queue_id, count=3, lock_ttl_seconds=10)
     if result is None or not result.items:
         log("INFO", f"Queue {queue_id} empty — run the producer's scenario first")
         return [{"action": "dequeue", "detail": EMPTY_QUEUE_DETAIL}]
@@ -53,7 +53,7 @@ async def run_ack_deadletter(client: DaprMQClient, queue_id: str, log: LogFn) ->
 
     expire_pending = False
     for it in result.items:
-        outcome = (it.item or {}).get("outcome", "ack") if isinstance(it.item, dict) else "ack"
+        outcome = (it.decode_json() or {}).get("outcome", "ack") if isinstance(it.decode_json(), dict) else "ack"
 
         if outcome == "deadletter":
             await client.dead_letter(queue_id, it.lock_id)
@@ -72,23 +72,23 @@ async def run_ack_deadletter(client: DaprMQClient, queue_id: str, log: LogFn) ->
         steps.append({"action": "wait", "detail": "waiting 11s for outcome=expire item's lock to expire"})
         await asyncio.sleep(11)
 
-        redelivered = await client.dequeue_locked(queue_id, count=3, ttl_seconds=10)
+        redelivered = await client.dequeue_locked(queue_id, count=3, lock_ttl_seconds=10)
         if redelivered is not None and redelivered.items:
             log("INFO", f"Dequeued {len(redelivered.items)} redelivered item(s) from {queue_id}")
             steps.append({"action": "dequeue", "detail": "dequeued expired item again via redelivery"})
             for it in redelivered.items:
                 await client.acknowledge(queue_id, it.lock_id)
-                log("INFO", f"Acknowledged redelivered item outcome=expire ({it.item})")
+                log("INFO", f"Acknowledged redelivered item outcome=expire ({it.decode_json()})")
                 steps.append({"action": "acknowledge", "detail": "acked redelivered item outcome=expire (drained)"})
         else:
             log("WARN", f"Expected a redelivered item from {queue_id} but none arrived")
             steps.append({"action": "dequeue", "detail": "no redelivered item found on retry (unexpected)"})
 
-    dlq_result = await client.dequeue_locked(dlq_id, count=1, ttl_seconds=10)
+    dlq_result = await client.dequeue_locked(dlq_id, count=1, lock_ttl_seconds=10)
     if dlq_result is not None and dlq_result.items:
         for it in dlq_result.items:
-            log("INFO", f"Dequeued dead-lettered item from {dlq_id}: {it.item}")
-            steps.append({"action": "dequeue", "detail": f"dequeued dead-lettered item from {dlq_id}: {it.item}"})
+            log("INFO", f"Dequeued dead-lettered item from {dlq_id}: {it.decode_json()}")
+            steps.append({"action": "dequeue", "detail": f"dequeued dead-lettered item from {dlq_id}: {it.decode_json()}"})
             await client.acknowledge(dlq_id, it.lock_id)
             log("INFO", f"Acknowledged item from {dlq_id} (drained)")
             steps.append({"action": "acknowledge", "detail": f"acked item from {dlq_id} (drained)"})
@@ -105,13 +105,13 @@ async def run_priority(client: DaprMQClient, queue_id: str, log: LogFn) -> list[
         log("INFO", f"Queue {queue_id} empty — run the producer's scenario first")
         return [{"action": "dequeue", "detail": EMPTY_QUEUE_DETAIL}]
 
-    order = [it.item.get("n") if isinstance(it.item, dict) else None for it in result.items]
+    order = [it.decode_json().get("n") if isinstance(it.decode_json(), dict) else None for it in result.items]
     log("INFO", f"Dequeued {len(result.items)} items from {queue_id} in order n={order}")
     steps = [{"action": "dequeue", "detail": f"dequeued {len(result.items)} items in order n={order}"}]
 
     for it in result.items:
         await client.acknowledge(queue_id, it.lock_id)
-        n = it.item.get("n") if isinstance(it.item, dict) else None
+        n = it.decode_json().get("n") if isinstance(it.decode_json(), dict) else None
         log("INFO", f"Acknowledged item n={n} (priority={it.priority})")
         steps.append({"action": "acknowledge", "detail": f"acked item n={n} (priority={it.priority})"})
 
@@ -125,14 +125,14 @@ async def _drain_session(client: DaprMQClient, queue_id: str, session_id: str, l
     steps: list[dict] = []
     session_queue_id = f"{queue_id}-session-{session_id}"
     try:
-        dequeued = await client.dequeue_locked(session_queue_id, count=10, ttl_seconds=30, lease_id=lease_id)
+        dequeued = await client.dequeue_locked(session_queue_id, count=10, lock_ttl_seconds=30, lease_id=lease_id)
         if dequeued is None or not dequeued.items:
             log("WARN", f"No items dequeued for session {session_id} from {session_queue_id}")
             steps.append(
                 {"action": "dequeue", "detail": f"queue empty for session {session_id} — run the producer's scenario first"}
             )
         else:
-            seqs = [it.item.get("seq") if isinstance(it.item, dict) else None for it in dequeued.items]
+            seqs = [it.decode_json().get("seq") if isinstance(it.decode_json(), dict) else None for it in dequeued.items]
             log("INFO", f"Dequeued {len(dequeued.items)} items for session {session_id} in order seq={seqs}")
             steps.append(
                 {
@@ -142,7 +142,7 @@ async def _drain_session(client: DaprMQClient, queue_id: str, session_id: str, l
             )
             for it in dequeued.items:
                 await client.acknowledge(session_queue_id, it.lock_id, lease_id=lease_id)
-                seq = it.item.get("seq") if isinstance(it.item, dict) else None
+                seq = it.decode_json().get("seq") if isinstance(it.decode_json(), dict) else None
                 log("INFO", f"Acknowledged item session={session_id} seq={seq}")
                 steps.append({"action": "acknowledge", "detail": f"acked item session={session_id} seq={seq}"})
     finally:
@@ -204,7 +204,7 @@ async def run_idempotency(client: DaprMQClient, queue_id: str, log: LogFn) -> li
         log("INFO", f"Queue {queue_id} empty — run the producer's scenario first")
         return [{"action": "dequeue", "detail": EMPTY_QUEUE_DETAIL}]
 
-    order = [it.item.get("n") if isinstance(it.item, dict) else None for it in result.items]
+    order = [it.decode_json().get("n") if isinstance(it.decode_json(), dict) else None for it in result.items]
     log(
         "INFO",
         f"Dequeued {len(result.items)} item(s) n={order} from {queue_id} - expecting 2 (n=1, n=3); "
@@ -219,7 +219,7 @@ async def run_idempotency(client: DaprMQClient, queue_id: str, log: LogFn) -> li
 
     for it in result.items:
         await client.acknowledge(queue_id, it.lock_id)
-        n = it.item.get("n") if isinstance(it.item, dict) else None
+        n = it.decode_json().get("n") if isinstance(it.decode_json(), dict) else None
         log("INFO", f"Acknowledged item n={n}")
         steps.append({"action": "acknowledge", "detail": f"acked item n={n}"})
 

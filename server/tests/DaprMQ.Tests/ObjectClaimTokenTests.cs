@@ -23,7 +23,7 @@ public class ObjectClaimTokenTests
     {
         var issuer = new ObjectClaimTokenIssuer(new ObjectClaimTokenConfig { SigningKey = SigningKey, TokenTtl = TimeSpan.FromMinutes(5) });
 
-        var token = issuer.Issue("orders", new BlobRef("orders/obj-1", 5_000_000, "application/json"));
+        var token = issuer.Issue("orders", new BlobRef("orders/obj-1", 5_000_000, IsText: true), "application/json");
 
         Assert.True(issuer.TryResolve(token, out var claim, out _));
         Assert.Equal("orders/obj-1", claim!.BlobReference);

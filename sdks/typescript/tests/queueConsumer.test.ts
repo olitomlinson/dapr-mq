@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { StreamClosedError } from "../src/errors.js";
+import { deliveredPayload } from "../src/payload.js";
 import { QueueConsumer, type QueueCapableClient, type QueueMessageContext } from "../src/queueConsumer.js";
 import type { ConsumeOptions, QueueDelivery } from "../src/types.js";
 
@@ -22,7 +23,7 @@ class FakeStream {
     };
     this.push({
       lockId,
-      item: { n: 1 },
+      ...deliveredPayload({ text: '{"n":1}' }, () => Promise.reject(new Error("no object"))),
       priority: 1,
       lockExpiresAt: 0,
       deliveryCount,
@@ -153,7 +154,8 @@ describe("QueueConsumer", () => {
     await consumer.stop();
 
     expect(stream.settled).toEqual([["ack", "L1"]]);
-    expect(contexts).toEqual([{ queueId: "q", lockId: "L1", item: { n: 1 }, priority: 1, deliveryCount: 3 }]);
+    expect(contexts).toEqual([expect.objectContaining({ queueId: "q", lockId: "L1", text: JSON.stringify({ n: 1 }), contentType: "application/json", priority: 1, deliveryCount: 3 })]);
+    expect(contexts[0]!.decodeJson()).toEqual({ n: 1 });
   });
 
   it("nacks a failed message by default", async () => {

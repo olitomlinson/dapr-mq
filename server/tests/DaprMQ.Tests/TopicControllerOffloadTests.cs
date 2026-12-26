@@ -17,7 +17,7 @@ namespace DaprMQ.Tests;
 /// </summary>
 public partial class TopicControllerOffloadTests
 {
-    private static readonly BlobRef Shared = new("topic_t/a", 100_000, "application/json", Shared: true);
+    private static readonly BlobRef Shared = new("topic_t/a", 100_000, IsText: true, Shared: true);
     private readonly Mock<ITopicActorInvoker> _topic = new();
     private readonly Mock<IScheduleActorInvoker> _schedule = new();
     private readonly Mock<IPayloadStore> _payloads = new();
@@ -31,7 +31,7 @@ public partial class TopicControllerOffloadTests
         _payloads.Setup(p => p.OffloadSharedAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<EnqueueItem>>(), It.IsAny<CancellationToken>()))
             .Callback((string prefix, IReadOnlyList<EnqueueItem> _, CancellationToken _) => _prefix = prefix)
             .ReturnsAsync((string _, IReadOnlyList<EnqueueItem> items, CancellationToken _) =>
-                items.Select(item => item with { ItemJson = string.Empty, Blob = Shared }).ToList());
+                items.Select(item => item with { Payload = string.Empty, Blob = Shared }).ToList());
         _payloads.Setup(p => p.DeleteAsync(It.IsAny<IEnumerable<BlobRef?>>()))
             .Callback((IEnumerable<BlobRef?> blobs) => _deleted.AddRange(blobs))
             .Returns(Task.CompletedTask);
@@ -51,7 +51,7 @@ public partial class TopicControllerOffloadTests
             .ThrowsAsync(new ActorCallException(outcome, new Exception("boom")));
 
     private static ApiPublishRequest OneItem(DateTimeOffset? deliverAt = null) =>
-        new([new ApiEnqueueItem(JsonDocument.Parse("{\"n\":1}").RootElement, DeliverAt: deliverAt)]);
+        new([new ApiEnqueueItem(JsonDocument.Parse("{\"n\":1}").RootElement.GetRawText(), DeliverAt: deliverAt)]);
 
     private static int StatusOf(IActionResult result) => result switch
     {

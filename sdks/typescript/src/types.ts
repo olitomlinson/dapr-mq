@@ -1,8 +1,17 @@
 import type { DaprMQError } from "./errors.js";
-import type { PayloadReference } from "./payload.js";
+import type { DeliveredPayload } from "./payload.js";
 
+/**
+ * One item to enqueue: `text` or `bytes`, exactly one, with a `contentType` (application/json when
+ * omitted). Each comes back in the form it was sent. `jsonItem` builds a JSON item.
+ */
 export interface EnqueueItem {
-  item: unknown;
+  /** The payload as text, sent as is. */
+  text?: string;
+  /** The payload as raw bytes (base64 on the HTTP wire). */
+  bytes?: Uint8Array;
+  /** A media type, at most 255 characters; application/json when omitted. */
+  contentType?: string;
   priority?: number;
   idempotencyKey?: string;
   /** Routes the item to that session of the queue. Every item in one enqueue call must have the same sessionId (or none); the server rejects a call that mixes them. */
@@ -24,6 +33,11 @@ export interface EnqueueItem {
    * the server rejects more than 64, or more than 64 KiB in all.
    */
   applicationProperties?: Record<string, string>;
+}
+
+/** An item whose payload is `value` serialized as JSON, as application/json, with any other fields. */
+export function jsonItem(value: unknown, fields: Omit<EnqueueItem, "text" | "bytes" | "contentType"> = {}): EnqueueItem {
+  return { ...fields, text: JSON.stringify(value) };
 }
 
 /** The producer's application properties, delivered with the item: empty when it has none. */
@@ -54,9 +68,7 @@ export interface EnqueueResult {
   scheduleIds?: string[];
 }
 
-export interface DequeueLockedItem extends MessageExpiry, PayloadReference, ApplicationProperties {
-  /** Undefined when the payload came as objectClaimToken. */
-  item: unknown;
+export interface DequeueLockedItem extends MessageExpiry, DeliveredPayload, ApplicationProperties {
   priority: number;
   lockId: string;
   lockExpiresAt: number;
@@ -116,10 +128,9 @@ export interface SessionLease {
  * applies it when it calls Acknowledge/DeadLetter/Nack on the caller's behalf), so
  * ack/deadLetter/nack are the only way to resolve this item.
  */
-export interface SessionDelivery extends MessageExpiry, PayloadReference, ApplicationProperties {
+export interface SessionDelivery extends MessageExpiry, DeliveredPayload, ApplicationProperties {
   sessionId: string;
   lockId: string;
-  item: unknown;
   priority: number;
   lockExpiresAt: number;
   ack(): Promise<void>;
@@ -133,9 +144,8 @@ export interface SessionDelivery extends MessageExpiry, PayloadReference, Applic
  * rejected settlement arrives later through `onSettleFailed`; the promises here only cover sending
  * the frame.
  */
-export interface QueueDelivery extends MessageExpiry, PayloadReference, ApplicationProperties {
+export interface QueueDelivery extends MessageExpiry, DeliveredPayload, ApplicationProperties {
   lockId: string;
-  item: unknown;
   priority: number;
   lockExpiresAt: number;
   /** 1 on a first delivery, 2 on the first redelivery after a nack or a lapsed lock, and so on. */

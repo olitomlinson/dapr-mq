@@ -27,7 +27,7 @@ async def test_yields_a_delivered_item_and_ack_writes_an_ack_frame() -> None:
     )
     call.emit(
         daprmq_pb2.ConsumeSessionResponse(
-            delivered=daprmq_pb2.SessionDelivered(lock_id="L1", item_json='{"task":"x"}', priority=0, lock_expires_at=123.0)
+            delivered=daprmq_pb2.SessionDelivered(lock_id="L1", payload='{"task":"x"}', priority=0, lock_expires_at=123.0)
         )
     )
     call.emit_end()
@@ -40,7 +40,7 @@ async def test_yields_a_delivered_item_and_ack_writes_an_ack_frame() -> None:
     assert len(deliveries) == 1
     assert deliveries[0].session_id == "order-42"
     assert deliveries[0].lock_id == "L1"
-    assert deliveries[0].item == {"task": "x"}
+    assert deliveries[0].decode_json() == {"task": "x"}
 
     assert len(call.written) == 2  # Start, then Ack
     assert call.written[0].HasField("start")
@@ -98,7 +98,7 @@ async def test_dead_letter_writes_a_dead_letter_frame() -> None:
     call.emit(daprmq_pb2.ConsumeSessionResponse(session_assigned=daprmq_pb2.SessionAssigned(session_id="s1", lease_expires_at=1.0)))
     call.emit(
         daprmq_pb2.ConsumeSessionResponse(
-            delivered=daprmq_pb2.SessionDelivered(lock_id="L2", item_json="{}", priority=1, lock_expires_at=1.0)
+            delivered=daprmq_pb2.SessionDelivered(lock_id="L2", payload="{}", priority=1, lock_expires_at=1.0)
         )
     )
     call.emit_end()
@@ -116,7 +116,7 @@ async def test_nack_writes_a_nack_frame() -> None:
     call.emit(daprmq_pb2.ConsumeSessionResponse(session_assigned=daprmq_pb2.SessionAssigned(session_id="s1", lease_expires_at=1.0)))
     call.emit(
         daprmq_pb2.ConsumeSessionResponse(
-            delivered=daprmq_pb2.SessionDelivered(lock_id="L3", item_json="{}", priority=1, lock_expires_at=1.0)
+            delivered=daprmq_pb2.SessionDelivered(lock_id="L3", payload="{}", priority=1, lock_expires_at=1.0)
         )
     )
     call.emit_end()
@@ -129,7 +129,7 @@ async def test_nack_writes_a_nack_frame() -> None:
 
 def delivered(lock_id: str) -> daprmq_pb2.ConsumeSessionResponse:
     return daprmq_pb2.ConsumeSessionResponse(
-        delivered=daprmq_pb2.SessionDelivered(lock_id=lock_id, item_json="{}", priority=0, lock_expires_at=1.0)
+        delivered=daprmq_pb2.SessionDelivered(lock_id=lock_id, payload="{}", priority=0, lock_expires_at=1.0)
     )
 
 

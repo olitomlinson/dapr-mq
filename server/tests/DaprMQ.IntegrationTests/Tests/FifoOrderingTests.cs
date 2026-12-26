@@ -20,7 +20,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
             var itemElement = JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" });
             var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
             {
-                new ApiEnqueueItem(itemElement, Priority: 1)
+                new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
             });
 
             var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{fixture.QueueId}/enqueue", enqueueRequest);
@@ -42,7 +42,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
         Assert.Equal(10, result.Items.Count);
 
         var actualIds = result.Items.Select(dequeueItem =>
-            ((JsonElement)dequeueItem.Item).GetProperty("id").GetInt32()).ToList();
+            (JsonDocument.Parse(dequeueItem.Payload!).RootElement).GetProperty("id").GetInt32()).ToList();
 
         // Assert - Verify FIFO ordering
         Assert.Equal(expectedIds, actualIds);
@@ -58,7 +58,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
             var itemElement = JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" });
             var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
             {
-                new ApiEnqueueItem(itemElement, Priority: 1)
+                new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
             });
 
             var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{fixture.QueueId}/enqueue", enqueueRequest);
@@ -79,7 +79,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
         Assert.Equal(100, result.Items.Count);
 
         var actualIds = result.Items.Select(dequeueItem =>
-            ((JsonElement)dequeueItem.Item).GetProperty("id").GetInt32()).ToList();
+            (JsonDocument.Parse(dequeueItem.Payload!).RootElement).GetProperty("id").GetInt32()).ToList();
 
         // Assert - Verify FIFO ordering
         Assert.Equal(expectedIds, actualIds);
@@ -107,7 +107,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "single-item" });
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
         var enqueueResponse = await fixture.ApiClient.PostAsJsonAsync($"/queue/{fixture.QueueId}-{unique}/enqueue", enqueueRequest);
         enqueueResponse.EnsureSuccessStatusCode();
@@ -147,7 +147,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
             var itemElement = JsonSerializer.SerializeToElement(new { id = i, value = $"item-{i}" });
             var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
             {
-                new ApiEnqueueItem(itemElement, Priority: 1)
+                new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
             });
 
             var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{fixture.QueueId}/enqueue", enqueueRequest);
@@ -171,7 +171,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
             Assert.Equal(100, result.Items.Count);
 
             var batchIds = result.Items.Select(dequeueItem =>
-                ((JsonElement)dequeueItem.Item).GetProperty("id").GetInt32()).ToList();
+                (JsonDocument.Parse(dequeueItem.Payload!).RootElement).GetProperty("id").GetInt32()).ToList();
             actualIds.AddRange(batchIds);
         }
 

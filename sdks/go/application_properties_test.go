@@ -18,8 +18,8 @@ func TestEnqueueSendsApplicationPropertiesOnlyWhenSet(t *testing.T) {
 	transport := newSequence(okEnqueue)
 
 	if _, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{
-		{Item: 1, ApplicationProperties: wantProps},
-		{Item: 2},
+		{Text: jsonText(1), ApplicationProperties: wantProps},
+		{Text: jsonText(2)},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestEnqueueSendsApplicationPropertiesOnlyWhenSet(t *testing.T) {
 func TestPublishSendsApplicationProperties(t *testing.T) {
 	transport := newSequence(respond(202, map[string]any{"accepted": true, "publishId": "p1", "sequence": 0}, nil))
 
-	if _, err := newTestClient(t, transport, fastRetry).Publish(bg, "t", []EnqueueItem{{Item: 1, ApplicationProperties: wantProps}}, nil); err != nil {
+	if _, err := newTestClient(t, transport, fastRetry).Publish(bg, "t", []EnqueueItem{{Text: jsonText(1), ApplicationProperties: wantProps}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -49,8 +49,8 @@ func TestPublishSendsApplicationProperties(t *testing.T) {
 func TestDequeueLockedReturnsEachItemsApplicationProperties(t *testing.T) {
 	transport := newSequence(ok(map[string]any{
 		"items": []any{
-			map[string]any{"item": 1, "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "applicationProperties": wantProps},
-			map[string]any{"item": 2, "priority": 1, "lockId": "L2", "lockExpiresAt": 1.0},
+			map[string]any{"payload": "1", "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "applicationProperties": wantProps},
+			map[string]any{"payload": "2", "priority": 1, "lockId": "L2", "lockExpiresAt": 1.0},
 		},
 	}))
 

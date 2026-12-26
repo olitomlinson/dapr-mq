@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
 
@@ -28,13 +29,13 @@ public class TransportLimitTests(DaprTestFixture fixture) : IntegrationTestBase(
             GrpcAddress = Fixture.GrpcUrl
         });
         var queueId = NewQueueId();
-        var result = await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { data = new string('a', DataLength) })]);
+        var result = await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { data = new string('a', DataLength) })]);
         Assert.True(result.Success);
 
         var received = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var consumer = new QueueConsumer(client, queueId, new QueueConsumerOptions(), (ctx, _) =>
         {
-            received.TrySetResult(ctx.Item.GetProperty("data").GetString()!.Length);
+            received.TrySetResult(ctx.DecodeJson<JsonElement>().GetProperty("data").GetString()!.Length);
             return Task.CompletedTask;
         });
         await consumer.StartAsync();

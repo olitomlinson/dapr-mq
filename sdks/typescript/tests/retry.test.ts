@@ -81,7 +81,7 @@ describe("retries", () => {
   it("sends the remaining retry time on every attempt, not a call deadline", async () => {
     const { fetchImpl, requests } = sequence(ok(OK));
 
-    await client(fetchImpl).enqueue("q", [{ item: { n: 1 } }]);
+    await client(fetchImpl).enqueue("q", [{ text: JSON.stringify({ n: 1 }) }]);
 
     const ms = Number(requests[0].headers["daprmq-retry-timeout"]);
     expect(ms).toBeGreaterThanOrEqual(4000);
@@ -96,7 +96,7 @@ describe("retries", () => {
       return json(200, OK);
     }) as typeof fetch;
 
-    const result = await client(fetchImpl, { ...FAST, timeoutMs: 50 }).enqueue("q", [{ item: { n: 1 } }]);
+    const result = await client(fetchImpl, { ...FAST, timeoutMs: 50 }).enqueue("q", [{ text: JSON.stringify({ n: 1 }) }]);
 
     expect(result.success).toBe(true);
   });
@@ -131,7 +131,7 @@ describe("retries", () => {
       return json(200, OK);
     }) as typeof fetch;
 
-    await client(fetchImpl).enqueue("q", [{ item: { n: 1 } }]);
+    await client(fetchImpl).enqueue("q", [{ text: JSON.stringify({ n: 1 }) }]);
 
     expect(attempts).toBe(3);
   });
@@ -162,7 +162,7 @@ describe("retries", () => {
     const { fetchImpl, requests } = sequence(unknown);
 
     const error = await client(fetchImpl)
-      .enqueue("q", [{ item: { n: 1 }, idempotencyKey: "k1" }, { item: { n: 2 } }])
+      .enqueue("q", [{ text: JSON.stringify({ n: 1 }), idempotencyKey: "k1" }, { text: JSON.stringify({ n: 2 }) }])
       .catch((e) => e);
 
     expect(error).toBeInstanceOf(DeliveryUnknownError);
@@ -173,7 +173,7 @@ describe("retries", () => {
   it("retries an unknown enqueue whose items are all keyed", async () => {
     const { fetchImpl, requests } = sequence(unknown, ok(OK));
 
-    await client(fetchImpl).enqueue("q", [{ item: { n: 1 }, idempotencyKey: "k1" }]);
+    await client(fetchImpl).enqueue("q", [{ text: JSON.stringify({ n: 1 }), idempotencyKey: "k1" }]);
 
     expect(requests).toHaveLength(2);
   });
@@ -182,8 +182,8 @@ describe("retries", () => {
     const { fetchImpl, requests } = sequence(unknown, ok(OK));
 
     await client(fetchImpl, { ...FAST, autoIdempotencyKeys: true }).enqueue("q", [
-      { item: { n: 1 }, idempotencyKey: "mine" },
-      { item: { n: 2 } },
+      { text: JSON.stringify({ n: 1 }), idempotencyKey: "mine" },
+      { text: JSON.stringify({ n: 2 }) },
     ]);
 
     expect(requests).toHaveLength(2);

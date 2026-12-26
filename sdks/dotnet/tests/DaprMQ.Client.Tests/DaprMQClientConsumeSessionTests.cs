@@ -44,11 +44,11 @@ public class DaprMQClientConsumeSessionTests
         {
             Delivered = new SessionDelivered
             {
-                LockId = "L1", ItemJson = "{}", Priority = 0, LockExpiresAt = 123.0,
+                LockId = "L1", Payload = "{}", Priority = 0, LockExpiresAt = 123.0,
                 ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600, OriginalExpiryTtlSeconds = 600
             }
         });
-        responses.Add(new ConsumeSessionResponse { Delivered = new SessionDelivered { LockId = "L2", ItemJson = "{}" } });
+        responses.Add(new ConsumeSessionResponse { Delivered = new SessionDelivered { LockId = "L2", Payload = "{}" } });
         responses.Complete();
 
         var deliveries = new List<SessionDelivery>();
@@ -76,7 +76,7 @@ public class DaprMQClientConsumeSessionTests
         });
         responses.Add(new ConsumeSessionResponse
         {
-            Delivered = new SessionDelivered { LockId = "L1", ItemJson = "{\"task\":\"x\"}", Priority = 0, LockExpiresAt = 123.0 }
+            Delivered = new SessionDelivered { LockId = "L1", Payload = "{\"task\":\"x\"}", Priority = 0, LockExpiresAt = 123.0 }
         });
         responses.Complete();
 
@@ -179,7 +179,7 @@ public class DaprMQClientConsumeSessionTests
         responses.Add(new ConsumeSessionResponse { SessionAssigned = new SessionAssigned { SessionId = "s1", LeaseExpiresAt = 1.0 } });
         responses.Add(new ConsumeSessionResponse
         {
-            Delivered = new SessionDelivered { LockId = "L2", ItemJson = "{}", Priority = 1, LockExpiresAt = 1.0 }
+            Delivered = new SessionDelivered { LockId = "L2", Payload = "{}", Priority = 1, LockExpiresAt = 1.0 }
         });
         responses.Complete();
 
@@ -200,7 +200,7 @@ public class DaprMQClientConsumeSessionTests
         responses.Add(new ConsumeSessionResponse { SessionAssigned = new SessionAssigned { SessionId = "s1", LeaseExpiresAt = 1.0 } });
         responses.Add(new ConsumeSessionResponse
         {
-            Delivered = new SessionDelivered { LockId = "L3", ItemJson = "{}", Priority = 1, LockExpiresAt = 1.0 }
+            Delivered = new SessionDelivered { LockId = "L3", Payload = "{}", Priority = 1, LockExpiresAt = 1.0 }
         });
         responses.Complete();
 
@@ -256,7 +256,7 @@ public class DaprMQClientConsumeSessionTests
 
         public void Deliver(string lockId) => Responses.Add(new ConsumeSessionResponse
         {
-            Delivered = new SessionDelivered { LockId = lockId, ItemJson = "{}", Priority = 0, LockExpiresAt = 123.0 }
+            Delivered = new SessionDelivered { LockId = lockId, Payload = "{}", Priority = 0, LockExpiresAt = 123.0 }
         });
     }
 
@@ -318,7 +318,7 @@ public class DaprMQClientConsumeSessionTests
             requests, responses, Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => new Metadata(),
             () => cancelled = true);
         var client = ClientFor(call);
-        responses.Add(new ConsumeSessionResponse { Delivered = new SessionDelivered { LockId = "L1", ItemJson = "{}" } });
+        responses.Add(new ConsumeSessionResponse { Delivered = new SessionDelivered { LockId = "L1", Payload = "{}" } });
 
         var original = DaprMQClient.SessionDrainTimeout;
         DaprMQClient.SessionDrainTimeout = TimeSpan.FromMilliseconds(200);
@@ -351,10 +351,10 @@ public class DaprMQClientConsumeSessionTests
         var call = new AsyncDuplexStreamingCall<ConsumeSessionRequest, ConsumeSessionResponse>(
             requests, responses, Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => new Metadata(), () => { });
         var client = ClientFor(call);
-        responses.Add(new ConsumeSessionResponse { Delivered = new SessionDelivered { LockId = "L1", ItemJson = "{}" } });
+        responses.Add(new ConsumeSessionResponse { Delivered = new SessionDelivered { LockId = "L1", Payload = "{}" } });
         _ = requests.HalfClosed.ContinueWith(_ =>
         {
-            responses.Add(new ConsumeSessionResponse { Delivered = new SessionDelivered { LockId = "L2", ItemJson = "{}" } });
+            responses.Add(new ConsumeSessionResponse { Delivered = new SessionDelivered { LockId = "L2", Payload = "{}" } });
             responses.Complete();
         });
         using var stop = new CancellationTokenSource();
@@ -407,7 +407,7 @@ public class DaprMQClientConsumeSessionTests
     {
         var (client, _, responses) = CreateClientWithFakeStream();
         responses.Add(new ConsumeSessionResponse { SessionAssigned = new SessionAssigned { SessionId = "s1", LeaseExpiresAt = 1.0 } });
-        var delivered = new SessionDelivered { LockId = "L1", ItemJson = "{}" };
+        var delivered = new SessionDelivered { LockId = "L1", Payload = "{}" };
         delivered.ApplicationProperties.Add("tenant", "acme");
         responses.Add(new ConsumeSessionResponse { Delivered = delivered });
         responses.Complete();

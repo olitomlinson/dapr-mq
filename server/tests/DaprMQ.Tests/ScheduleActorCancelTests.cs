@@ -184,9 +184,9 @@ public partial class ScheduleActorTests
     [Fact]
     public async Task Cancel_AnOffloadedItem_SchedulesItsBlobsDeletionAfterTheCommit()
     {
-        var blob = new BlobRef("orders/blob-1", 100_000, "application/json");
+        var blob = new BlobRef("orders/blob-1", 100_000, IsText: true);
         var actor = await CreateActorAsync();
-        var item = Item("a", T0 + 300) with { Item = new EnqueueItem { ItemJson = string.Empty, Blob = blob } };
+        var item = Item("a", T0 + 300) with { Item = new EnqueueItem { Payload = string.Empty, Blob = blob } };
         var ids = (await actor.Schedule(Request(item))).ScheduleIds;
         var savesBefore = _saves;
         _reaper.Setup(r => r.InvokeMethodAsync(It.IsAny<ActorId>(), BlobReaping.ScheduleDeletionMethod, It.IsAny<ScheduleDeletionRequest>(), It.IsAny<CancellationToken>()))

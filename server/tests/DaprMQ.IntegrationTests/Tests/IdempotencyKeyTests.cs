@@ -17,7 +17,7 @@ public class IdempotencyKeyTests(DaprTestFixture fixture)
     private async Task<ApiEnqueueResponse> EnqueueAsync(string queueId, object payload, string? idempotencyKey = null, int priority = 1)
     {
         var itemElement = JsonSerializer.SerializeToElement(payload);
-        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, priority, idempotencyKey) });
+        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), priority, idempotencyKey) });
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", request);
         var content = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"Enqueue failed: {response.StatusCode} - {content}");
@@ -61,7 +61,7 @@ public class IdempotencyKeyTests(DaprTestFixture fixture)
         var dequeueResult = await DequeueAsync(queueId);
         Assert.NotNull(dequeueResult);
         Assert.Single(dequeueResult!.Items);
-        Assert.Equal(1, ((JsonElement)dequeueResult.Items[0].Item).GetProperty("id").GetInt32());
+        Assert.Equal(1, (JsonDocument.Parse(dequeueResult.Items[0].Payload!).RootElement).GetProperty("id").GetInt32());
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public class IdempotencyKeyTests(DaprTestFixture fixture)
     private async Task<ApiPublishResponse> PublishAsync(string topicId, object payload, string? idempotencyKey = null)
     {
         var itemElement = JsonSerializer.SerializeToElement(payload);
-        var request = new ApiPublishRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, 1, idempotencyKey) });
+        var request = new ApiPublishRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), 1, idempotencyKey) });
         var response = await fixture.ApiClient.PostAsJsonAsync($"/topic/{topicId}/publish", request);
         var content = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == HttpStatusCode.Accepted, $"Publish failed: {response.StatusCode} - {content}");

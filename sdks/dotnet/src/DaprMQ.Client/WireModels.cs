@@ -8,10 +8,10 @@ namespace DaprMQ.Client;
 internal record EnqueueResponseWire(bool Success, string Message, int ItemsEnqueued, int ItemsDeduplicated = 0, int ItemsScheduled = 0, List<string>? ScheduleIds = null);
 
 internal record DequeueLockedItemWire(
-    JsonElement Item, int Priority, string LockId, double LockExpiresAt,
+    string? Payload, string? PayloadBase64, int Priority, string LockId, double LockExpiresAt,
     double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null,
     string? ObjectClaimToken = null, long? PayloadSize = null, string? ContentType = null,
-    Dictionary<string, string>? ApplicationProperties = null, int DeliveryCount = 1);
+    Dictionary<string, string>? ApplicationProperties = null, int DeliveryCount = 1, bool? PayloadIsText = null);
 
 internal record DequeueLockedResponseWire(List<DequeueLockedItemWire> Items, bool Locked, string? Message = null);
 

@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -18,7 +17,7 @@ import (
 func msgSeq(t *testing.T, msg daprmq.QueueMessage) int {
 	t.Helper()
 	var v struct{ Seq int }
-	if err := json.Unmarshal(msg.Item, &v); err != nil {
+	if err := msg.DecodeJSON(&v); err != nil {
 		t.Error(err)
 	}
 	return v.Seq

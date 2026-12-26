@@ -14,7 +14,7 @@ public class TopicTests(DaprTestFixture fixture)
     private async Task<ApiPublishResponse> PublishAsync(string topicId, object payload, int priority = 1, int? expiryTtlSeconds = null)
     {
         var itemElement = JsonSerializer.SerializeToElement(payload);
-        var request = new ApiPublishRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, priority, ExpiryTtlSeconds: expiryTtlSeconds) });
+        var request = new ApiPublishRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), priority, ExpiryTtlSeconds: expiryTtlSeconds) });
         var response = await fixture.ApiClient.PostAsJsonAsync($"/topic/{topicId}/publish", request);
         var content = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == HttpStatusCode.Accepted, $"Publish failed: {response.StatusCode} - {content}");
@@ -87,8 +87,8 @@ public class TopicTests(DaprTestFixture fixture)
         Assert.NotNull(itemsB);
         Assert.Single(itemsA!.Items);
         Assert.Single(itemsB!.Items);
-        Assert.Equal(1, ((JsonElement)itemsA.Items[0].Item).GetProperty("id").GetInt32());
-        Assert.Equal(1, ((JsonElement)itemsB.Items[0].Item).GetProperty("id").GetInt32());
+        Assert.Equal(1, (JsonDocument.Parse(itemsA.Items[0].Payload!).RootElement).GetProperty("id").GetInt32());
+        Assert.Equal(1, (JsonDocument.Parse(itemsB.Items[0].Payload!).RootElement).GetProperty("id").GetInt32());
     }
 
     [Fact]
@@ -130,8 +130,8 @@ public class TopicTests(DaprTestFixture fixture)
         Assert.Equal(2, itemsA!.Items.Count);
         Assert.Equal(2, itemsB!.Items.Count);
 
-        var idsA = itemsA.Items.Select(i => ((JsonElement)i.Item).GetProperty("id").GetInt32()).ToList();
-        var idsB = itemsB.Items.Select(i => ((JsonElement)i.Item).GetProperty("id").GetInt32()).ToList();
+        var idsA = itemsA.Items.Select(i => (JsonDocument.Parse(i.Payload!).RootElement).GetProperty("id").GetInt32()).ToList();
+        var idsB = itemsB.Items.Select(i => (JsonDocument.Parse(i.Payload!).RootElement).GetProperty("id").GetInt32()).ToList();
 
         Assert.Equal(new List<int> { 1, 2 }, idsA);
         Assert.Equal(new List<int> { 1, 2 }, idsB);

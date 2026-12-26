@@ -187,7 +187,7 @@ sleep 2
 echo "Enqueue:"
 <strong class="code-cmd">curl</strong> -s -X POST localhost:8080/queue/hello/enqueue -w '\n' \
   -H 'Content-Type: application/json' \
-  -d '{"items":[{"item":{"hello":"daprMQ"}}]}'
+  -d '{"items":[{"payload":"{\"hello\":\"daprMQ\"}"}]}'
 
 echo "Dequeue:"
 RESPONSE=$(<strong class="code-cmd">curl</strong> -s -X POST localhost:8080/queue/hello/dequeue -H 'require-ack: false')
@@ -612,7 +612,7 @@ kill %1</pre>
   -d '{
     "items": [
       {
-        "item": { "task": "first" },
+        "payload": "{\"task\":\"first\"}",
         "priority": 1
       }
     ]
@@ -623,7 +623,7 @@ kill %1</pre>
           <pre><strong class="code-cmd">curl</strong> -X POST "http://localhost:8002/queue/my-queue/dequeue"
 # {
 #   "items": [
-#     { "item": { "task": "first" }, "priority": 1 }
+#     { "payload": "{\"task\":\"first\"}", "contentType": "application/json", "priority": 1 }
 #   ]
 # }</pre>
         </div>

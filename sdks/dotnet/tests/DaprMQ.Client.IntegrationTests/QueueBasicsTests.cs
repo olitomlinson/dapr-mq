@@ -18,7 +18,7 @@ public class QueueBasicsTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         var client = CreateClient();
         var queueId = NewQueueId();
 
-        var enqueued = await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { task = "send_email" })]);
+        var enqueued = await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { task = "send_email" })]);
         Assert.True(enqueued.Success);
         Assert.Equal(1, enqueued.ItemsEnqueued);
         Assert.Equal(0, enqueued.ItemsDeduplicated);
@@ -27,7 +27,7 @@ public class QueueBasicsTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         Assert.NotNull(dequeued);
         Assert.False(dequeued!.Locked);
         var item = Assert.Single(dequeued.Items);
-        Assert.Equal("send_email", item.Item.GetProperty("task").GetString());
+        Assert.Equal("send_email", item.DecodeJson<JsonElement>().GetProperty("task").GetString());
         Assert.NotEmpty(item.LockId);
         Assert.True(item.LockExpiresAt > 0);
 
@@ -47,7 +47,7 @@ public class QueueBasicsTests(DaprTestFixture fixture) : IntegrationTestBase(fix
 
         var drained = await DrainAsync(client, queueId);
 
-        Assert.Equal([1, 2, 3, 4, 5], drained.Select(i => Seq(i.Item)));
+        Assert.Equal([1, 2, 3, 4, 5], drained.Select(i => Seq(i.DecodeJson<JsonElement>())));
         Assert.All(drained, i => Assert.Equal(1, i.Priority));
     }
 
@@ -60,15 +60,15 @@ public class QueueBasicsTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         // Enqueued worst-priority-first on purpose: if ordering were insertion-based rather than
         // priority-based this would come back 5, 2, 0.
         await client.EnqueueAsync(queueId, [
-            new EnqueueItemDto(new { seq = 5 }, Priority: 5),
-            new EnqueueItemDto(new { seq = 2 }, Priority: 2),
-            new EnqueueItemDto(new { seq = 0 }, Priority: 0)
+            EnqueueItemDto.Json(new { seq = 5 }, Priority: 5),
+            EnqueueItemDto.Json(new { seq = 2 }, Priority: 2),
+            EnqueueItemDto.Json(new { seq = 0 }, Priority: 0)
         ]);
 
         var drained = await DrainAsync(client, queueId);
 
         Assert.Equal([0, 2, 5], drained.Select(i => i.Priority));
-        Assert.Equal([0, 2, 5], drained.Select(i => Seq(i.Item)));
+        Assert.Equal([0, 2, 5], drained.Select(i => Seq(i.DecodeJson<JsonElement>())));
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public class QueueBasicsTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         // 250 crosses the 100-items-per-segment boundary twice, so this also covers the segmented
         // storage path rather than just a single-segment append.
         const int count = 250;
-        var items = Enumerable.Range(1, count).Select(seq => new EnqueueItemDto(new { seq })).ToList();
+        var items = Enumerable.Range(1, count).Select(seq => EnqueueItemDto.Json(new { seq })).ToList();
 
         var result = await client.EnqueueAsync(queueId, items);
         Assert.True(result.Success);
@@ -90,7 +90,7 @@ public class QueueBasicsTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         var dequeued = await client.DequeueLockedAsync(queueId, count: count);
         Assert.NotNull(dequeued);
         Assert.Equal(count, dequeued!.Items.Count);
-        Assert.Equal(Enumerable.Range(1, count), dequeued.Items.Select(i => Seq(i.Item)));
+        Assert.Equal(Enumerable.Range(1, count), dequeued.Items.Select(i => Seq(i.DecodeJson<JsonElement>())));
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public class QueueBasicsTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         var dequeued = await client.DequeueLockedAsync(queueId, count: 10);
         Assert.NotNull(dequeued);
         Assert.Equal(3, dequeued!.Items.Count);
-        Assert.Equal([1, 2, 3], dequeued.Items.Select(i => Seq(i.Item)));
+        Assert.Equal([1, 2, 3], dequeued.Items.Select(i => Seq(i.DecodeJson<JsonElement>())));
 
         // Every returned item carries its own distinct lock.
         Assert.Equal(3, dequeued.Items.Select(i => i.LockId).Distinct().Count());
@@ -151,11 +151,11 @@ public class QueueBasicsTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         """;
         var payload = Json(rawJson);
 
-        await client.EnqueueAsync(queueId, [new EnqueueItemDto(payload)]);
+        await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(payload)]);
 
         var dequeued = await client.DequeueLockedAsync(queueId);
         Assert.NotNull(dequeued);
-        var item = Assert.Single(dequeued!.Items).Item;
+        var item = Assert.Single(dequeued!.Items).DecodeJson<JsonElement>();
 
         Assert.Equal(42, item.GetProperty("nested").GetProperty("deep").GetProperty("value").GetInt32());
         Assert.Equal(3, item.GetProperty("nested").GetProperty("deep").GetProperty("list")[2][0].GetInt32());
@@ -186,12 +186,12 @@ public class QueueBasicsTests(DaprTestFixture fixture) : IntegrationTestBase(fix
         Assert.Contains("empty", emptyBatch.Message, StringComparison.OrdinalIgnoreCase);
 
         var badPriority = await Assert.ThrowsAsync<ValidationException>(
-            () => client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 1 }, Priority: -1)]));
+            () => client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 1 }, Priority: -1)]));
         Assert.Contains("non-negative", badPriority.Message, StringComparison.OrdinalIgnoreCase);
 
         // The server's documented per-call ceiling is 10000 items (QueueController.cs), not the
         // 1000 the matrix text quotes - asserted here against the value the server enforces.
-        var tooManyItems = Enumerable.Range(1, 10_001).Select(seq => new EnqueueItemDto(new { seq })).ToList();
+        var tooManyItems = Enumerable.Range(1, 10_001).Select(seq => EnqueueItemDto.Json(new { seq })).ToList();
         var oversized = await Assert.ThrowsAsync<ValidationException>(
             () => client.EnqueueAsync(queueId, tooManyItems));
         Assert.Contains("10000", oversized.Message);

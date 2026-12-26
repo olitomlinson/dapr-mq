@@ -233,7 +233,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0 }
             }
         };
 
@@ -259,9 +259,9 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = item1Json, Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = item2Json, Priority = 0 },
-                new Interfaces.EnqueueItem { ItemJson = item3Json, Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = item1Json, Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = item2Json, Priority = 0 },
+                new Interfaces.EnqueueItem { Payload = item3Json, Priority = 1 }
             }
         };
 
@@ -291,7 +291,7 @@ public partial class QueueActorTests
     }
 
     [Fact]
-    public async Task EnqueueAsync_WithEmptyItemJson_ReturnsFalure()
+    public async Task EnqueueAsync_WithEmptyPayload_ReturnsFailure()
     {
         // Arrange
         var mockStateManager = CreateMockStateManager();
@@ -300,7 +300,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "", Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = "", Priority = 0 }
             }
         };
 
@@ -323,7 +323,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = -1 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = -1 }
             }
         };
 
@@ -349,9 +349,9 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = item1Json, Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = item2Json, Priority = 0 },
-                new Interfaces.EnqueueItem { ItemJson = item3Json, Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = item1Json, Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = item2Json, Priority = 0 },
+                new Interfaces.EnqueueItem { Payload = item3Json, Priority = 1 }
             }
         };
 
@@ -366,14 +366,14 @@ public partial class QueueActorTests
         Assert.Equal(3, enqueueResult.ItemsEnqueued);
 
         // Priority 0 should come first
-        Assert.Equal(item2Json, dequeue1.Items[0].ItemJson);
+        Assert.Equal(item2Json, dequeue1.Items[0].Payload);
         Assert.Equal(0, dequeue1.Items[0].Priority);
 
         // Then priority 1 items in FIFO order
-        Assert.Equal(item1Json, dequeue2.Items[0].ItemJson);
+        Assert.Equal(item1Json, dequeue2.Items[0].Payload);
         Assert.Equal(1, dequeue2.Items[0].Priority);
 
-        Assert.Equal(item3Json, dequeue3.Items[0].ItemJson);
+        Assert.Equal(item3Json, dequeue3.Items[0].Payload);
         Assert.Equal(1, dequeue3.Items[0].Priority);
     }
 
@@ -388,7 +388,7 @@ public partial class QueueActorTests
         for (int i = 0; i < 101; i++)
         {
             var itemJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["index"] = i });
-            items.Add(new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 1 });
+            items.Add(new Interfaces.EnqueueItem { Payload = itemJson, Priority = 1 });
         }
 
         var request = new Interfaces.EnqueueRequest { Items = items };
@@ -423,7 +423,7 @@ public partial class QueueActorTests
         for (int b = 0; b < batches; b++)
         {
             var items = Enumerable.Range(b * batchSize, batchSize)
-                .Select(i => new Interfaces.EnqueueItem { ItemJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["index"] = i }), Priority = 1 })
+                .Select(i => new Interfaces.EnqueueItem { Payload = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["index"] = i }), Priority = 1 })
                 .ToList();
             var result = await actor.Enqueue(new Interfaces.EnqueueRequest { Items = items });
             Assert.Equal(batchSize, result.ItemsEnqueued);
@@ -442,7 +442,7 @@ public partial class QueueActorTests
                 break;
             }
 
-            dequeued.AddRange(result.Items.Select(i => System.Text.Json.JsonDocument.Parse(i.ItemJson).RootElement.GetProperty("index").GetInt32()));
+            dequeued.AddRange(result.Items.Select(i => System.Text.Json.JsonDocument.Parse(i.Payload).RootElement.GetProperty("index").GetInt32()));
         }
 
         Assert.Equal(Enumerable.Range(0, batches * batchSize), dequeued);
@@ -460,9 +460,9 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = validItem, Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "", Priority = 1 }, // Invalid - empty
-                new Interfaces.EnqueueItem { ItemJson = validItem, Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = validItem, Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "", Priority = 1 }, // Invalid - empty
+                new Interfaces.EnqueueItem { Payload = validItem, Priority = 1 }
             }
         };
 
@@ -489,7 +489,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0, IdempotencyKey = Guid.NewGuid().ToString() }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0, IdempotencyKey = Guid.NewGuid().ToString() }
             }
         });
 
@@ -512,14 +512,14 @@ public partial class QueueActorTests
 
         var firstResult = await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJson1, Priority = 0, IdempotencyKey = key } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJson1, Priority = 0, IdempotencyKey = key } }
         });
         Assert.True(firstResult.Success);
         Assert.Equal(1, firstResult.ItemsEnqueued);
 
         var secondResult = await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJson2, Priority = 0, IdempotencyKey = key } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJson2, Priority = 0, IdempotencyKey = key } }
         });
 
         Assert.True(secondResult.Success);
@@ -543,8 +543,8 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson1, Priority = 0, IdempotencyKey = key },
-                new Interfaces.EnqueueItem { ItemJson = itemJson2, Priority = 0, IdempotencyKey = key }
+                new Interfaces.EnqueueItem { Payload = itemJson1, Priority = 0, IdempotencyKey = key },
+                new Interfaces.EnqueueItem { Payload = itemJson2, Priority = 0, IdempotencyKey = key }
             }
         });
 
@@ -569,15 +569,15 @@ public partial class QueueActorTests
         // Seed the key as already used
         await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJsonA, Priority = 0, IdempotencyKey = key } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJsonA, Priority = 0, IdempotencyKey = key } }
         });
 
         var result = await actor.Enqueue(new Interfaces.EnqueueRequest
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJsonB, Priority = 0 }, // no key
-                new Interfaces.EnqueueItem { ItemJson = itemJsonC, Priority = 0, IdempotencyKey = key } // duplicate
+                new Interfaces.EnqueueItem { Payload = itemJsonB, Priority = 0 }, // no key
+                new Interfaces.EnqueueItem { Payload = itemJsonC, Priority = 0, IdempotencyKey = key } // duplicate
             }
         });
 
@@ -597,7 +597,7 @@ public partial class QueueActorTests
 
         await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0, IdempotencyKey = key } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0, IdempotencyKey = key } }
         });
 
         mockStateManager.Verify(m => m.SetStateAsync(
@@ -618,7 +618,7 @@ public partial class QueueActorTests
 
         await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0, IdempotencyKey = key } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0, IdempotencyKey = key } }
         });
 
         mockStateManager.Verify(m => m.UnloadStateAsync($"idem_{key}", It.IsAny<UnloadStateOptions>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -635,7 +635,7 @@ public partial class QueueActorTests
 
         await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0, IdempotencyKey = key } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0, IdempotencyKey = key } }
         });
 
         mockStateManager.Verify(m => m.UnloadStateAsync(It.IsAny<string>(), It.IsAny<UnloadStateOptions>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -651,7 +651,7 @@ public partial class QueueActorTests
 
         var result = await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0, IdempotencyKey = overlongKey } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0, IdempotencyKey = overlongKey } }
         });
 
         Assert.False(result.Success);
@@ -670,7 +670,7 @@ public partial class QueueActorTests
 
         var result = await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0, IdempotencyKey = "bad\0key" } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0, IdempotencyKey = "bad\0key" } }
         });
 
         Assert.False(result.Success);
@@ -679,11 +679,11 @@ public partial class QueueActorTests
 
     private static Interfaces.EnqueueRequest Relayed(params long[] sequences) => new()
     {
-        Items = sequences.Select(s => new Interfaces.EnqueueItem { ItemJson = s.ToString(), Priority = 1, RelaySequence = s }).ToList()
+        Items = sequences.Select(s => new Interfaces.EnqueueItem { Payload = s.ToString(), Priority = 1, RelaySequence = s }).ToList()
     };
 
     private static async Task<List<string>> DrainAsync(QueueActor actor) =>
-        (await actor.Dequeue(new Interfaces.DequeueRequest { Count = 100 })).Items.Select(i => i.ItemJson).ToList();
+        (await actor.Dequeue(new Interfaces.DequeueRequest { Count = 100 })).Items.Select(i => i.Payload).ToList();
 
     [Fact]
     public async Task Enqueue_RelayedItemsAtOrBelowTheMark_AreSkipped()
@@ -752,7 +752,7 @@ public partial class QueueActorTests
 
         var direct = await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = [new Interfaces.EnqueueItem { ItemJson = "\"direct\"", Priority = 1 }]
+            Items = [new Interfaces.EnqueueItem { Payload = "\"direct\"", Priority = 1 }]
         });
 
         Assert.Equal(1, direct.ItemsEnqueued);
@@ -774,12 +774,12 @@ public partial class QueueActorTests
 
         await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJson1, Priority = 0, IdempotencyKey = key } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJson1, Priority = 0, IdempotencyKey = key } }
         });
 
         var secondResult = await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { ItemJson = itemJson2, Priority = 0, IdempotencyKey = key } }
+            Items = new List<Interfaces.EnqueueItem> { new Interfaces.EnqueueItem { Payload = itemJson2, Priority = 0, IdempotencyKey = key } }
         });
 
         // Dedup disabled - the "duplicate" key is not honored, item is enqueued again
@@ -817,7 +817,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0 }
             }
         };
 
@@ -829,7 +829,7 @@ public partial class QueueActorTests
         Assert.NotEmpty(result.Items);
         Assert.False(result.Locked);
         Assert.Equal(0, result.Items[0].Priority); // Verify priority is returned
-        var returnedItem = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(result.Items[0].ItemJson);
+        var returnedItem = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(result.Items[0].Payload);
         Assert.Equal("test", returnedItem!["message"].ToString());
     }
 
@@ -847,7 +847,7 @@ public partial class QueueActorTests
             {
                 new Interfaces.EnqueueItem
                 {
-                    ItemJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = 1 }),
+                    Payload = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = 1 }),
                     Priority = 0
                 }
             }
@@ -858,7 +858,7 @@ public partial class QueueActorTests
             {
                 new Interfaces.EnqueueItem
                 {
-                    ItemJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = 2 }),
+                    Payload = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = 2 }),
                     Priority = 0
                 }
             }
@@ -869,7 +869,7 @@ public partial class QueueActorTests
             {
                 new Interfaces.EnqueueItem
                 {
-                    ItemJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = 3 }),
+                    Payload = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = 3 }),
                     Priority = 0
                 }
             }
@@ -884,9 +884,9 @@ public partial class QueueActorTests
         Assert.False(item1.Locked);
         Assert.False(item2.Locked);
         Assert.False(item3.Locked);
-        var deserialized1 = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(item1.Items[0].ItemJson!);
-        var deserialized2 = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(item2.Items[0].ItemJson!);
-        var deserialized3 = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(item3.Items[0].ItemJson!);
+        var deserialized1 = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(item1.Items[0].Payload!);
+        var deserialized2 = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(item2.Items[0].Payload!);
+        var deserialized3 = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(item3.Items[0].Payload!);
 
         Assert.Equal(1, Convert.ToInt32(deserialized1!["id"].ToString()));
         Assert.Equal(2, Convert.ToInt32(deserialized2!["id"].ToString()));
@@ -904,7 +904,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0 }
             }
         });
 
@@ -914,7 +914,7 @@ public partial class QueueActorTests
         // Assert
         Assert.Single(result.Items);  // Successfully locked 1 item
         Assert.NotNull(result.Items[0].LockId);
-        Assert.NotNull(result.Items[0].ItemJson);
+        Assert.NotNull(result.Items[0].Payload);
         Assert.Equal(0, result.Items[0].Priority); // Verify priority is returned
     }
 
@@ -929,7 +929,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0 }
             }
         });
 
@@ -970,7 +970,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0 }
             }
         });
 
@@ -995,7 +995,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0 }
             }
         });
 
@@ -1019,7 +1019,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0 }
             }
         });
 
@@ -1046,7 +1046,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0 }
             }
         });
 
@@ -1073,7 +1073,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = itemJson, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = itemJson, Priority = 0 }
             }
         });
 
@@ -1102,7 +1102,7 @@ public partial class QueueActorTests
         var itemJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object> { ["message"] = "test" });
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = itemJson, Priority = 0 }]
+            Items = [new EnqueueItem { Payload = itemJson, Priority = 0 }]
         });
 
         // Create expired lock manually
@@ -1113,8 +1113,7 @@ public partial class QueueActorTests
             CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-40).ToUnixTimeSeconds(),
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-10).ToUnixTimeSeconds(),
             Priority = 0,
-            HeadSegment = 0,
-            ItemJson = itemJson,
+            Payload = itemJson,
             CompetingConsumerMode = false
         };
         await mockStateManager.Object.SetStateAsync($"{expiredLockId}-lock", expiredLock);
@@ -1154,7 +1153,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = original, Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = original, Priority = 0 }
             }
         });
         var result = await actor.Dequeue(new Interfaces.DequeueRequest());
@@ -1162,7 +1161,7 @@ public partial class QueueActorTests
         // Assert
         Assert.NotEmpty(result.Items);
         Assert.False(result.Locked);
-        Assert.Equal(original, result.Items[0].ItemJson);
+        Assert.Equal(original, result.Items[0].Payload);
     }
 
     [Fact]
@@ -1175,7 +1174,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"test\":\"data\"}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"test\":\"data\"}", Priority = 1 }
             }
         };
         // Priority not explicitly set - should default to 1
@@ -1209,18 +1208,18 @@ public partial class QueueActorTests
 
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 2 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":1}", Priority = 2 }]
         });
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":2}", Priority = 1 }]
         });
 
         // DequeueLocked with 1 second TTL (will dequeue priority 1 item first)
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { TtlSeconds = 1 });
-        Assert.NotNull(dequeueResult.ItemJson);
+        Assert.NotNull(dequeueResult.Payload);
         Assert.NotNull(dequeueResult.LockId);
-        Assert.Contains("\"id\":2", dequeueResult.ItemJson);
+        Assert.Contains("\"id\":2", dequeueResult.Payload);
 
         // Wait for lock to expire, then simulate reminder cleanup
         await Task.Delay(1100);
@@ -1230,13 +1229,13 @@ public partial class QueueActorTests
         var secondDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.NotEmpty(secondDequeue.Items);
         Assert.False(secondDequeue.Locked);
-        Assert.Contains("\"id\":2", secondDequeue.Items[0].ItemJson);
+        Assert.Contains("\"id\":2", secondDequeue.Items[0].Payload);
 
         // Final dequeue gets priority 2 item (proving order was preserved)
         var thirdDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.NotEmpty(thirdDequeue.Items);
         Assert.False(thirdDequeue.Locked);
-        Assert.Contains("\"id\":1", thirdDequeue.Items[0].ItemJson);
+        Assert.Contains("\"id\":1", thirdDequeue.Items[0].Payload);
 
         // Queue should now be empty
         var fourthDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
@@ -1254,7 +1253,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
 
@@ -1263,9 +1262,9 @@ public partial class QueueActorTests
 
         // Assert - item is successfully locked (dequeued and stored in lock)
         Assert.Single(result.Items);
-        Assert.NotNull(result.Items[0].ItemJson);
+        Assert.NotNull(result.Items[0].Payload);
         Assert.NotNull(result.Items[0].LockId);
-        Assert.Contains("\"id\":1", result.Items[0].ItemJson);
+        Assert.Contains("\"id\":1", result.Items[0].Payload);
 
         // Verify queue is blocked while lock exists (cannot dequeue in legacy mode)
         var dequeueResult = await actor.Dequeue(new Interfaces.DequeueRequest());
@@ -1297,27 +1296,27 @@ public partial class QueueActorTests
 
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":\"A\"}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":\"A\"}", Priority = 1 }]
         });
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":\"B\"}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":\"B\"}", Priority = 1 }]
         });
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":\"C\"}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":\"C\"}", Priority = 1 }]
         });
 
         // Act - DequeueLocked locks Item-A (dequeues it)
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { TtlSeconds = 1 });
-        Assert.NotNull(dequeueResult.ItemJson);
+        Assert.NotNull(dequeueResult.Payload);
         Assert.NotNull(dequeueResult.LockId);
-        Assert.Contains("\"id\":\"A\"", dequeueResult.ItemJson);
+        Assert.Contains("\"id\":\"A\"", dequeueResult.Payload);
 
         // Enqueue Item-D while lock is active
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":\"D\"}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":\"D\"}", Priority = 1 }]
         });
 
         // Wait for lock to expire, then simulate reminder cleanup (re-queues Item-A at end)
@@ -1328,19 +1327,19 @@ public partial class QueueActorTests
         var firstDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.NotEmpty(firstDequeue.Items);
         Assert.False(firstDequeue.Locked);
-        Assert.Contains("\"id\":\"A\"", firstDequeue.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"A\"", firstDequeue.Items[0].Payload);
 
         var secondDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.False(secondDequeue.Locked);
-        Assert.Contains("\"id\":\"B\"", secondDequeue.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"B\"", secondDequeue.Items[0].Payload);
 
         var thirdDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.False(thirdDequeue.Locked);
-        Assert.Contains("\"id\":\"C\"", thirdDequeue.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"C\"", thirdDequeue.Items[0].Payload);
 
         var fourthDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.False(fourthDequeue.Locked);
-        Assert.Contains("\"id\":\"D\"", fourthDequeue.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"D\"", fourthDequeue.Items[0].Payload);
 
         // Queue should now be empty
         var fifthDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
@@ -1359,13 +1358,13 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":\"test\"}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":\"test\"}", Priority = 1 }
             }
         });
 
         // Act - DequeueLocked locks the item
         var dequeueResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 30 });
-        Assert.NotNull(dequeueResult.ItemJson);
+        Assert.NotNull(dequeueResult.Payload);
         var lockId = dequeueResult.LockId;
 
         // Assert - Dequeue returns empty while lock exists (item still in queue but locked)
@@ -1395,20 +1394,20 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
         await actor.Enqueue(new Interfaces.EnqueueRequest
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 }
             }
         });
 
         // Act - DequeueLocked first item
         var dequeueResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 30 });
-        Assert.Contains("\"id\":1", dequeueResult.ItemJson!);
+        Assert.Contains("\"id\":1", dequeueResult.Payload!);
         var lockId = dequeueResult.LockId;
 
         // Acknowledge
@@ -1420,7 +1419,7 @@ public partial class QueueActorTests
         var secondDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.NotEmpty(secondDequeue.Items);
         Assert.False(secondDequeue.Locked);
-        Assert.Contains("\"id\":2", secondDequeue.Items[0].ItemJson!);
+        Assert.Contains("\"id\":2", secondDequeue.Items[0].Payload!);
 
         // Queue should now be empty
         var thirdDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
@@ -1439,14 +1438,14 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
         await actor.Enqueue(new Interfaces.EnqueueRequest
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 }
             }
         });
 
@@ -1463,7 +1462,7 @@ public partial class QueueActorTests
         // Attempt another DequeueLocked - should be blocked
         var blockedDequeueLocked = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 30 });
         Assert.True(blockedDequeueLocked.Locked);
-        Assert.Null(blockedDequeueLocked.ItemJson);
+        Assert.Null(blockedDequeueLocked.Payload);
         Assert.Contains("locked", blockedDequeueLocked.Message, StringComparison.OrdinalIgnoreCase);
 
         // Acknowledge
@@ -1473,7 +1472,7 @@ public partial class QueueActorTests
         var successfulDequeue = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.NotEmpty(successfulDequeue.Items);
         Assert.False(successfulDequeue.Locked);
-        Assert.Contains("\"id\":2", successfulDequeue.Items[0].ItemJson!);
+        Assert.Contains("\"id\":2", successfulDequeue.Items[0].Payload!);
     }
 
     [Fact]
@@ -1488,30 +1487,30 @@ public partial class QueueActorTests
 
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":\"P1-A\"}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":\"P1-A\"}", Priority = 1 }]
         });
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":\"P1-B\"}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":\"P1-B\"}", Priority = 1 }]
         });
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":\"P2-A\"}", Priority = 2 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":\"P2-A\"}", Priority = 2 }]
         });
 
         // Act - DequeueLocked on priority 1 item (dequeues P1-A)
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { TtlSeconds = 1 });
         Assert.NotNull(dequeueResult.LockId);
-        Assert.Contains("\"id\":\"P1-A\"", dequeueResult.ItemJson!);
+        Assert.Contains("\"id\":\"P1-A\"", dequeueResult.Payload!);
 
         // Enqueue more items to priority 1 while lock is active
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":\"P1-C\"}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":\"P1-C\"}", Priority = 1 }]
         });
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":\"P1-D\"}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":\"P1-D\"}", Priority = 1 }]
         });
 
         // Let the lock lapse, then drive the sweep that restores P1-A
@@ -1521,23 +1520,23 @@ public partial class QueueActorTests
         // Assert - priority 1 drains in its original order A, B, C, D, then priority 2
         var dequeue1 = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.False(dequeue1.Locked);
-        Assert.Contains("\"id\":\"P1-A\"", dequeue1.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"P1-A\"", dequeue1.Items[0].Payload);
 
         var dequeue2 = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.False(dequeue2.Locked);
-        Assert.Contains("\"id\":\"P1-B\"", dequeue2.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"P1-B\"", dequeue2.Items[0].Payload);
 
         var dequeue3 = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.False(dequeue3.Locked);
-        Assert.Contains("\"id\":\"P1-C\"", dequeue3.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"P1-C\"", dequeue3.Items[0].Payload);
 
         var dequeue4 = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.False(dequeue4.Locked);
-        Assert.Contains("\"id\":\"P1-D\"", dequeue4.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"P1-D\"", dequeue4.Items[0].Payload);
 
         var dequeue5 = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.False(dequeue5.Locked);
-        Assert.Contains("\"id\":\"P2-A\"", dequeue5.Items[0].ItemJson);
+        Assert.Contains("\"id\":\"P2-A\"", dequeue5.Items[0].Payload);
 
         // Queue should be empty
         var dequeue6 = await actor.Dequeue(new Interfaces.DequeueRequest());
@@ -1569,7 +1568,7 @@ public partial class QueueActorTests
             {
                 Items = new List<Interfaces.EnqueueItem>
                 {
-                    new Interfaces.EnqueueItem { ItemJson = "{\"test\":\"data\"}", Priority = 0 }
+                    new Interfaces.EnqueueItem { Payload = "{\"test\":\"data\"}", Priority = 0 }
                 }
             })
         );
@@ -1593,7 +1592,7 @@ public partial class QueueActorTests
     {
         var mockStateManager = CreateMockStateManager();
         var actor = await CreateActorAsync(mockStateManager);
-        await mockStateManager.Object.SetStateAsync(QueueActor.SegmentKey(1, 0), new Queue<QueueSegmentItem>([new QueueSegmentItem { ItemJson = "{}", Sequence = 0 }]));
+        await mockStateManager.Object.SetStateAsync(QueueActor.SegmentKey(1, 0), new Queue<QueueSegmentItem>([new QueueSegmentItem { Payload = "{}", Sequence = 0 }]));
         await mockStateManager.Object.SetStateAsync("metadata", new ActorMetadata
         {
             Config = new MetadataConfig(),
@@ -1624,7 +1623,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
 
@@ -1659,7 +1658,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
         var dequeueLockedResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 10 });
@@ -1689,7 +1688,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
         var dequeueLockedResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 1 });
@@ -1741,7 +1740,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
         var dequeueLockedResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 10 });
@@ -1771,7 +1770,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
         var dequeueLockedResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 10 });
@@ -1809,7 +1808,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
         var dequeueLockedResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 10 });
@@ -1855,7 +1854,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1,\"value\":\"test\"}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1,\"value\":\"test\"}", Priority = 1 }
             }
         });
         var dequeueLockedResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 30 });
@@ -1897,7 +1896,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
         await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 30 });
@@ -1922,7 +1921,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
         var dequeueLockedResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 30 });
@@ -1935,8 +1934,7 @@ public partial class QueueActorTests
             CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-40).ToUnixTimeSeconds(),
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-10).ToUnixTimeSeconds(), // Expired
             Priority = 1,
-            HeadSegment = 0,
-            ItemJson = dequeueLockedResult.ItemJson!,
+            Payload = dequeueLockedResult.Payload!,
             CompetingConsumerMode = false
         };
         await mockStateManager.Object.SetStateAsync($"{dequeueLockedResult.LockId}-lock", lockState);
@@ -1966,7 +1964,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1,\"urgent\":true}", Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1,\"urgent\":true}", Priority = 0 }
             }
         });
         var dequeueLockedResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 30 });
@@ -1996,8 +1994,7 @@ public partial class QueueActorTests
             CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds(),
             Priority = 1,
-            HeadSegment = 0,
-            ItemJson = "{\"test\":\"item\"}",
+            Payload = "{\"test\":\"item\"}",
             CompetingConsumerMode = false
         };
         await mockStateManager.Object.SetStateAsync($"{lockId}-lock", lockData);
@@ -2030,8 +2027,7 @@ public partial class QueueActorTests
             CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds(),
             Priority = 1,
-            HeadSegment = 0,
-            ItemJson = "{\"test\":\"item\"}",
+            Payload = "{\"test\":\"item\"}",
             CompetingConsumerMode = false
         };
         await mockStateManager.Object.SetStateAsync($"{lockId}-lock", lockData);
@@ -2059,7 +2055,7 @@ public partial class QueueActorTests
         // Enqueue an item
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }]
         });
 
         // Act - DequeueLocked should register a reminder
@@ -2091,7 +2087,7 @@ public partial class QueueActorTests
         // Enqueue an item
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }]
         });
 
         // Act - Create lock
@@ -2119,12 +2115,12 @@ public partial class QueueActorTests
         string itemJson = "{\"test\":\"data\"}";
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = itemJson, Priority = 2 }]
+            Items = [new EnqueueItem { Payload = itemJson, Priority = 2 }]
         });
 
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { TtlSeconds = 1 });
         Assert.NotNull(dequeueResult.LockId);
-        Assert.Equal(itemJson, dequeueResult.ItemJson);
+        Assert.Equal(itemJson, dequeueResult.Payload);
 
         // Verify queue empty after DequeueLocked (item dequeued)
         var dequeueEmpty = await actor.Dequeue(new Interfaces.DequeueRequest());
@@ -2136,7 +2132,7 @@ public partial class QueueActorTests
         // Assert - Item should be re-queued at original priority 2
         var dequeueResult2 = await actor.Dequeue(new Interfaces.DequeueRequest());
         Assert.NotEmpty(dequeueResult2.Items);
-        Assert.Equal(itemJson, dequeueResult2.Items[0].ItemJson);
+        Assert.Equal(itemJson, dequeueResult2.Items[0].Payload);
         Assert.Equal(2, dequeueResult2.Items[0].Priority);
     }
 
@@ -2151,15 +2147,15 @@ public partial class QueueActorTests
         await actor.Enqueue(new EnqueueRequest
         {
             Items = [
-                new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                new EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 }
+                new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new EnqueueItem { Payload = "{\"id\":2}", Priority = 1 },
+                new EnqueueItem { Payload = "{\"id\":3}", Priority = 1 }
             ]
         });
 
         // Act - DequeueLocked should decrement immediately (dequeue first item)
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { TtlSeconds = 30 });
-        Assert.Equal("{\"id\":1}", dequeueResult.ItemJson);
+        Assert.Equal("{\"id\":1}", dequeueResult.Payload);
         Assert.NotNull(dequeueResult.LockId);
 
         // Acknowledge the lock to allow further operations
@@ -2167,11 +2163,11 @@ public partial class QueueActorTests
 
         // Assert - Regular Dequeue should return second item (not first), proving first was dequeued
         var dequeueResult2 = await actor.Dequeue(new Interfaces.DequeueRequest());
-        Assert.Equal("{\"id\":2}", dequeueResult2.Items[0].ItemJson);
+        Assert.Equal("{\"id\":2}", dequeueResult2.Items[0].Payload);
 
         // Third item still available
         var dequeueResult3 = await actor.Dequeue(new Interfaces.DequeueRequest());
-        Assert.Equal("{\"id\":3}", dequeueResult3.Items[0].ItemJson);
+        Assert.Equal("{\"id\":3}", dequeueResult3.Items[0].Payload);
 
         // Queue should be empty now
         var dequeueEmpty = await actor.Dequeue(new Interfaces.DequeueRequest());
@@ -2189,13 +2185,13 @@ public partial class QueueActorTests
         await actor.Enqueue(new EnqueueRequest
         {
             Items = [
-                new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 }
+                new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new EnqueueItem { Payload = "{\"id\":2}", Priority = 1 }
             ]
         });
 
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { TtlSeconds = 30 });
-        Assert.Equal("{\"id\":1}", dequeueResult.ItemJson);
+        Assert.Equal("{\"id\":1}", dequeueResult.Payload);
         Assert.NotNull(dequeueResult.LockId);
 
         // Act - Acknowledge should just remove lock, not modify queue
@@ -2204,7 +2200,7 @@ public partial class QueueActorTests
 
         // Assert - Only item 2 should be in queue (item 1 was dequeued during DequeueLocked, not Acknowledge)
         var dequeueResult2 = await actor.Dequeue(new Interfaces.DequeueRequest());
-        Assert.Equal("{\"id\":2}", dequeueResult2.Items[0].ItemJson);
+        Assert.Equal("{\"id\":2}", dequeueResult2.Items[0].Payload);
 
         // Queue should be empty
         var dequeueEmpty = await actor.Dequeue(new Interfaces.DequeueRequest());
@@ -2221,7 +2217,7 @@ public partial class QueueActorTests
         // Enqueue and lock an item
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }]
         });
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { TtlSeconds = 30 });
         Assert.NotNull(dequeueResult.LockId);
@@ -2263,7 +2259,7 @@ public partial class QueueActorTests
         // Enqueue and lock an item
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }]
+            Items = [new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }]
         });
         var dequeueResult = await actor.DequeueLocked(new DequeueLockedRequest { TtlSeconds = 5 });
         Assert.NotNull(dequeueResult.LockId);
@@ -2301,9 +2297,9 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = System.Text.Json.JsonSerializer.Serialize(new { id = 2 }), Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = System.Text.Json.JsonSerializer.Serialize(new { id = 3 }), Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = System.Text.Json.JsonSerializer.Serialize(new { id = 2 }), Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = System.Text.Json.JsonSerializer.Serialize(new { id = 3 }), Priority = 1 }
             }
         });
 
@@ -2323,7 +2319,7 @@ public partial class QueueActorTests
         Assert.Single(result1.Items);
         Assert.Single(result2.Items);
         Assert.NotEqual(result1.Items[0].LockId, result2.Items[0].LockId);
-        Assert.NotEqual(result1.Items[0].ItemJson, result2.Items[0].ItemJson);
+        Assert.NotEqual(result1.Items[0].Payload, result2.Items[0].Payload);
     }
 
     [Fact]
@@ -2336,8 +2332,8 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = System.Text.Json.JsonSerializer.Serialize(new { id = 2 }), Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = System.Text.Json.JsonSerializer.Serialize(new { id = 2 }), Priority = 1 }
             }
         });
 
@@ -2358,7 +2354,7 @@ public partial class QueueActorTests
 
         // Assert - blocked
         Assert.True(result2.Locked);
-        Assert.Null(result2.ItemJson);
+        Assert.Null(result2.Payload);
         Assert.Null(result2.LockId);
         Assert.Contains("locked", result2.Message!, StringComparison.OrdinalIgnoreCase);
     }
@@ -2373,7 +2369,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 }
             }
         });
         var dequeueResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest
@@ -2402,7 +2398,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 }
             }
         });
         var dequeueResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest
@@ -2435,7 +2431,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = System.Text.Json.JsonSerializer.Serialize(new { id = 1 }), Priority = 1 }
             }
         });
         var dequeueResult = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest
@@ -2467,11 +2463,11 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":4}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":5}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":3}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":4}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":5}", Priority = 1 }
             }
         });
 
@@ -2480,11 +2476,11 @@ public partial class QueueActorTests
 
         // Assert
         Assert.Equal(5, result.Items.Count);
-        Assert.Equal("{\"id\":1}", result.Items[0].ItemJson);
-        Assert.Equal("{\"id\":2}", result.Items[1].ItemJson);
-        Assert.Equal("{\"id\":3}", result.Items[2].ItemJson);
-        Assert.Equal("{\"id\":4}", result.Items[3].ItemJson);
-        Assert.Equal("{\"id\":5}", result.Items[4].ItemJson);
+        Assert.Equal("{\"id\":1}", result.Items[0].Payload);
+        Assert.Equal("{\"id\":2}", result.Items[1].Payload);
+        Assert.Equal("{\"id\":3}", result.Items[2].Payload);
+        Assert.Equal("{\"id\":4}", result.Items[3].Payload);
+        Assert.Equal("{\"id\":5}", result.Items[4].Payload);
         Assert.All(result.Items, item => Assert.Equal(1, item.Priority));
         Assert.False(result.IsEmpty);
         Assert.False(result.Locked);
@@ -2502,9 +2498,9 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":3}", Priority = 1 }
             }
         });
 
@@ -2513,9 +2509,9 @@ public partial class QueueActorTests
 
         // Assert
         Assert.Equal(3, result.Items.Count);
-        Assert.Equal("{\"id\":1}", result.Items[0].ItemJson);
-        Assert.Equal("{\"id\":2}", result.Items[1].ItemJson);
-        Assert.Equal("{\"id\":3}", result.Items[2].ItemJson);
+        Assert.Equal("{\"id\":1}", result.Items[0].Payload);
+        Assert.Equal("{\"id\":2}", result.Items[1].Payload);
+        Assert.Equal("{\"id\":3}", result.Items[2].Payload);
         Assert.False(result.IsEmpty);
         Assert.False(result.Locked);
     }
@@ -2532,7 +2528,7 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 }
             }
         });
 
@@ -2572,11 +2568,11 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"priority\":1,\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"priority\":1,\"id\":2}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"priority\":0,\"id\":1}", Priority = 0 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"priority\":2,\"id\":1}", Priority = 2 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"priority\":0,\"id\":2}", Priority = 0 }
+                new Interfaces.EnqueueItem { Payload = "{\"priority\":1,\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"priority\":1,\"id\":2}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"priority\":0,\"id\":1}", Priority = 0 },
+                new Interfaces.EnqueueItem { Payload = "{\"priority\":2,\"id\":1}", Priority = 2 },
+                new Interfaces.EnqueueItem { Payload = "{\"priority\":0,\"id\":2}", Priority = 0 }
             }
         });
 
@@ -2586,15 +2582,15 @@ public partial class QueueActorTests
         // Assert - Should come out in priority order: 0, 0, 1, 1, 2
         Assert.Equal(5, result.Items.Count);
         Assert.Equal(0, result.Items[0].Priority);
-        Assert.Equal("{\"priority\":0,\"id\":1}", result.Items[0].ItemJson);
+        Assert.Equal("{\"priority\":0,\"id\":1}", result.Items[0].Payload);
         Assert.Equal(0, result.Items[1].Priority);
-        Assert.Equal("{\"priority\":0,\"id\":2}", result.Items[1].ItemJson);
+        Assert.Equal("{\"priority\":0,\"id\":2}", result.Items[1].Payload);
         Assert.Equal(1, result.Items[2].Priority);
-        Assert.Equal("{\"priority\":1,\"id\":1}", result.Items[2].ItemJson);
+        Assert.Equal("{\"priority\":1,\"id\":1}", result.Items[2].Payload);
         Assert.Equal(1, result.Items[3].Priority);
-        Assert.Equal("{\"priority\":1,\"id\":2}", result.Items[3].ItemJson);
+        Assert.Equal("{\"priority\":1,\"id\":2}", result.Items[3].Payload);
         Assert.Equal(2, result.Items[4].Priority);
-        Assert.Equal("{\"priority\":2,\"id\":1}", result.Items[4].ItemJson);
+        Assert.Equal("{\"priority\":2,\"id\":1}", result.Items[4].Payload);
     }
 
     [Fact]
@@ -2625,8 +2621,8 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 }
             }
         });
         await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = 30 });
@@ -2652,9 +2648,9 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":3}", Priority = 1 }
             }
         });
 
@@ -2663,7 +2659,7 @@ public partial class QueueActorTests
 
         // Assert
         Assert.Single(result.Items);
-        Assert.Equal("{\"id\":1}", result.Items[0].ItemJson);
+        Assert.Equal("{\"id\":1}", result.Items[0].Payload);
         Assert.Equal(1, result.Items[0].Priority);
     }
 
@@ -2681,11 +2677,11 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":4}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":5}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":3}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":4}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":5}", Priority = 1 }
             }
         });
 
@@ -2706,9 +2702,9 @@ public partial class QueueActorTests
         Assert.Equal(3, lockIds.Distinct().Count());
 
         // Verify items are in FIFO order
-        Assert.Contains("\"id\":1", result.Items[0].ItemJson);
-        Assert.Contains("\"id\":2", result.Items[1].ItemJson);
-        Assert.Contains("\"id\":3", result.Items[2].ItemJson);
+        Assert.Contains("\"id\":1", result.Items[0].Payload);
+        Assert.Contains("\"id\":2", result.Items[1].Payload);
+        Assert.Contains("\"id\":3", result.Items[2].Payload);
 
         // Verify all items have expiry times
         Assert.All(result.Items, item => Assert.NotNull(item.LockExpiresAt));
@@ -2726,10 +2722,10 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":4}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":3}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":4}", Priority = 1 }
             }
         });
 
@@ -2781,9 +2777,9 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":3}", Priority = 1 }
             }
         });
 
@@ -2798,9 +2794,9 @@ public partial class QueueActorTests
         // Assert - Should return only 3 items (partial result)
         Assert.Equal(3, result.Items.Count);
         Assert.False(result.IsEmpty);
-        Assert.Contains("\"id\":1", result.Items[0].ItemJson);
-        Assert.Contains("\"id\":2", result.Items[1].ItemJson);
-        Assert.Contains("\"id\":3", result.Items[2].ItemJson);
+        Assert.Contains("\"id\":1", result.Items[0].Payload);
+        Assert.Contains("\"id\":2", result.Items[1].Payload);
+        Assert.Contains("\"id\":3", result.Items[2].Payload);
     }
 
     [Fact]
@@ -2815,9 +2811,9 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":3}", Priority = 1 }
             }
         });
 
@@ -2857,10 +2853,10 @@ public partial class QueueActorTests
         {
             Items = new List<Interfaces.EnqueueItem>
             {
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 },
-                new Interfaces.EnqueueItem { ItemJson = "{\"id\":4}", Priority = 1 }
+                new Interfaces.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":2}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":3}", Priority = 1 },
+                new Interfaces.EnqueueItem { Payload = "{\"id\":4}", Priority = 1 }
             }
         });
 
@@ -2905,7 +2901,7 @@ public partial class QueueActorTests
         string itemJson = "{\"id\":1,\"data\":\"test\"}";
         await actor.Enqueue(new EnqueueRequest
         {
-            Items = [new EnqueueItem { ItemJson = itemJson, Priority = 0 }]
+            Items = [new EnqueueItem { Payload = itemJson, Priority = 0 }]
         });
 
         // DequeueLocked to create lock
@@ -2943,7 +2939,7 @@ public partial class QueueActorTests
         var actor = await CreateActorAsync(mockStateManager);
         await actor.Enqueue(new Interfaces.EnqueueRequest
         {
-            Items = Enumerable.Range(1, count).Select(i => new Interfaces.EnqueueItem { ItemJson = $"{{\"id\":{i}}}", Priority = 1 }).ToList()
+            Items = Enumerable.Range(1, count).Select(i => new Interfaces.EnqueueItem { Payload = $"{{\"id\":{i}}}", Priority = 1 }).ToList()
         });
         var locked = await actor.DequeueLocked(new Interfaces.DequeueLockedRequest { TtlSeconds = ttlSeconds, Count = count, AllowCompetingConsumers = true });
         Assert.Equal(count, locked.Items.Count);

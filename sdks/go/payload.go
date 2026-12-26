@@ -3,6 +3,7 @@ package daprmq
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -23,12 +24,6 @@ type PayloadStream struct {
 
 // Close closes Body.
 func (p *PayloadStream) Close() error { return p.Body.Close() }
-
-// jsonPayload is an inline JSON item as a stream, so a consumer reads inline and offloaded payloads
-// one way.
-func jsonPayload(item []byte) *PayloadStream {
-	return &PayloadStream{Body: io.NopCloser(bytes.NewReader(item)), ContentType: "application/json", Length: int64(len(item))}
-}
 
 // EnqueueStreamOptions are the options of [Client.EnqueueStream]. They match [EnqueueItem]'s.
 type EnqueueStreamOptions struct {
@@ -299,25 +294,59 @@ func (c *Client) OpenObject(ctx context.Context, objectClaimToken string) (*Payl
 	return &PayloadStream{Body: resp.stream, ContentType: resp.header.Get("Content-Type"), Length: resp.length}, nil
 }
 
-// Payload is how a buffered delivery carries a payload too large to deliver inline: Item is empty and
-// ObjectClaimToken is set, with the payload's size and content type. Open it with OpenPayload.
-type Payload struct {
+// Body is a delivered item's payload, in the form it was sent: Text for text, Bytes for bytes, with
+// its ContentType (application/json by default). A payload too large to deliver inline has neither:
+// ObjectClaimToken is set, with PayloadSize, and OpenPayload fetches it.
+type Body struct {
+	Text             string
+	Bytes            []byte
+	ContentType      string
 	ObjectClaimToken string
 	PayloadSize      int64
-	ContentType      string
+	// PayloadIsText says, with a claim token, whether the payload was sent as text rather than bytes,
+	// so the fetched bytes can be handed on in their form.
+	PayloadIsText bool
 
 	open func(ctx context.Context, token string) (*PayloadStream, error)
 }
 
-// openPayload opens the payload by its claim token, or returns the inline item's JSON.
-func (p Payload) openPayload(ctx context.Context, item []byte) (*PayloadStream, error) {
-	if p.ObjectClaimToken == "" {
-		return jsonPayload(item), nil
+// Payload is the payload's bytes, whichever form it was sent in; nil for a claim token.
+func (b Body) Payload() []byte {
+	if b.Bytes != nil {
+		return b.Bytes
 	}
-	if p.open == nil {
+	if b.Text == "" {
+		return nil
+	}
+	return []byte(b.Text)
+}
+
+// DecodeJSON unmarshals the payload, in either form, into v.
+func (b Body) DecodeJSON(v any) error { return json.Unmarshal(b.Payload(), v) }
+
+// OpenPayload opens the payload as a stream with its content type: fetched by its claim token, or
+// the inline payload.
+func (b Body) OpenPayload(ctx context.Context) (*PayloadStream, error) {
+	if b.ObjectClaimToken == "" {
+		payload := b.Payload()
+		return &PayloadStream{Body: io.NopCloser(bytes.NewReader(payload)), ContentType: b.ContentType, Length: int64(len(payload))}, nil
+	}
+	if b.open == nil {
 		return nil, errors.New("daprmq: no client to open the object claim token with")
 	}
-	return p.open(ctx, p.ObjectClaimToken)
+	return b.open(ctx, b.ObjectClaimToken)
+}
+
+// bodyOf is a delivery's Body: its inline payload, or its claim token.
+func bodyOf(text string, payloadBytes []byte, contentType, token string, size int64, isText bool, open func(context.Context, string) (*PayloadStream, error)) Body {
+	if contentType == "" {
+		contentType = "application/json"
+	}
+	b := Body{Text: text, Bytes: payloadBytes, ContentType: contentType}
+	if token != "" {
+		b.ObjectClaimToken, b.PayloadSize, b.PayloadIsText, b.open = token, size, isText, open
+	}
+	return b
 }
 
 // drainStream reads a streamed response's body into resp.body and closes it, for an error or an
@@ -340,20 +369,4 @@ func headerInt(h http.Header, name string, def int) int {
 func headerFloat(h http.Header, name string) float64 {
 	v, _ := strconv.ParseFloat(h.Get(name), 64)
 	return v
-}
-
-// payloadOf is a delivery's Payload: empty unless the item came as a claim token.
-func payloadOf(token string, size int64, contentType string, open func(context.Context, string) (*PayloadStream, error)) Payload {
-	if token == "" {
-		return Payload{}
-	}
-	return Payload{ObjectClaimToken: token, PayloadSize: size, ContentType: contentType, open: open}
-}
-
-// inlineItem is a delivered item's JSON; empty when it came as a claim token.
-func inlineItem(itemJSON string) []byte {
-	if itemJSON == "" {
-		return nil
-	}
-	return []byte(itemJSON)
 }

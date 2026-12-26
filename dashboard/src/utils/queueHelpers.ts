@@ -1,4 +1,4 @@
-import type { QueuePayload } from '../types/queue';
+import type { PayloadFields, QueuePayload } from '../types/queue';
 
 export const generateQueueId = (): string => {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -45,33 +45,57 @@ export const updateQueueIdInUrl = (queueId: string): void => {
   window.history.pushState({}, '', url.toString());
 };
 
-export interface ObjectClaim {
-  objectClaimToken: string;
-  contentType?: string;
-}
+const truncateToken = (token: string): string => `${token.slice(0, 24)}…`;
 
-export const isObjectClaim = (item: unknown): item is ObjectClaim =>
-  typeof item === 'object' &&
-  item !== null &&
-  typeof (item as Record<string, unknown>).objectClaimToken === 'string';
+const isJsonType = (contentType?: string): boolean => {
+  const media = (contentType ?? 'application/json').split(';')[0].trim().toLowerCase();
+  return media === 'application/json' || media.endsWith('+json');
+};
 
-/** Truncates a long objectClaimToken for display, leaving the full value untouched for download URLs. */
-export const withTruncatedClaimToken = (item: unknown): unknown =>
-  isObjectClaim(item)
-    ? { ...item, objectClaimToken: `${item.objectClaimToken.slice(0, 24)}…` }
-    : item;
+const formatSize = (bytes: number): string =>
+  bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 
-/** Same as withTruncatedClaimToken, but recurses into arrays/objects for display of arbitrary parsed JSON (e.g. a raw request body containing a batch of items). */
+/** Bytes encoded as base64, as the wire carries them. */
+const base64Length = (base64: string): number =>
+  Math.floor((base64.length * 3) / 4) - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0);
+
+/**
+ * A delivered payload for display: text as is (JSON pretty-printed), bytes as their content type and
+ * size, and a claim token as its content type, size and a truncated token.
+ */
+export const describePayload = (fields: PayloadFields): string => {
+  const contentType = fields.contentType ?? 'application/json';
+  if (fields.objectClaimToken) {
+    const size = fields.payloadSize !== undefined ? ` · ${formatSize(fields.payloadSize)}` : '';
+    return `${contentType}${size} · claim token ${truncateToken(fields.objectClaimToken)}`;
+  }
+  if (fields.payloadBase64 !== undefined) {
+    return `${contentType} · ${formatSize(base64Length(fields.payloadBase64))} (bytes)`;
+  }
+  if (fields.payload === undefined) return '';
+  if (isJsonType(contentType)) {
+    try {
+      return JSON.stringify(JSON.parse(fields.payload), null, 2);
+    } catch {
+      // not valid JSON: show it as sent
+    }
+  }
+  return fields.payload;
+};
+
+/** The download URL for a payload delivered as a claim token, else undefined. */
+export const claimDownloadUrl = (apiBase: string, fields: PayloadFields): string | undefined =>
+  fields.objectClaimToken ? `${apiBase}/object/${fields.objectClaimToken}` : undefined;
+
+/** Truncates every objectClaimToken, recursing into arrays/objects for display of arbitrary parsed JSON (e.g. a raw request body containing a batch of items). */
 export const truncateClaimTokensDeep = (value: unknown): unknown => {
   if (Array.isArray(value)) {
     return value.map(truncateClaimTokensDeep);
   }
-  if (isObjectClaim(value)) {
-    return withTruncatedClaimToken(value);
-  }
   if (typeof value === 'object' && value !== null) {
     return Object.fromEntries(
-      Object.entries(value).map(([key, val]) => [key, truncateClaimTokensDeep(val)])
+      Object.entries(value).map(([key, val]) =>
+        [key, key === 'objectClaimToken' && typeof val === 'string' ? truncateToken(val) : truncateClaimTokensDeep(val)])
     );
   }
   return value;

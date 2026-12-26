@@ -211,8 +211,8 @@ public final class QueueConsumer implements AutoCloseable {
 
     /** Runs the handler and settles the message. A settle that fails because the stream closed needs nothing more. */
     private void handle(QueueDelivery delivery) {
-        QueueMessageContext context = new QueueMessageContext(queueId, delivery.lockId(), delivery.item(), delivery.priority(), delivery.deliveryCount(), delivery.expiry(),
-                delivery.objectClaimToken(), delivery.payloadSize(), delivery.contentType(), delivery.openPayload(), delivery.applicationProperties());
+        QueueMessageContext context = new QueueMessageContext(queueId, delivery.lockId(), delivery.text(), delivery.bytes(), delivery.priority(), delivery.deliveryCount(), delivery.expiry(),
+                delivery.objectClaimToken(), delivery.payloadSize(), delivery.payloadIsText(), delivery.contentType(), delivery.openPayload(), delivery.applicationProperties());
         try {
             try {
                 handler.handle(context);

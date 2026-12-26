@@ -19,10 +19,9 @@ public class PayloadStream implements AutoCloseable {
         this.length = length;
     }
 
-    /** An inline JSON payload as a stream, so a consumer reads inline and offloaded payloads one way. */
-    public static PayloadStream fromJson(String json) {
-        byte[] bytes = (json == null ? "null" : json).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        return new PayloadStream(new java.io.ByteArrayInputStream(bytes), "application/json", (long) bytes.length);
+    /** An inline payload as a stream, so a consumer reads inline and offloaded payloads one way. */
+    public static PayloadStream inline(byte[] data, String contentType) {
+        return new PayloadStream(new java.io.ByteArrayInputStream(data), contentType == null || contentType.isEmpty() ? "application/json" : contentType, (long) data.length);
     }
 
     public InputStream content() {

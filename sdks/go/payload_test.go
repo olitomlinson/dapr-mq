@@ -219,7 +219,7 @@ func TestOpenObjectEscapesTheTokenAndMapsFailures(t *testing.T) {
 }
 
 func TestOpenPayloadReadsInlineJSONOrFetchesByToken(t *testing.T) {
-	inline := QueueDelivery{Item: []byte(`{"n":1}`)}
+	inline := QueueDelivery{Body: bodyOf(`{"n":1}`, nil, "", "", 0, false, nil)}
 	p, err := inline.OpenPayload(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -229,9 +229,9 @@ func TestOpenPayloadReadsInlineJSONOrFetchesByToken(t *testing.T) {
 	}
 
 	var opened string
-	big := QueueDelivery{Payload: payloadOf("tok", 10, "application/json", func(_ context.Context, token string) (*PayloadStream, error) {
+	big := QueueDelivery{Body: bodyOf("", nil, "application/json", "tok", 10, false, func(_ context.Context, token string) (*PayloadStream, error) {
 		opened = token
-		return jsonPayload([]byte("{}")), nil
+		return &PayloadStream{Body: io.NopCloser(strings.NewReader("{}")), ContentType: "application/json"}, nil
 	})}
 	if _, err := big.OpenPayload(context.Background()); err != nil || opened != "tok" {
 		t.Fatalf("token: opened %q, %v", opened, err)
@@ -240,7 +240,7 @@ func TestOpenPayloadReadsInlineJSONOrFetchesByToken(t *testing.T) {
 
 func TestEnqueueMapsTooLargeWithTheServersAdvice(t *testing.T) {
 	transport := newSequence(respond(413, map[string]any{"message": "raise dapr.maxBodySize"}, nil))
-	_, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q", []EnqueueItem{{Item: 1}}, nil)
+	_, err := newTestClient(t, transport, fastRetry).Enqueue(context.Background(), "q", []EnqueueItem{{Text: jsonText(1)}}, nil)
 
 	var e *Error
 	if !errors.As(err, &e) || e.Code != CodePayloadTooLarge || !strings.Contains(e.Message, "raise dapr.maxBodySize") {

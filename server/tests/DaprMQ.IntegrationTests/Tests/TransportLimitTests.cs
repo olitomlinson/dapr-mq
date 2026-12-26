@@ -1,3 +1,4 @@
+using DaprMQ.IntegrationTests.Infrastructure;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -22,7 +23,7 @@ public class TransportLimitTests(DaprTestFixture fixture)
     private async Task EnqueueAsync(string queueId, params JsonElement[] items)
     {
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
-            new ApiEnqueueRequest(items.Select(i => new ApiEnqueueItem(i)).ToList()));
+            new ApiEnqueueRequest(items.Select(i => new ApiEnqueueItem(i.GetRawText())).ToList()));
         Assert.True(response.StatusCode == HttpStatusCode.OK,
             $"enqueue returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
     }
@@ -36,7 +37,7 @@ public class TransportLimitTests(DaprTestFixture fixture)
         Assert.True(response.StatusCode == HttpStatusCode.OK,
             $"dequeue returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return body.RootElement.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("item").Clone()).ToArray();
+        return body.RootElement.GetProperty("items").EnumerateArray().Select(i => i.PayloadJson().Clone()).ToArray();
     }
 
     [Fact]
@@ -51,7 +52,7 @@ public class TransportLimitTests(DaprTestFixture fixture)
         Assert.Equal(4 * OneMiB - 11, Assert.Single(items).GetProperty("data").GetString()!.Length);
     }
 
-    // ItemJson crosses the sidecar as a JSON string, so its escaped size is what counts. This is just
+    // Payload crosses the sidecar as a JSON string, so its escaped size is what counts. This is just
     // under the 64 KiB inline limit, leaving room for the item's own quotes to be escaped.
     private const int InlineItem = 65_000;
 
@@ -77,7 +78,7 @@ public class TransportLimitTests(DaprTestFixture fixture)
     /// </summary>
     private async Task EnqueueRawAsync(string queueId, IEnumerable<string> itemsJson)
     {
-        var body = "{\"items\":[" + string.Join(",", itemsJson.Select(i => "{\"item\":" + i + "}")) + "]}";
+        var body = "{\"items\":[" + string.Join(",", itemsJson.Select(i => "{\"payload\":" + JsonSerializer.Serialize(i) + "}")) + "]}";
         var response = await fixture.ApiClient.PostAsync($"/queue/{queueId}/enqueue",
             new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
         Assert.True(response.StatusCode == HttpStatusCode.OK,
@@ -149,7 +150,7 @@ public class TransportLimitTests(DaprTestFixture fixture)
             Assert.True(response.StatusCode == HttpStatusCode.OK,
                 $"dequeue returned {(int)response.StatusCode} after {all.Count} items: {body[..Math.Min(300, body.Length)]}");
             using var json = JsonDocument.Parse(body);
-            all.AddRange(json.RootElement.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("item").Clone()));
+            all.AddRange(json.RootElement.GetProperty("items").EnumerateArray().Select(i => i.PayloadJson().Clone()));
         }
     }
 
@@ -203,7 +204,7 @@ public class TransportLimitTests(DaprTestFixture fixture)
         var deliverAt = DateTimeOffset.UtcNow.AddSeconds(10).ToString("O");
         foreach (var chunk in Enumerable.Range(0, 300).Chunk(100))
         {
-            var body = "{\"items\":[" + string.Join(",", chunk.Select(n => $"{{\"item\":{PlainItem(n)},\"deliverAt\":\"{deliverAt}\"}}")) + "]}";
+            var body = "{\"items\":[" + string.Join(",", chunk.Select(n => $"{{\"payload\":{JsonSerializer.Serialize(PlainItem(n))},\"deliverAt\":\"{deliverAt}\"}}")) + "]}";
             var response = await fixture.ApiClient.PostAsync($"/queue/{queueId}/enqueue",
                 new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
             Assert.True(response.IsSuccessStatusCode, $"schedule returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");

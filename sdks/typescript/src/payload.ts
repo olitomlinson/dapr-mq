@@ -68,39 +68,53 @@ export interface DequeueStreamResult {
 }
 
 /**
- * How a buffered delivery carries a payload too large to deliver inline (over 4 MiB by default) or
- * one that isn't JSON: `item` is undefined and `objectClaimToken` is set. `openPayload()` reads it
- * either way.
+ * A delivered payload, in the form it was sent: `text` for text, `bytes` for bytes, with its
+ * `contentType` (application/json by default). One too large to deliver inline (over 4 MiB by
+ * default) has neither: `objectClaimToken` is set, with `payloadSize`. `openPayload()` reads it either way.
  */
-export interface PayloadReference {
+export interface DeliveredPayload {
+  /** The payload as text, when it was sent as text. */
+  text?: string;
+  /** The payload's raw bytes, when it was sent as bytes. */
+  bytes?: Uint8Array;
+  contentType: string;
   objectClaimToken?: string;
   /** With objectClaimToken: the payload's size in bytes. */
   payloadSize?: number;
-  /** With objectClaimToken: the payload's media type. */
-  contentType?: string;
-  /** The payload as a stream: fetched by its claim token, or else the inline item's JSON. */
+  /** With objectClaimToken: whether the payload was sent as text rather than bytes. */
+  payloadIsText?: boolean;
+  /** The payload's bytes, whichever form it was sent in; empty for a claim token. */
+  payload(): Uint8Array;
+  /** The payload parsed as JSON, from either form. */
+  decodeJson<T = unknown>(): T;
+  /** The payload as a stream with its content type: fetched by its claim token, or the inline payload. */
   openPayload(signal?: AbortSignal): Promise<PayloadStream>;
 }
 
 export type OpenObject = (objectClaimToken: string, options?: { signal?: AbortSignal }) => Promise<PayloadStream>;
 
-/** An inline item's JSON, as a payload stream. */
-export function jsonPayload(item: unknown): PayloadStream {
-  const data = new TextEncoder().encode(JSON.stringify(item));
-  return new PayloadStream(new Blob([data]).stream(), "application/json", data.length);
-}
-
-/** A delivery's payload fields: the token, size and content type when it came as a claim token. */
-export function payloadReference(
-  item: unknown,
-  token: { objectClaimToken?: string; payloadSize?: number; contentType?: string },
+/** A delivery's payload: its inline text or bytes, or its claim token. */
+export function deliveredPayload(
+  fields: { text?: string; bytes?: Uint8Array; contentType?: string; objectClaimToken?: string; payloadSize?: number; payloadIsText?: boolean },
   openObject: OpenObject,
-): PayloadReference {
-  const objectClaimToken = token.objectClaimToken || undefined;
+): DeliveredPayload {
+  const objectClaimToken = fields.objectClaimToken || undefined;
+  const contentType = fields.contentType || "application/json";
+  const { text, bytes } = fields;
+  const payload = () => bytes ?? (text !== undefined ? new TextEncoder().encode(text) : new Uint8Array());
   return {
+    text,
+    bytes,
+    contentType,
     objectClaimToken,
-    payloadSize: objectClaimToken ? token.payloadSize : undefined,
-    contentType: objectClaimToken ? token.contentType || undefined : undefined,
-    openPayload: (signal?: AbortSignal) => (objectClaimToken ? openObject(objectClaimToken, { signal }) : Promise.resolve(jsonPayload(item))),
+    payloadSize: objectClaimToken ? fields.payloadSize : undefined,
+    payloadIsText: objectClaimToken ? fields.payloadIsText === true : undefined,
+    payload,
+    decodeJson: <T>() => JSON.parse(text ?? new TextDecoder().decode(payload())) as T,
+    openPayload: (signal?: AbortSignal) => {
+      if (objectClaimToken) return openObject(objectClaimToken, { signal });
+      const data = payload();
+      return Promise.resolve(new PayloadStream(new Blob([data]).stream(), contentType, data.length));
+    },
   };
 }

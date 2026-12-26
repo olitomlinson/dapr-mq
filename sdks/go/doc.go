@@ -8,7 +8,11 @@
 //	}
 //	defer client.Close()
 //
-//	_, err = client.Enqueue(ctx, "orders", []daprmq.EnqueueItem{{Item: order}}, nil)
+//	item, err := daprmq.JSONItem(order)
+//	if err != nil {
+//		return err
+//	}
+//	_, err = client.Enqueue(ctx, "orders", []daprmq.EnqueueItem{item}, nil)
 //
 // Every method takes a context first and, where it has options, a nil-able *XxxOptions last.
 // Failures are an [*Error] carrying a [Code]; cancellation is the context's own error.

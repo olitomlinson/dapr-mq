@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
@@ -93,16 +94,33 @@ class DequeueStreamResult:
 OpenObject = Callable[[str], Awaitable[PayloadStream]]
 
 
-def json_payload(item: Any) -> PayloadStream:
-    """An inline item's JSON, as a payload stream."""
-    data = json.dumps(item, separators=(",", ":"), ensure_ascii=False).encode()
-    return PayloadStream(None, "application/json", len(data), data)
+class DeliveredPayload:
+    """A delivered payload, in the form it was sent: ``text`` for text, ``bytes`` for bytes, with its
+    ``content_type`` (application/json by default). One over the inline delivery cap (4 MiB by
+    default) has neither: ``object_claim_token`` is set, with ``payload_size``. ``open_payload()``
+    reads it either way."""
 
+    text: str | None
+    bytes: builtins.bytes | None
+    content_type: str
+    object_claim_token: str | None
+    _open_object: OpenObject | None
 
-async def open_payload(item: Any, object_claim_token: str | None, open_object: OpenObject | None) -> PayloadStream:
-    """The payload behind a claim token, or else the inline item's JSON."""
-    if object_claim_token is None:
-        return json_payload(item)
-    if open_object is None:
-        raise RuntimeError("No client to open the object claim token with.")
-    return await open_object(object_claim_token)
+    def payload(self) -> builtins.bytes:
+        """The payload's bytes, whichever form it was sent in; empty for a claim token."""
+        if self.bytes is not None:
+            return self.bytes
+        return self.text.encode() if self.text is not None else b""
+
+    def decode_json(self) -> Any:
+        """The payload parsed as JSON, from either form."""
+        return json.loads(self.text if self.text is not None else self.payload())
+
+    async def open_payload(self) -> PayloadStream:
+        """The payload as a stream with its content type: fetched by its claim token, or the inline payload."""
+        if self.object_claim_token is None:
+            data = self.payload()
+            return PayloadStream(None, self.content_type, len(data), data)
+        if self._open_object is None:
+            raise RuntimeError("No client to open the object claim token with.")
+        return await self._open_object(self.object_claim_token)

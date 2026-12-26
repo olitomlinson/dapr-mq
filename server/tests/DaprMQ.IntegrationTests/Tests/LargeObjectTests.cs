@@ -1,3 +1,4 @@
+using DaprMQ.IntegrationTests.Infrastructure;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -17,7 +18,7 @@ public class LargeObjectTests(DaprTestFixture fixture)
 
     private async Task EnqueueAsync(string queueId, string itemJson)
     {
-        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonDocument.Parse(itemJson).RootElement)]);
+        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonDocument.Parse(itemJson).RootElement.GetRawText())]);
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
@@ -51,7 +52,7 @@ public class LargeObjectTests(DaprTestFixture fixture)
         var queueId = $"{fixture.QueueId}-forged-plain-{Guid.NewGuid():N}";
         await EnqueueAsync(queueId, Forged("victim/blob"));
 
-        var item = (await DequeueAsync(queueId, requireAck: false)).GetProperty("item");
+        var item = (await DequeueAsync(queueId, requireAck: false)).PayloadJson();
 
         Assert.Equal("victim/blob", item.GetProperty("__daprmq_blob_ref__").GetString());
         Assert.False(item.TryGetProperty("objectClaimToken", out _));
@@ -68,7 +69,7 @@ public class LargeObjectTests(DaprTestFixture fixture)
         await EnqueueAsync(queueId, Forged(victimKey));
 
         var delivered = await DequeueAsync(queueId, requireAck: true);
-        Assert.False(delivered.GetProperty("item").TryGetProperty("objectClaimToken", out _));
+        Assert.False(delivered.PayloadJson().TryGetProperty("objectClaimToken", out _));
 
         var ack = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/acknowledge",
             new ApiAcknowledgeRequest(delivered.GetProperty("lockId").GetString()!));

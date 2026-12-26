@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
@@ -29,7 +30,7 @@ public class SessionQueueConsumerTests(DaprTestFixture fixture) : IntegrationTes
     private async Task EnqueueAsync(string queueId, string sessionId, int seq)
     {
         var client = CreateClient();
-        var result = await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { sessionId, seq }, SessionId: sessionId)]);
+        var result = await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { sessionId, seq }, SessionId: sessionId)]);
         Assert.True(result.Success);
         Assert.Equal(1, result.ItemsEnqueued);
     }
@@ -38,7 +39,7 @@ public class SessionQueueConsumerTests(DaprTestFixture fixture) : IntegrationTes
     {
         var client = CreateClient();
         var items = Enumerable.Range(1, count)
-            .Select(seq => new EnqueueItemDto(new { sessionId, seq }, SessionId: sessionId))
+            .Select(seq => EnqueueItemDto.Json(new { sessionId, seq }, SessionId: sessionId))
             .ToList();
         var result = await client.EnqueueAsync(queueId, items);
         Assert.Equal(count, result.ItemsEnqueued);
@@ -87,7 +88,7 @@ public class SessionQueueConsumerTests(DaprTestFixture fixture) : IntegrationTes
 
         await using var consumer = new SessionQueueConsumer(CreateClient(), queueId, Options(), (ctx, _) =>
         {
-            handled.Enqueue(Seq(ctx.Item));
+            handled.Enqueue(Seq(ctx.DecodeJson<JsonElement>()));
             if (handled.Count == itemCount)
             {
                 allHandled.TrySetResult();
@@ -149,7 +150,7 @@ public class SessionQueueConsumerTests(DaprTestFixture fixture) : IntegrationTes
                 await Task.Delay(300, ct);
             }
 
-            var seq = ctx.Item.GetProperty("seq").GetInt32();
+            var seq = ctx.DecodeJson<JsonElement>().GetProperty("seq").GetInt32();
             var list = observedSeqs.GetOrAdd(ctx.SessionId, _ => []);
             lock (list)
             {
@@ -206,7 +207,7 @@ public class SessionQueueConsumerTests(DaprTestFixture fixture) : IntegrationTes
             CreateClient(), queueId, Options(onHandlerException: SessionHandlerFailureAction.DeadLetterMessage),
             (ctx, _) =>
             {
-                var seq = Seq(ctx.Item);
+                var seq = Seq(ctx.DecodeJson<JsonElement>());
                 handled.Enqueue(seq);
                 if (handled.Count == 3)
                 {
@@ -233,7 +234,7 @@ public class SessionQueueConsumerTests(DaprTestFixture fixture) : IntegrationTes
         Assert.Equal([1, 2, 3], handled);
 
         var dead = await DrainAsync(CreateClient(), DeadLetterQueueId(SessionQueueId(queueId, sessionId)));
-        Assert.Equal(2, Seq(Assert.Single(dead).Item));
+        Assert.Equal(2, Seq(Assert.Single(dead).DecodeJson<JsonElement>()));
 
         // 1 and 3 were acked normally, 2 went to the DLQ - the session queue is empty either way.
         Assert.Empty(await RemainingOnSessionAsync(queueId, sessionId));
@@ -302,7 +303,7 @@ public class SessionQueueConsumerTests(DaprTestFixture fixture) : IntegrationTes
             Options(leaseSeconds: 5, prefetchCount: 1, onHandlerException: SessionHandlerFailureAction.Both),
             (ctx, _) =>
             {
-                var seq = Seq(ctx.Item);
+                var seq = Seq(ctx.DecodeJson<JsonElement>());
                 handled.Enqueue(seq);
                 if (seq == 1)
                 {
@@ -330,7 +331,7 @@ public class SessionQueueConsumerTests(DaprTestFixture fixture) : IntegrationTes
 
         // The dead-letter half: item 1 is on the session's DLQ, not merely abandoned.
         var dead = await DrainAsync(CreateClient(), DeadLetterQueueId(SessionQueueId(queueId, sessionId)));
-        Assert.Equal(1, Seq(Assert.Single(dead).Item));
+        Assert.Equal(1, Seq(Assert.Single(dead).DecodeJson<JsonElement>()));
 
         Assert.Empty(await RemainingOnSessionAsync(queueId, sessionId));
     }
@@ -469,7 +470,7 @@ public class SessionQueueConsumerTests(DaprTestFixture fixture) : IntegrationTes
             CreateClient(), queueId, Options(minBackoffSeconds: 1, maxBackoffSeconds: 2),
             (ctx, _) =>
             {
-                handled.TrySetResult(Seq(ctx.Item));
+                handled.TrySetResult(Seq(ctx.DecodeJson<JsonElement>()));
                 return Task.CompletedTask;
             });
 

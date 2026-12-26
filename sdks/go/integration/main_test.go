@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -229,4 +230,13 @@ func newQueueID() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	return "go-it-" + hex.EncodeToString(b)
+}
+
+// jsonText is v marshalled to JSON, for an item's Text.
+func jsonText(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }

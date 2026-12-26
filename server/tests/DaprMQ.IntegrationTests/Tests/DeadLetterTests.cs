@@ -22,7 +22,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "failed-item" });
         var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
         await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
 
@@ -68,7 +68,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         Assert.NotNull(dlqDequeueResult.Items);
         Assert.Single(dlqDequeueResult.Items);
 
-        var dlqItem = (JsonElement)dlqDequeueResult.Items[0].Item;
+        var dlqItem = JsonDocument.Parse(dlqDequeueResult.Items[0].Payload!).RootElement;
         Assert.Equal(1, dlqItem.GetProperty("id").GetInt32());
         Assert.Equal("failed-item", dlqItem.GetProperty("value").GetString());
     }
@@ -98,7 +98,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         // Arrange - Enqueue item, create lock
         var queueId = $"{fixture.QueueId}-dlq-invalid-lock-{Guid.NewGuid():N}";
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" });
-        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, Priority: 1) }));
+        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1) }));
 
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
         dequeueLockedRequest.Headers.Add("require-ack", "true");
@@ -124,7 +124,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         // Arrange - Enqueue item, create lock with short TTL
         var queueId = $"{fixture.QueueId}-dlq-expired-lock-{Guid.NewGuid():N}";
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test-item" });
-        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, Priority: 1) }));
+        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1) }));
 
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
         dequeueLockedRequest.Headers.Add("require-ack", "true");
@@ -162,7 +162,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         // Arrange - Enqueue priority 0 item (fast lane) and create lock
         var queueId = $"{fixture.QueueId}-dlq-priority-{Guid.NewGuid():N}";
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "urgent-item" });
-        var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, Priority: 0) });
+        var enqueueRequest = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), Priority: 0) });
         await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
 
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
@@ -179,7 +179,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
 
         // Enqueue priority 1 item to DLQ
         var lowPriorityItem = JsonSerializer.SerializeToElement(new { id = 2, value = "normal-item" });
-        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}-deadletter/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(lowPriorityItem, Priority: 1) }));
+        await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}-deadletter/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(lowPriorityItem.GetRawText(), Priority: 1) }));
 
         // Assert - Dequeue from DLQ should return priority 0 item first
         var dlqDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}-deadletter/dequeue");
@@ -187,7 +187,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         var dlqDequeueResponse = await fixture.ApiClient.SendAsync(dlqDequeueRequest);
         var dlqDequeueResult = await dlqDequeueResponse.Content.ReadFromJsonAsync<ApiDequeueResponse>();
 
-        var dlqItem = (JsonElement)dlqDequeueResult!.Items[0].Item;
+        var dlqItem = JsonDocument.Parse(dlqDequeueResult!.Items[0].Payload!).RootElement;
         Assert.Equal(1, dlqItem.GetProperty("id").GetInt32()); // Priority 0 item comes first
     }
 
@@ -212,7 +212,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         var enqueueRequest = new EnqueueRequest { QueueId = queueId };
         enqueueRequest.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"test\":\"grpc-dlq-item\"}",
+            Payload = "{\"test\":\"grpc-dlq-item\"}",
             Priority = 1
         });
         await client.EnqueueAsync(enqueueRequest);
@@ -266,7 +266,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
         var enqueueRequest2 = new EnqueueRequest { QueueId = queueId };
         enqueueRequest2.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"test\":\"item\"}",
+            Payload = "{\"test\":\"item\"}",
             Priority = 1
         });
         await client.EnqueueAsync(enqueueRequest2);

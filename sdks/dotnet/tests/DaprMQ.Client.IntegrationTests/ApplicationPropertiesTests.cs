@@ -16,7 +16,7 @@ public class ApplicationPropertiesTests(DaprTestFixture fixture) : IntegrationTe
     {
         var client = CreateClient();
         var queueId = NewQueueId();
-        await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 1 }, ApplicationProperties: Props), new EnqueueItemDto(new { seq = 2 })]);
+        await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 1 }, ApplicationProperties: Props), EnqueueItemDto.Json(new { seq = 2 })]);
 
         var locked = await client.DequeueLockedAsync(queueId, count: 2, allowCompetingConsumers: true);
         Assert.Equal(Props, locked!.Items[0].ApplicationProperties);
@@ -56,6 +56,6 @@ public class ApplicationPropertiesTests(DaprTestFixture fixture) : IntegrationTe
         var client = CreateClient();
 
         await Assert.ThrowsAsync<ValidationException>(() => client.EnqueueAsync(NewQueueId(),
-            [new EnqueueItemDto(new { seq = 1 }, ApplicationProperties: new Dictionary<string, string> { ["has space"] = "v" })]));
+            [EnqueueItemDto.Json(new { seq = 1 }, ApplicationProperties: new Dictionary<string, string> { ["has space"] = "v" })]));
     }
 }

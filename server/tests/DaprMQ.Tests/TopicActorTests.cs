@@ -292,7 +292,7 @@ public class TopicActorTests
         var mockStateManager = CreateMockStateManager(stateData);
         var actor = await CreateActorAsync(mockStateManager);
 
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "late-sub" });
 
         var metadata = (TopicMetadata)stateData["metadata"];
@@ -362,8 +362,8 @@ public class TopicActorTests
         {
             Items = new List<EnqueueItem>
             {
-                new EnqueueItem { ItemJson = "{\"a\":1}" },
-                new EnqueueItem { ItemJson = "{\"a\":2}" }
+                new EnqueueItem { Payload = "{\"a\":1}" },
+                new EnqueueItem { Payload = "{\"a\":2}" }
             }
         });
 
@@ -420,7 +420,7 @@ public class TopicActorTests
 
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "good" });
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "bad" });
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
 
         mockStateManager.Invocations.Clear();
 
@@ -456,7 +456,7 @@ public class TopicActorTests
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "sub-a" });
         await actor.Publish(new PublishRequest
         {
-            Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}", IdempotencyKey = "relay-key-1" } }
+            Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}", IdempotencyKey = "relay-key-1" } }
         });
 
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
@@ -480,9 +480,9 @@ public class TopicActorTests
 
         var actor = await CreateActorAsync(mockStateManager, mockInvoker);
 
-        await actor.Publish(new PublishRequest { Items = [new EnqueueItem { ItemJson = "{}" }] }); // sequence 0, before the subscriber
+        await actor.Publish(new PublishRequest { Items = [new EnqueueItem { Payload = "{}" }] }); // sequence 0, before the subscriber
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "sub-a" });
-        await actor.Publish(new PublishRequest { Items = [new EnqueueItem { ItemJson = "{}" }, new EnqueueItem { ItemJson = "{}" }] });
+        await actor.Publish(new PublishRequest { Items = [new EnqueueItem { Payload = "{}" }, new EnqueueItem { Payload = "{}" }] });
 
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
@@ -516,7 +516,7 @@ public class TopicActorTests
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "late" });
         await actor.Publish(new PublishRequest
         {
-            Items = [new EnqueueItem { ItemJson = "{}", ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600 }]
+            Items = [new EnqueueItem { Payload = "{}", ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600 }]
         });
 
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
@@ -546,7 +546,7 @@ public class TopicActorTests
         var actor = await CreateActorAsync(CreateMockStateManager([]), mockInvoker,
             payloadConfig: new PayloadStoreConfig { TurnInlineMaxBytes = 100 });
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "a" });
-        var items = sizes.Select((size, i) => new EnqueueItem { ItemJson = new string((char)('1' + i), size) }).ToList();
+        var items = sizes.Select((size, i) => new EnqueueItem { Payload = new string((char)('1' + i), size) }).ToList();
         await actor.Publish(new PublishRequest { Items = items });
 
         for (int tick = 0; tick <= expectedBatches.Length; tick++)
@@ -555,7 +555,7 @@ public class TopicActorTests
         }
 
         Assert.Equal(expectedBatches, sent.Select(b => b.Count));
-        Assert.Equal(items.Select(i => i.ItemJson), sent.SelectMany(b => b).Select(i => i.ItemJson));
+        Assert.Equal(items.Select(i => i.Payload), sent.SelectMany(b => b).Select(i => i.Payload));
     }
 
     [Fact]
@@ -580,9 +580,9 @@ public class TopicActorTests
         var actor = await CreateActorAsync(mockStateManager, mockInvoker);
 
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "early" });
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{\"n\":1}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{\"n\":1}" } } });
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "late" });
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{\"n\":2}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{\"n\":2}" } } });
 
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
@@ -592,7 +592,7 @@ public class TopicActorTests
         Assert.Equal(2, metadata.DispatchCursors["late"]);
         Assert.NotNull(enqueuedToLate);
         Assert.Single(enqueuedToLate!);
-        Assert.Equal("{\"n\":2}", enqueuedToLate![0].ItemJson);
+        Assert.Equal("{\"n\":2}", enqueuedToLate![0].Payload);
     }
 
     [Fact]
@@ -603,7 +603,7 @@ public class TopicActorTests
         var mockInvoker = new Mock<IQueueActorInvoker>();
         var actor = await CreateActorAsync(mockStateManager, mockInvoker);
 
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "late" });
 
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
@@ -630,7 +630,7 @@ public class TopicActorTests
         var actor = await CreateActorAsync(mockStateManager, mockInvoker, config);
 
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "sub-a" });
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
@@ -657,7 +657,7 @@ public class TopicActorTests
 
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "a" });
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "b" });
-        var publishResponse = await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        var publishResponse = await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
 
         var beforeRelay = await actor.GetPublishStatus(new GetPublishStatusRequest { PublishId = publishResponse.PublishId });
         Assert.True(beforeRelay.Found);
@@ -715,7 +715,7 @@ public class TopicActorTests
         return manager;
     }
 
-    private static PublishRequest OneItem => new() { Items = [new EnqueueItem { ItemJson = "{}" }] };
+    private static PublishRequest OneItem => new() { Items = [new EnqueueItem { Payload = "{}" }] };
 
     [Fact]
     public async Task Publish_WhileTheRelayIsDueWithinASecond_DoesNotPostponeIt()

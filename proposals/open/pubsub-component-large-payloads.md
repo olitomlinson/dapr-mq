@@ -1,7 +1,8 @@
 # Large payloads in the DaprMQ pub/sub component
 
-**Status:** proposed (2026-12-20, revised 2026-12-23 for typed items and binary-mode CloudEvents).
-Not yet implemented. Builds on [large-payload-offload.md](../done/large-payload-offload.md), and
+**Status:** implemented (2026-12-25) on the component branch, as three commits: binary-mode
+CloudEvents, `buffer` mode and `claimToken` mode. Proposed 2026-12-20, revised 2026-12-23 for typed
+items and binary-mode CloudEvents. The open questions are settled below. Builds on [large-payload-offload.md](../done/large-payload-offload.md), and
 uses its phase 5 Go SDK (#146). Needs [typed-items.md](typed-items.md) first. Relates to
 [client-sidecar-blob-reads.md](client-sidecar-blob-reads.md).
 
@@ -28,9 +29,11 @@ The component doesn't know about payloads yet:
   So `handleStreamDelivery` (and `handle` in poll mode) dead-letters the message as "undecodable".
   This happens as soon as the component moves to the phase 5 SDK.
 - **Dapr can't stream a payload to the app.** `NewMessage.Data` is a whole `[]byte`. The sidecar
-  holds it in memory and sends it to the app as one message, bound by the sidecar's
-  `max-body-size` (4 MB by default). This is true for declarative, programmatic and streaming
-  subscriptions alike: a streaming subscription streams *events*, not one event's body.
+  holds it in memory and sends it to the app as one message. This is true for declarative,
+  programmatic and streaming subscriptions alike: a streaming subscription streams *events*, not one
+  event's body. The sidecar's `max-body-size` doesn't limit that message: tested with a 6 MiB
+  delivery to an HTTP and a gRPC app through sidecars at the default 4 MB, it limits only what an
+  app sends the sidecar, such as a publish.
 - **A Dapr publish is stored whole, wrapping and all.** The runtime wraps the app's body in a
   CloudEvent before calling the component's `Publish` (daprd `pkg/api/http/http.go` and
   `pkg/api/grpc/grpc.go`, `NewCloudEvent`). The component wraps the CloudEvent in its `envelope`,
@@ -100,8 +103,8 @@ When `Publish` or `BulkPublish` receives a CloudEvent (any publish without `rawP
 component parses it. If the event qualifies, it enqueues the event in binary mode:
 
 - **Item:** the event's payload, in the form the CloudEvent holds it:
-  - `data_base64` goes in `itemBase64`, as is;
-  - `data` goes in `item`: as JSON text when `datacontenttype` is JSON (`application/json` or
+  - `data_base64` goes in `payloadBase64`, as is;
+  - `data` goes in `payload`: as JSON text when `datacontenttype` is JSON (`application/json` or
     `+json`), and as the string itself otherwise. Dapr gives `text/plain` data as a JSON string.
 - **Content type:** `datacontenttype`.
 - **Application properties:** every other attribute as `ce_{name}`, beside the publish metadata the
@@ -153,16 +156,19 @@ Every row is then stored by typed-items' one storage rule:
 
 The component has no store-dependent logic.
 
-| # | Publish | `item` | Content type | Properties |
+| # | Publish | `payload` | Content type | Properties |
 |---|---|---|---|---|
-| 1 | CloudEvent, JSON `data` | `item`: `data` as JSON text | `datacontenttype` | `ce_*` + publish metadata |
-| 2 | CloudEvent, `text/*` `data` | `item`: the text | `datacontenttype` | `ce_*` + publish metadata |
-| 3 | CloudEvent, `data_base64` (e.g. `application/octet-stream`) | `itemBase64`: `data_base64`, as is | `datacontenttype` | `ce_*` + publish metadata |
-| 4 | CloudEvent that doesn't qualify | `item`: the whole CloudEvent | `application/cloudevents+json` | publish metadata |
-| 5 | `rawPayload: true` | `item` when the body is valid JSON, otherwise `itemBase64` | the publish's content type, or `application/json` for a JSON body, otherwise `application/octet-stream` | publish metadata |
+| 1 | CloudEvent, JSON `data` | `payload`: `data` as JSON text | `datacontenttype` | `ce_*` + publish metadata |
+| 2 | CloudEvent, `text/*` `data` | `payload`: the text | `datacontenttype` | `ce_*` + publish metadata |
+| 3 | CloudEvent, `data_base64` (e.g. `application/octet-stream`) | `payloadBase64`: `data_base64`, as is | `datacontenttype` | `ce_*` + publish metadata |
+| 4 | CloudEvent that doesn't qualify | `payload`: the whole CloudEvent | `application/cloudevents+json` | publish metadata |
+| 5 | `rawPayload: true` | `payload` when the body is valid JSON, otherwise `payloadBase64` | the publish's content type, or `application/json` for a JSON body, otherwise `application/octet-stream` | publish metadata |
 
-In row 3, the runtime's base64 is already what `itemBase64` takes, so the component passes it
-through without decoding. The server decodes it only to offload it.
+In row 3 the component decodes the runtime's base64 into the SDK's `Bytes`, which the SDK sends as
+`payloadBase64` over HTTP and raw over gRPC.
+
+Row 5 also covers a publish that isn't a CloudEvent at all (no `specversion`), whatever
+`rawPayload` says.
 
 An SDK producer that wants a Dapr subscriber to see a CloudEvent sends any typed item with `ce_*`
 properties. At least `ce_id`, `ce_type`, `ce_source` and `ce_specversion` are needed. The
@@ -176,8 +182,8 @@ inline, or read in `buffer` mode.
 - **Binary mode** (the properties include `ce_specversion`). The component rebuilds the CloudEvent:
   - every `ce_*` property becomes an attribute;
   - `datacontenttype` is the item's content type;
-  - an `itemBase64` payload goes in `data_base64`;
-  - an `item` payload goes in `data`: as JSON when the content type is JSON, otherwise as a
+  - an `payloadBase64` payload goes in `data_base64`;
+  - an `payload` payload goes in `data`: as JSON when the content type is JSON, otherwise as a
     string.
 
   This is the mapping contrib's `NewCloudEventsEnvelope` uses on publish. The `ce_*` properties are
@@ -203,7 +209,7 @@ within `DAPRMQ_INLINE_DELIVERY_MAX_BYTES` arrives inline and is delivered as abo
 | Metadata | Default | Description |
 |---|---|---|
 | `payloadMode` | `buffer` | `buffer` or `claimToken`. |
-| `maxBufferedPayloadBytes` | `4194304` (4 MiB) | `buffer` mode: the largest offloaded payload read into a message. Keep it under the sidecar's `max-body-size`. |
+| `maxBufferedPayloadBytes` | `16777216` (16 MiB) | `buffer` mode: the largest offloaded payload read into a message. Only payloads over the server's 4 MiB inline delivery limit are offloaded, so a value at or below that buffers nothing. |
 
 ### `buffer` mode (default)
 
@@ -215,7 +221,9 @@ For a delivery with a claim token:
 2. **Read the payload.** Open it (`OpenPayload` in stream mode, `OpenObject` in poll mode) and read
    it, stopping with an error past `maxBufferedPayloadBytes`. The size header is a hint, not a
    guarantee.
-3. **Build the message as in [Delivery](#delivery).**
+3. **Build the message as in [Delivery](#delivery),** in the form the payload was sent. The fetch
+   returns only raw bytes, so a claim-token delivery carries `payloadIsText` (from the blob's
+   `IsText`), and the component rebuilds a text payload as `data` rather than `data_base64`.
 4. **Treat a failed fetch as a handler failure.** Nack the message, paced by
    `maxRetriableErrorsPerSec`.
 
@@ -242,10 +250,18 @@ Messages delivered without the payload carry these metadata keys:
 
 | Key | Value |
 |---|---|
-| `daprmq.claimToken` | The signed claim token. |
-| `daprmq.payloadSize` | The payload's size in bytes. |
-| `daprmq.contentType` | The payload's content type. |
-| `daprmq.blobKey` | The blob key, only once the server shares it (`DAPRMQ_SHARE_BLOB_KEYS`, see [client-sidecar-blob-reads.md](client-sidecar-blob-reads.md)). |
+| `metadata.daprmq.claimToken` | The signed claim token. |
+| `metadata.daprmq.payloadSize` | The payload's size in bytes. |
+| `metadata.daprmq.contentType` | The payload's content type. |
+| `metadata.daprmq.blobKey` | The blob key, only once the server shares it (`DAPRMQ_SHARE_BLOB_KEYS`, see [client-sidecar-blob-reads.md](client-sidecar-blob-reads.md)). |
+
+A CloudEvent without its payload also carries the claim as extension attributes:
+`daprmqclaimtoken`, `daprmqpayloadsize` (an integer) and `daprmqcontenttype`. The component sets
+them after the event's own attributes, so a publisher can't forge them. They're for a streaming
+subscription (`SubscribeTopicEventsAlpha1`): daprd builds its event from the CloudEvent alone and
+drops the message metadata, but passes extension attributes through as `extensions`. A `rawPayload`
+streaming subscription has no CloudEvent of the component's, so it can't get the claim and needs
+`buffer` mode.
 
 The app fetches the body itself, inside its handler and before returning, since the component
 settles the message when the handler returns:
@@ -262,8 +278,8 @@ returns its own payload, never a wrapper. Structured mode is the exception, and 
 
 ## Not changed
 
-- The server and the SDKs, beyond [typed-items.md](typed-items.md). Claim tokens,
-  `GET /object/{token}`, `GetObject` and blob reaping are unchanged.
+- The server and the SDKs, beyond [typed-items.md](typed-items.md) and `payloadIsText` on claim
+  tokens (settled question 4). `GET /object/{token}`, `GetObject` and blob reaping are unchanged.
 - How the publish metadata travels: as application properties, as today.
 
 ## Alternatives considered
@@ -288,17 +304,27 @@ returns its own payload, never a wrapper. Structured mode is the exception, and 
   `MaxDeliveryCount` dead-letters them. Dead-lettering at once is the same outcome without the
   churn.
 
-## Open questions
+## Settled questions
 
-1. **A CloudEvent with no `data`, all the way to the app.** daprd's subscriber parses a rebuilt
-   CloudEvent without `data`, because routing and `HasExpired` only read attributes. Still to
-   check: what the HTTP and gRPC app channels and streaming subscriptions send the app for such an
-   event.
-2. **Default `maxBufferedPayloadBytes`.** 4 MiB matches the sidecar's default limit, minus nothing
-   for gRPC framing. Should it default lower (say 3 MiB) to leave room?
-3. **Metadata key names.** `daprmq.*` matches nothing in components-contrib. Service Bus uses
-   `metadata.*` for delivered properties (`metadata.DeliveryCount`, which the component already
-   uses). Align with that? The CloudEvent attributes use `ce_`, as Dapr and the Kafka binding do.
+1. **A CloudEvent with no `data`, all the way to the app.** It works. daprd's subscriber parses the
+   CloudEvent JSON without requiring `data` (`pkg/runtime/subscription/subscription.go`). The HTTP
+   app channel posts the CloudEvent as the body, without `data`, and the message metadata as
+   headers. The gRPC channel leaves `Data` empty and passes the metadata as gRPC metadata. A
+   streaming subscription gets no metadata at all (`GRPCEnvelopeFromSubscriptionMessage` builds its
+   event from the CloudEvent alone), which is why the claim is also in the event's extension
+   attributes.
+2. **Default `maxBufferedPayloadBytes`: 16 MiB.** It must be over the server's 4 MiB inline
+   delivery limit to do anything: smaller payloads arrive inline anyway, and testing showed the
+   first choice, 3 MiB, dead-lettered every offloaded payload. The sidecar's `max-body-size` turned
+   out not to bound deliveries, so it doesn't bound this either. The cost is memory: each message
+   being handled holds its payload, up to `maxActiveMessages` (100) of them.
+3. **Metadata key names: `metadata.daprmq.*`.** This fits the `metadata.*` keys the component
+   already delivers (`metadata.DeliveryCount`), and the `daprmq.` part keeps them clear of producer
+   properties of the same name.
+4. **A claim token says its payload's form.** Raised while building `buffer` mode: a fetch returns
+   only the raw bytes, so a large `text/plain` event couldn't be rebuilt exactly. Claim-token
+   deliveries now carry `payloadIsText` (HTTP), `payload_is_text` (gRPC) and `PayloadIsText` in all
+   five SDKs, from the blob's `IsText`.
 
 ## Tests (TDD order)
 

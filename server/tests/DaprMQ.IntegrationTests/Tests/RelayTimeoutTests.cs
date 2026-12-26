@@ -17,7 +17,7 @@ public class RelayTimeoutTests(RelayTimeoutTestFixture fixture)
         (await fixture.ApiClient.PostAsync($"/topic/{topicId}/subscribers/a", null)).EnsureSuccessStatusCode();
 
         var items = Enumerable.Range(0, 5)
-            .Select(n => new ApiEnqueueItem(JsonSerializer.SerializeToElement(n), 1))
+            .Select(n => new ApiEnqueueItem(JsonSerializer.SerializeToElement(n).GetRawText(), 1))
             .ToList();
         var published = await fixture.ApiClient.PostAsJsonAsync($"/topic/{topicId}/publish", new ApiPublishRequest(items));
         Assert.Equal(HttpStatusCode.Accepted, published.StatusCode);
@@ -32,7 +32,7 @@ public class RelayTimeoutTests(RelayTimeoutTestFixture fixture)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         var dequeued = await response.Content.ReadFromJsonAsync<ApiDequeueResponse>();
-        var received = dequeued!.Items.Select(i => ((JsonElement)i.Item).GetInt32()).ToList();
+        var received = dequeued!.Items.Select(i => (JsonDocument.Parse(i.Payload!).RootElement).GetInt32()).ToList();
         Assert.Equal(Enumerable.Range(0, 5), received);
     }
 }
@@ -55,7 +55,7 @@ public class SlowRelayTests(SlowRelayTestFixture fixture)
         for (int publish = 0; publish < 3; publish++)
         {
             var items = Enumerable.Range(publish * 60, 60)
-                .Select(n => new ApiEnqueueItem(JsonSerializer.SerializeToElement($"{n:D3}{padding}"), 1))
+                .Select(n => new ApiEnqueueItem(JsonSerializer.SerializeToElement($"{n:D3}{padding}").GetRawText(), 1))
                 .ToList();
             var published = await fixture.ApiClient.PostAsJsonAsync($"/topic/{topicId}/publish", new ApiPublishRequest(items));
             Assert.Equal(HttpStatusCode.Accepted, published.StatusCode);
@@ -77,7 +77,7 @@ public class SlowRelayTests(SlowRelayTestFixture fixture)
             }
 
             var dequeued = await response.Content.ReadFromJsonAsync<ApiDequeueResponse>();
-            received.AddRange(dequeued!.Items.Select(i => int.Parse(((JsonElement)i.Item).GetString()![..3])));
+            received.AddRange(dequeued!.Items.Select(i => int.Parse((JsonDocument.Parse(i.Payload!).RootElement).GetString()![..3])));
         }
 
         // Anything resent would show up after a short wait.

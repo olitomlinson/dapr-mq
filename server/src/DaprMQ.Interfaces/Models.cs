@@ -15,17 +15,25 @@ public record EnqueueRequest
 /// <summary>
 /// Individual item in an Enqueue request.
 /// </summary>
-public record EnqueueItem
+public record EnqueueItem : ITypedPayload
 {
-    /// <summary>
-    /// The item to enqueue (as JSON string).
-    /// </summary>
-    [JsonConverter(typeof(ItemJsonConverter))]
-    public string ItemJson { get; init; } = string.Empty;
+    /// <summary>The payload as text, as sent. Null when it was sent as bytes, or is offloaded to Blob.</summary>
+    [JsonConverter(typeof(PayloadConverter))]
+    [JsonPropertyName("p")]
+    public string? Payload { get; init; }
+
+    /// <summary>The payload's bytes, base64-encoded. Null when it was sent as text, or is offloaded to Blob.</summary>
+    [JsonPropertyName("b")]
+    public string? PayloadBase64 { get; init; }
+
+    /// <summary>The payload's media type, parameters included. Null means application/json.</summary>
+    [JsonPropertyName("c")]
+    public string? ContentType { get; init; }
 
     /// <summary>
     /// Priority level (0 = highest priority, default: 1).
     /// </summary>
+    [JsonPropertyName("pr")]
     public int Priority { get; init; } = 1;
 
     /// <summary>
@@ -33,6 +41,7 @@ public record EnqueueItem
     /// dedup enabled (the default) and this key was already used within the configured TTL
     /// window, the item is silently skipped instead of being enqueued again.
     /// </summary>
+    [JsonPropertyName("ik")]
     public string? IdempotencyKey { get; init; } = null;
 
     /// <summary>
@@ -40,33 +49,39 @@ public record EnqueueItem
     /// at or below the highest one it has accepted, so a relay call resent after a timeout is harmless.
     /// Never mapped from a client request and never stored with the item.
     /// </summary>
+    [JsonPropertyName("rs")]
     public long? RelaySequence { get; init; }
 
     /// <summary>
     /// When the item expires, in Unix seconds. Stamped by the API server; null means it never expires
     /// (only items queued before message expiry existed, or planted by tests).
     /// </summary>
+    [JsonPropertyName("x")]
     public double? ExpiryAt { get; init; }
 
     /// <summary>The time to live ExpiryAt was computed from, in seconds.</summary>
+    [JsonPropertyName("xt")]
     public int? ExpiryTtlSeconds { get; init; }
 
     /// <summary>
     /// The producer's time to live, kept when the item was dead-lettered and its expiry replaced by the
     /// dead-letter period. Null on an item that was never dead-lettered.
     /// </summary>
+    [JsonPropertyName("ox")]
     public int? OriginalExpiryTtlSeconds { get; init; }
 
     /// <summary>
-    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// Where the payload is stored when it was too big to keep inline; Payload and PayloadBase64 are then null. Set only
     /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
     /// </summary>
+    [JsonPropertyName("bl")]
     public BlobRef? Blob { get; init; }
 
     /// <summary>
-    /// String key/value pairs the producer set, stored and delivered with the item. Like ItemJson they belong to the
+    /// String key/value pairs the producer set, stored and delivered with the item. Like Payload they belong to the
     /// producer: DaprMQ never reads or sets a key. Null when there are none. Keys are case-insensitive.
     /// </summary>
+    [JsonPropertyName("ap")]
     public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
 }
 
@@ -295,13 +310,17 @@ public record DequeueLockedRequest
 /// <summary>
 /// Individual item in a Dequeue response.
 /// </summary>
-public record DequeueItem
+public record DequeueItem : ITypedPayload
 {
-    /// <summary>
-    /// The item (as JSON string).
-    /// </summary>
-    [JsonConverter(typeof(ItemJsonConverter))]
-    public required string ItemJson { get; init; }
+    /// <summary>The payload as text, as sent. Null when it was sent as bytes, or is offloaded to Blob.</summary>
+    [JsonConverter(typeof(PayloadConverter))]
+    public string? Payload { get; init; }
+
+    /// <summary>The payload's bytes, base64-encoded. Null when it was sent as text, or is offloaded to Blob.</summary>
+    public string? PayloadBase64 { get; init; }
+
+    /// <summary>The payload's media type, parameters included. Null means application/json.</summary>
+    public string? ContentType { get; init; }
 
     /// <summary>
     /// Priority of the item.
@@ -309,7 +328,7 @@ public record DequeueItem
     public required int Priority { get; init; }
 
     /// <summary>
-    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// Where the payload is stored when it was too big to keep inline; Payload and PayloadBase64 are then null. Set only
     /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
     /// </summary>
     public BlobRef? Blob { get; init; }
@@ -381,13 +400,17 @@ public record DequeueResponse
 /// <summary>
 /// Individual item in a DequeueLocked response.
 /// </summary>
-public record DequeueLockedItem
+public record DequeueLockedItem : ITypedPayload
 {
-    /// <summary>
-    /// The item (as JSON string).
-    /// </summary>
-    [JsonConverter(typeof(ItemJsonConverter))]
-    public required string ItemJson { get; init; }
+    /// <summary>The payload as text, as sent. Null when it was sent as bytes, or is offloaded to Blob.</summary>
+    [JsonConverter(typeof(PayloadConverter))]
+    public string? Payload { get; init; }
+
+    /// <summary>The payload's bytes, base64-encoded. Null when it was sent as text, or is offloaded to Blob.</summary>
+    public string? PayloadBase64 { get; init; }
+
+    /// <summary>The payload's media type, parameters included. Null means application/json.</summary>
+    public string? ContentType { get; init; }
 
     /// <summary>
     /// Priority of the item.
@@ -405,7 +428,7 @@ public record DequeueLockedItem
     public required double LockExpiresAt { get; init; }
 
     /// <summary>
-    /// Where the payload is stored when it was too big to keep inline; ItemJson is then empty. Set only
+    /// Where the payload is stored when it was too big to keep inline; Payload and PayloadBase64 are then null. Set only
     /// by the API server, never from a request, so a producer can't point an item at someone else's blob.
     /// </summary>
     public BlobRef? Blob { get; init; }
@@ -480,10 +503,10 @@ public record DequeueLockedResponse
 
     // Legacy properties for backward compatibility (deprecated). Not serialized: they would send the first item twice.
     /// <summary>
-    /// [DEPRECATED] Use Items[0].ItemJson. The dequeued item (as JSON string), or null if queue is empty or locked.
+    /// [DEPRECATED] Use Items[0].Payload. The dequeued item (as JSON string), or null if queue is empty or locked.
     /// </summary>
     [JsonIgnore]
-    public string? ItemJson => Items.Count > 0 ? Items[0].ItemJson : null;
+    public string? Payload => Items.Count > 0 ? Items[0].Payload : null;
 
     /// <summary>
     /// [DEPRECATED] Use Items[0].Priority. Priority of the dequeued item (null if no item was dequeued).
@@ -1081,12 +1104,17 @@ public record CancelScheduledResponse
 /// </summary>
 public record ScheduledItem
 {
+    [JsonPropertyName("id")]
     public required string ScheduleId { get; init; }
 
     /// <summary>The requested time (Unix seconds, fractional); the second only picks the list.</summary>
+    [JsonPropertyName("du")]
     public double DueAt { get; init; }
 
+    [JsonPropertyName("i")]
     public EnqueueItem? Item { get; init; }
 
+    [JsonPropertyName("cx")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Cancelled { get; init; }
 }

@@ -131,7 +131,7 @@ func TestConsumerClaimsDeliversHandlesAndAcksOnTheHappyPath(t *testing.T) {
 	consumer.Start(bg)
 
 	msg := <-handled
-	if msg.QueueID != "q" || msg.SessionID != "s1" || msg.LockID != "L1" || string(msg.Item) != `{"lock":"L1"}` || msg.Priority != 1 {
+	if msg.QueueID != "q" || msg.SessionID != "s1" || msg.LockID != "L1" || msg.Text != `{"lock":"L1"}` || msg.Priority != 1 {
 		t.Fatalf("msg = %+v", msg)
 	}
 	if got := <-server.settled; got.GetAck().GetLockId() != "L1" {

@@ -34,7 +34,7 @@ public class GrpcEndpointTests(DaprTestFixture fixture)
         };
         request.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"test\":\"data\"}",
+            Payload = "{\"test\":\"data\"}",
             Priority = 1
         });
 
@@ -57,9 +57,9 @@ public class GrpcEndpointTests(DaprTestFixture fixture)
         {
             QueueId = queueId
         };
-        request.Items.Add(new EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 });
-        request.Items.Add(new EnqueueItem { ItemJson = "{\"id\":2}", Priority = 0 });
-        request.Items.Add(new EnqueueItem { ItemJson = "{\"id\":3}", Priority = 1 });
+        request.Items.Add(new EnqueueItem { Payload = "{\"id\":1}", Priority = 1 });
+        request.Items.Add(new EnqueueItem { Payload = "{\"id\":2}", Priority = 0 });
+        request.Items.Add(new EnqueueItem { Payload = "{\"id\":3}", Priority = 1 });
 
         // Act
         var response = await client.EnqueueAsync(request);
@@ -92,7 +92,7 @@ public class GrpcEndpointTests(DaprTestFixture fixture)
         var request = new EnqueueRequest { QueueId = queueId };
         request.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"test\":\"data\"}",
+            Payload = "{\"test\":\"data\"}",
             Priority = -1
         });
 
@@ -146,7 +146,7 @@ public class GrpcEndpointTests(DaprTestFixture fixture)
         var enqueueRequest = new EnqueueRequest { QueueId = queueId };
         enqueueRequest.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"id\":42,\"name\":\"test-item\"}",
+            Payload = "{\"id\":42,\"name\":\"test-item\"}",
             Priority = 1
         });
 
@@ -160,8 +160,8 @@ public class GrpcEndpointTests(DaprTestFixture fixture)
 
         // Assert
         Assert.Equal(DequeueResponse.ResultOneofCase.Success, dequeueResponse.ResultCase);
-        Assert.Single(dequeueResponse.Success.ItemJson);
-        Assert.Equal("{\"id\":42,\"name\":\"test-item\"}", dequeueResponse.Success.ItemJson[0]);
+        Assert.Single(dequeueResponse.Success.Payload);
+        Assert.Equal("{\"id\":42,\"name\":\"test-item\"}", dequeueResponse.Success.Payload[0].Payload);
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public class GrpcEndpointTests(DaprTestFixture fixture)
         var enqueueRequest = new EnqueueRequest { QueueId = queueId };
         enqueueRequest.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"test\":\"ack-flow\"}",
+            Payload = "{\"test\":\"ack-flow\"}",
             Priority = 1
         });
 
@@ -204,7 +204,7 @@ public class GrpcEndpointTests(DaprTestFixture fixture)
         var enqueueRequest = new EnqueueRequest { QueueId = queueId };
         enqueueRequest.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"test\":\"acknowledge\"}",
+            Payload = "{\"test\":\"acknowledge\"}",
             Priority = 1
         });
 
@@ -258,7 +258,7 @@ public class GrpcEndpointTests(DaprTestFixture fixture)
         var enqueueRequest = new EnqueueRequest { QueueId = queueId };
         enqueueRequest.Items.Add(new EnqueueItem
         {
-            ItemJson = "{\"test\":\"extend\"}",
+            Payload = "{\"test\":\"extend\"}",
             Priority = 1
         });
 

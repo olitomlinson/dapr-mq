@@ -88,7 +88,7 @@ class DaprMQClientRetryTest {
     @Test
     void everyAttemptSendsTheRemainingRetryTimeNotACallDeadline() {
         try (ScriptedHttpServer server = new ScriptedHttpServer(ok(OK))) {
-            client(server.baseUrl(), FAST).enqueue("q", List.of(new EnqueueItem("x")));
+            client(server.baseUrl(), FAST).enqueue("q", List.of(EnqueueItem.json("x")));
 
             long ms = Long.parseLong(server.requests().get(0).headers().get("daprmq-retry-timeout"));
             assertTrue(ms >= 4_000 && ms <= 5_000, "daprmq-retry-timeout=" + ms);
@@ -100,7 +100,7 @@ class DaprMQClientRetryTest {
     void aSlowResponseOutlivesTheRetryTimeout() {
         // e.g. queued behind thousands of calls on one busy queue: slow, but progressing.
         try (ScriptedHttpServer server = new ScriptedHttpServer(ok(OK)).withDelay(Duration.ofMillis(300))) {
-            EnqueueResult result = client(server.baseUrl(), FAST.withTimeout(Duration.ofMillis(50))).enqueue("q", List.of(new EnqueueItem("x")));
+            EnqueueResult result = client(server.baseUrl(), FAST.withTimeout(Duration.ofMillis(50))).enqueue("q", List.of(EnqueueItem.json("x")));
 
             assertTrue(result.success());
         }
@@ -140,7 +140,7 @@ class DaprMQClientRetryTest {
         }
 
         DaprMQUnavailableException e = assertThrows(DaprMQUnavailableException.class,
-                () -> client("http://localhost:" + port, FAST.withTimeout(Duration.ofMillis(300))).enqueue("q", List.of(new EnqueueItem("x"))));
+                () -> client("http://localhost:" + port, FAST.withTimeout(Duration.ofMillis(300))).enqueue("q", List.of(EnqueueItem.json("x"))));
 
         assertEquals("enqueue", e.getOperation());
     }
@@ -161,7 +161,7 @@ class DaprMQClientRetryTest {
     void unknownIsNotRetriedForAnEnqueueWithUnkeyedItemsAndReportsTheKeys() {
         try (ScriptedHttpServer server = new ScriptedHttpServer(UNKNOWN)) {
             DeliveryUnknownException e = assertThrows(DeliveryUnknownException.class,
-                    () -> client(server.baseUrl(), FAST).enqueue("q", List.of(new EnqueueItem("a", 1, "k1", null), new EnqueueItem("b"))));
+                    () -> client(server.baseUrl(), FAST).enqueue("q", List.of(EnqueueItem.json("a", 1, "k1", null), EnqueueItem.json("b"))));
 
             assertEquals(1, server.requests().size());
             assertEquals(Arrays.asList("k1", null), e.getIdempotencyKeys());
@@ -171,7 +171,7 @@ class DaprMQClientRetryTest {
     @Test
     void unknownIsRetriedForAFullyKeyedEnqueue() {
         try (ScriptedHttpServer server = new ScriptedHttpServer(UNKNOWN, ok(OK))) {
-            client(server.baseUrl(), FAST).enqueue("q", List.of(new EnqueueItem("a", 1, "k1", null)));
+            client(server.baseUrl(), FAST).enqueue("q", List.of(EnqueueItem.json("a", 1, "k1", null)));
 
             assertEquals(2, server.requests().size());
         }
@@ -181,7 +181,7 @@ class DaprMQClientRetryTest {
     void autoIdempotencyKeysFillMissingKeysKeepGivenOnesAndMakeUnknownRetryable() throws Exception {
         try (ScriptedHttpServer server = new ScriptedHttpServer(UNKNOWN, ok(OK))) {
             client(server.baseUrl(), FAST.withAutoIdempotencyKeys(true))
-                    .enqueue("q", List.of(new EnqueueItem("a", 1, "mine", null), new EnqueueItem("b")));
+                    .enqueue("q", List.of(EnqueueItem.json("a", 1, "mine", null), EnqueueItem.json("b")));
 
             assertEquals(2, server.requests().size());
             assertEquals(server.requests().get(0).body(), server.requests().get(1).body()); // same generated key

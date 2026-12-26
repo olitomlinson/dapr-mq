@@ -12,8 +12,8 @@ describe("DaprMQClient.consumeSession", () => {
   it("deliveries carry their expiry", async () => {
     const stream = new FakeDuplexStream();
     stream.emitData({ payload: "sessionAssigned", sessionAssigned: { sessionId: "s1", leaseExpiresAt: 1 } });
-    stream.emitData({ payload: "delivered", delivered: { lockId: "L1", itemJson: "{}", priority: 0, lockExpiresAt: 1, ...{ expiryAt: 1800003600, expiryTtlSeconds: 3600, originalExpiryTtlSeconds: 600 } } });
-    stream.emitData({ payload: "delivered", delivered: { lockId: "L2", itemJson: "{}", priority: 0, lockExpiresAt: 1 } });
+    stream.emitData({ payload: "delivered", delivered: { lockId: "L1", body: "payload", payload: "{}", priority: 0, lockExpiresAt: 1, ...{ expiryAt: 1800003600, expiryTtlSeconds: 3600, originalExpiryTtlSeconds: 600 } } });
+    stream.emitData({ payload: "delivered", delivered: { lockId: "L2", body: "payload", payload: "{}", priority: 0, lockExpiresAt: 1 } });
     stream.emitEnd();
 
     const deliveries: SessionDelivery[] = [];
@@ -31,7 +31,7 @@ describe("DaprMQClient.consumeSession", () => {
     const client = createClient(stream);
 
     stream.emitData({ payload: "sessionAssigned", sessionAssigned: { sessionId: "order-42", leaseExpiresAt: 1780000200.0 } });
-    stream.emitData({ payload: "delivered", delivered: { lockId: "L1", itemJson: '{"task":"x"}', priority: 0, lockExpiresAt: 123.0 } });
+    stream.emitData({ payload: "delivered", delivered: { lockId: "L1", body: "payload", payload: '{"task":"x"}', priority: 0, lockExpiresAt: 123.0 } });
     stream.emitEnd();
 
     const deliveries: SessionDelivery[] = [];
@@ -43,7 +43,7 @@ describe("DaprMQClient.consumeSession", () => {
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0].sessionId).toBe("order-42");
     expect(deliveries[0].lockId).toBe("L1");
-    expect(deliveries[0].item).toEqual({ task: "x" });
+    expect(deliveries[0].decodeJson()).toEqual({ task: "x" });
 
     expect(stream.written).toHaveLength(2); // Start, then Ack
     expect(stream.written[0].start).toBeDefined();
@@ -112,7 +112,7 @@ describe("DaprMQClient.consumeSession", () => {
     const client = createClient(stream);
 
     stream.emitData({ payload: "sessionAssigned", sessionAssigned: { sessionId: "s1", leaseExpiresAt: 1.0 } });
-    stream.emitData({ payload: "delivered", delivered: { lockId: "L2", itemJson: "{}", priority: 1, lockExpiresAt: 1.0 } });
+    stream.emitData({ payload: "delivered", delivered: { lockId: "L2", body: "payload", payload: "{}", priority: 1, lockExpiresAt: 1.0 } });
     stream.emitEnd();
 
     for await (const delivery of client.consumeSession("q", { sessionId: "s1" })) {
@@ -127,7 +127,7 @@ describe("DaprMQClient.consumeSession", () => {
     const client = createClient(stream);
 
     stream.emitData({ payload: "sessionAssigned", sessionAssigned: { sessionId: "s1", leaseExpiresAt: 1.0 } });
-    stream.emitData({ payload: "delivered", delivered: { lockId: "L3", itemJson: "{}", priority: 1, lockExpiresAt: 1.0 } });
+    stream.emitData({ payload: "delivered", delivered: { lockId: "L3", body: "payload", payload: "{}", priority: 1, lockExpiresAt: 1.0 } });
     stream.emitEnd();
 
     for await (const delivery of client.consumeSession("q", { sessionId: "s1" })) {
@@ -139,7 +139,7 @@ describe("DaprMQClient.consumeSession", () => {
 
   describe("stopping", () => {
     const delivered = (lockId: string) =>
-      ({ payload: "delivered", delivered: { lockId, itemJson: "{}", priority: 0, lockExpiresAt: 1 } }) as const;
+      ({ payload: "delivered", delivered: { lockId, body: "payload", payload: "{}", priority: 0, lockExpiresAt: 1 } }) as const;
     const originalDrainTimeout = DaprMQClient.sessionDrainTimeoutMs;
     afterEach(() => {
       DaprMQClient.sessionDrainTimeoutMs = originalDrainTimeout;

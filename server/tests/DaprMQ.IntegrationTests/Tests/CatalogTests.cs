@@ -71,7 +71,7 @@ public class CatalogTests(DaprTestFixture fixture)
     private async Task EnqueueAsync(string queueId, string? sessionId)
     {
         var item = JsonSerializer.SerializeToElement(new { value = "catalog" });
-        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new(item, 1, SessionId: sessionId) });
+        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new(item.GetRawText(), 1, SessionId: sessionId) });
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", request);
         response.EnsureSuccessStatusCode();
     }

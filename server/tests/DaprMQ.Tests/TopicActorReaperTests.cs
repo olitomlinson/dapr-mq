@@ -32,7 +32,7 @@ public class TopicActorReaperTests
 
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "fast" });
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "slow" });
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
 
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
@@ -51,7 +51,7 @@ public class TopicActorReaperTests
         var mockStateManager = TopicActorTests.CreateMockStateManager(stateData);
         var actor = await CreateActorAsync(mockStateManager);
 
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" }, new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" }, new EnqueueItem { Payload = "{}" } } });
 
         Assert.True(stateData.ContainsKey("item_0"));
         Assert.True(stateData.ContainsKey("item_1"));
@@ -75,7 +75,7 @@ public class TopicActorReaperTests
         var actor = await CreateActorAsync(mockStateManager, mockInvoker);
 
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "sub-a" });
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         await actor.ReceiveReminderAsync("reap-items", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(30));
@@ -102,7 +102,7 @@ public class TopicActorReaperTests
 
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "active" });
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "stuck" });
-        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         // "stuck" never advances - unsubscribing it should unblock the reaper.
@@ -125,7 +125,7 @@ public class TopicActorReaperTests
         var actor = await CreateActorAsync(mockStateManager, mockInvoker);
 
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "sub-a" });
-        var publishResponse = await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        var publishResponse = await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         // Delivered but not yet reaped - status still resolves.
@@ -167,10 +167,10 @@ public class TopicActorReaperTests
         var actor = await CreateActorAsync(mockStateManager, mockInvoker);
         await actor.Subscribe(new SubscribeRequest { SubscriberId = "sub-a" });
 
-        var firstPublish = await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        var firstPublish = await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
-        var secondPublish = await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { ItemJson = "{}" } } });
+        var secondPublish = await actor.Publish(new PublishRequest { Items = new List<EnqueueItem> { new EnqueueItem { Payload = "{}" } } });
         await actor.ReceiveReminderAsync("relay", Array.Empty<byte>(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         // Sanity: first publish delivered (cursor advanced past it), second did not.

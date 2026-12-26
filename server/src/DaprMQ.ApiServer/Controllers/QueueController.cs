@@ -140,13 +140,20 @@ public partial class QueueController : ControllerBase
                 {
                     return BadRequest(new ApiErrorResponse(propertiesError));
                 }
+
+                if (TypedPayloadValidator.Validate(item.Payload, item.PayloadBase64, item.ContentType) is string payloadError)
+                {
+                    return BadRequest(new ApiErrorResponse(payloadError, ErrorCode: "VALIDATION_ERROR"));
+                }
             }
 
             _logger.LogDebug($"Enqueue request for queue {queueId} with {request.Items.Count} items");
 
             var actorItems = request.Items.Select(apiItem => _expiryStamper.Stamp(new EnqueueItem
             {
-                ItemJson = apiItem.Item.GetRawText(),
+                Payload = apiItem.Payload,
+                PayloadBase64 = apiItem.PayloadBase64,
+                ContentType = TypedPayload.Normalize(apiItem.ContentType),
                 Priority = apiItem.Priority,
                 IdempotencyKey = apiItem.IdempotencyKey,
                 ApplicationProperties = apiItem.ApplicationProperties is { Count: > 0 } props ? props : null
@@ -329,9 +336,10 @@ public partial class QueueController : ControllerBase
                 var apiItems = new List<ApiDequeueLockedItem>();
                 foreach (var item in result.Items)
                 {
-                    var payload = await _payloads.DeliverAsync(queueId, item.ItemJson, item.Blob, cancellationToken);
+                    var payload = await _payloads.DeliverAsync(queueId, item, cancellationToken);
                     apiItems.Add(new ApiDequeueLockedItem(
-                        ToItemElement(payload),
+                        payload.Payload,
+                        payload.PayloadBase64,
                         item.Priority,
                         item.LockId,
                         item.LockExpiresAt,
@@ -342,7 +350,8 @@ public partial class QueueController : ControllerBase
                         payload.PayloadSize,
                         payload.ContentType,
                         item.ApplicationProperties,
-                        item.DeliveryCount + 1));
+                        item.DeliveryCount + 1,
+                        payload.PayloadIsText));
                 }
 
                 return Ok(new ApiDequeueLockedResponse(apiItems, result.Locked, result.Message));
@@ -360,9 +369,10 @@ public partial class QueueController : ControllerBase
                 var apiItems = new List<ApiDequeueItem>();
                 foreach (var item in result.Items)
                 {
-                    var payload = await _payloads.DeliverAsync(queueId, item.ItemJson, item.Blob, cancellationToken);
+                    var payload = await _payloads.DeliverAsync(queueId, item, cancellationToken);
                     apiItems.Add(new ApiDequeueItem(
-                        ToItemElement(payload),
+                        payload.Payload,
+                        payload.PayloadBase64,
                         item.Priority,
                         item.ExpiryAt,
                         item.ExpiryTtlSeconds,
@@ -370,7 +380,8 @@ public partial class QueueController : ControllerBase
                         payload.ObjectClaimToken,
                         payload.PayloadSize,
                         payload.ContentType,
-                        item.ApplicationProperties));
+                        item.ApplicationProperties,
+                        payload.PayloadIsText));
                 }
 
                 return Ok(new ApiDequeueResponse(apiItems));
@@ -528,10 +539,6 @@ public partial class QueueController : ControllerBase
 
         return (null, result);
     }
-
-    /// <summary>The item as JSON, or null when it comes back as a claim token.</summary>
-    private static JsonElement? ToItemElement(DeliveredPayload payload) =>
-        payload.Json == null ? null : JsonDocument.Parse(payload.Json).RootElement;
 
     /// <summary>
     /// Acknowledge dequeued items using lock ID.

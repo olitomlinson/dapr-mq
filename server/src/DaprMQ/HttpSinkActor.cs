@@ -180,16 +180,17 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
             var httpClient = _httpClientFactory.CreateClient();
             httpClient.Timeout = TimeSpan.FromSeconds(30);
 
-            // Each item goes as JSON, not a JSON string, with its metadata. A payload over the delivery
+            // Each item goes in the form it was sent (payload or payloadBase64), with its content type and metadata. A payload over the delivery
             // cap goes as a claim token instead, which the endpoint redeems via GET /object/{token}:
             // sending it here would put every large payload in a batch into one POST. A missing blob
             // fails the poll, and the items come back when their locks expire.
             var result = new List<SinkItem>(dequeueResult.Items.Count);
             foreach (var item in dequeueResult.Items)
             {
-                var payload = await _payloads.DeliverAsync(state.QueueActorId, item.ItemJson, item.Blob);
+                var payload = await _payloads.DeliverAsync(state.QueueActorId, item);
                 result.Add(new SinkItem(
-                    payload.Json == null ? null : JsonDocument.Parse(payload.Json).RootElement,
+                    payload.Payload,
+                    payload.PayloadBase64,
                     item.Priority,
                     item.LockId,
                     item.LockExpiresAt,
@@ -199,7 +200,8 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
                     payload.ObjectClaimToken,
                     payload.PayloadSize,
                     payload.ContentType,
-                    item.ApplicationProperties));
+                    item.ApplicationProperties,
+                    payload.PayloadIsText));
             }
 
             var response = await httpClient.PostAsync(state.Url, JsonContent.Create(result));
@@ -277,7 +279,8 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
 
 /// <summary>One item of an HTTP sink's POST body, in the same shape as an HTTP dequeue's item.</summary>
 internal sealed record SinkItem(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? Item,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Payload,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PayloadBase64,
     int Priority,
     string LockId,
     double LockExpiresAt,
@@ -287,4 +290,6 @@ internal sealed record SinkItem(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties,
+    // With a claim token: whether the payload was sent as text (payload) rather than bytes.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PayloadIsText = null);

@@ -49,7 +49,7 @@ class RetriesAndReadinessIT {
         try (DaprMQClient client = DaprMQClient.create(server.httpUrl(), server.grpcAddress())) {
             assertTrue(client.waitForReady(Duration.ofSeconds(30)));
 
-            assertEquals(1, client.enqueue(newQueueId(), List.of(new EnqueueItem(java.util.Map.of("seq", 1)))).itemsEnqueued());
+            assertEquals(1, client.enqueue(newQueueId(), List.of(EnqueueItem.json(java.util.Map.of("seq", 1)))).itemsEnqueued());
         }
     }
 
@@ -64,7 +64,7 @@ class RetriesAndReadinessIT {
                 RetryOptions.defaults().withTimeout(Duration.ofSeconds(2)))) {
             long started = System.nanoTime();
             DaprMQUnavailableException e = assertThrows(DaprMQUnavailableException.class,
-                    () -> client.enqueue(newQueueId(), List.of(new EnqueueItem(java.util.Map.of("seq", 1)))));
+                    () -> client.enqueue(newQueueId(), List.of(EnqueueItem.json(java.util.Map.of("seq", 1)))));
 
             assertEquals("enqueue", e.getOperation());
             assertTrue(Duration.ofNanos(System.nanoTime() - started).toSeconds() < 10);
@@ -77,8 +77,8 @@ class RetriesAndReadinessIT {
                 RetryOptions.defaults().withAutoIdempotencyKeys(true))) {
             String queueId = newQueueId();
             List<EnqueueItem> items = List.of(
-                    new EnqueueItem(java.util.Map.of("seq", 1), 1, "mine-" + UUID.randomUUID(), null),
-                    new EnqueueItem(java.util.Map.of("seq", 2)));
+                    EnqueueItem.json(java.util.Map.of("seq", 1), 1, "mine-" + UUID.randomUUID(), null),
+                    EnqueueItem.json(java.util.Map.of("seq", 2)));
 
             client.enqueue(queueId, items);
             EnqueueResult second = client.enqueue(queueId, items);

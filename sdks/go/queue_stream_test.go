@@ -55,7 +55,7 @@ func (s *queueScript) next(t *testing.T) *pb.ConsumeRequest {
 
 func queueDelivered(lockID, itemJSON string, deliveryCount int32) *pb.ConsumeResponse {
 	return &pb.ConsumeResponse{Payload: &pb.ConsumeResponse_Delivered{
-		Delivered: &pb.ConsumeDelivered{LockId: lockID, ItemJson: itemJSON, Priority: 1, LockExpiresAt: 1700000030, DeliveryCount: deliveryCount},
+		Delivered: &pb.ConsumeDelivered{LockId: lockID, Body: &pb.ConsumeDelivered_Payload{Payload: itemJSON}, Priority: 1, LockExpiresAt: 1700000030, DeliveryCount: deliveryCount},
 	}}
 }
 
@@ -80,7 +80,7 @@ func TestConsumeSendsStartAndYieldsDeliveriesWhoseSettlesSendFrames(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d1.LockID != "L1" || string(d1.Item) != `{"n":1}` || d1.Priority != 1 || d1.DeliveryCount != 1 || !d1.LockExpiresAt.Equal(time.Unix(1700000030, 0)) {
+	if d1.LockID != "L1" || d1.Text != `{"n":1}` || d1.Priority != 1 || d1.DeliveryCount != 1 || !d1.LockExpiresAt.Equal(time.Unix(1700000030, 0)) {
 		t.Fatalf("delivery = %+v", d1)
 	}
 	d2, _ := stream.Receive()

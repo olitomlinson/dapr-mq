@@ -47,7 +47,7 @@ Or manually test with curl:
 # Enqueue an item
 curl -X POST http://localhost:8002/queue/my-queue/enqueue \
   -H "Content-Type: application/json" \
-  -d '{"items": [{"item": {"task": "hello", "priority": "high"}, "priority": 1}]}'
+  -d '{"items": [{"payload": "{\"task\":\"hello\"}", "priority": 1}]}'
 
 # Dequeue items
 curl -X POST "http://localhost:8002/queue/my-queue/dequeue"
@@ -108,17 +108,17 @@ await proxy.Enqueue(new EnqueueRequest
     {
         new EnqueueItem
         {
-            ItemJson = "{\"task\": \"send_email\"}",
+            Payload = "{\"task\": \"send_email\"}",
             Priority = 0
         }
     }
 });
 
 // Dequeue items (type-safe)
-var result = await proxy.Dequeue();
-foreach (var itemJson in result.ItemsJson)
+var result = await proxy.Dequeue(new DequeueRequest());
+foreach (var item in result.Items)
 {
-    // Process item
+    // item.Payload (text) or item.PayloadBase64 (bytes), with item.ContentType
 }
 ```
 
@@ -141,7 +141,7 @@ var enqueueResult = await proxy.InvokeMethodAsync<EnqueueRequest, EnqueueRespons
         {
             new EnqueueItem
             {
-                ItemJson = "{\"task\": \"send_email\"}",
+                Payload = "{\"task\": \"send_email\"}",
                 Priority = 0
             }
         }
@@ -149,10 +149,10 @@ var enqueueResult = await proxy.InvokeMethodAsync<EnqueueRequest, EnqueueRespons
 );
 
 // Dequeue items
-var dequeueResult = await proxy.InvokeMethodAsync<DequeueResponse>("Dequeue");
-foreach (var itemJson in dequeueResult.ItemsJson)
+var dequeueResult = await proxy.InvokeMethodAsync<DequeueRequest, DequeueResponse>("Dequeue", new DequeueRequest());
+foreach (var item in dequeueResult.Items)
 {
-    // Process item
+    // item.Payload (text) or item.PayloadBase64 (bytes), with item.ContentType
 }
 ```
 
@@ -265,10 +265,10 @@ Each actor ID is a separate queue:
 
 ```bash
 # Queue 1
-curl -X POST http://localhost:8002/queue/queue-1/enqueue -d '{"items": [{"item": {"data": 1}, "priority": 1}]}'
+curl -X POST http://localhost:8002/queue/queue-1/enqueue -d '{"items": [{"payload": "{\"data\":1}", "priority": 1}]}'
 
 # Queue 2
-curl -X POST http://localhost:8002/queue/queue-2/enqueue -d '{"items": [{"item": {"data": 2}, "priority": 1}]}'
+curl -X POST http://localhost:8002/queue/queue-2/enqueue -d '{"items": [{"payload": "{\"data\":2}", "priority": 1}]}'
 
 # They're independent
 curl -X POST "http://localhost:8002/queue/queue-1/dequeue"  # Returns item 1 only
@@ -295,7 +295,7 @@ foreach (var task in tasks)
         {
             new EnqueueItem
             {
-                ItemJson = JsonSerializer.Serialize(new { task_id = task.Id, data = task.Data }),
+                Payload = JsonSerializer.Serialize(new { task_id = task.Id, data = task.Data }),
                 Priority = 0
             }
         }
@@ -305,14 +305,14 @@ foreach (var task in tasks)
 // Consumer: Dequeue and process
 while (true)
 {
-    var result = await proxy.Dequeue();
-    if (result.ItemsJson.Any())
+    var result = await proxy.Dequeue(new DequeueRequest());
+    if (result.Items.Any())
     {
-        foreach (var itemJson in result.ItemsJson)
+        foreach (var item in result.Items)
         {
             // Process item
-            var item = JsonSerializer.Deserialize<dynamic>(itemJson);
-            await ProcessTaskAsync(item);
+            var task = JsonSerializer.Deserialize<JsonElement>(item.Payload!);
+            await ProcessTaskAsync(task);
         }
     }
     else

@@ -1,4 +1,4 @@
-import type { PayloadReference } from "./payload.js";
+import type { DeliveredPayload } from "./payload.js";
 import type { ApplicationProperties, ConsumeOptions, MessageExpiry, QueueDelivery } from "./types.js";
 
 /** nack returns the message to its original position for redelivery (+1 delivery count). */
@@ -33,10 +33,9 @@ export interface QueueConsumerOptions {
   drainTimeoutMs?: number;
 }
 
-export interface QueueMessageContext extends MessageExpiry, PayloadReference, ApplicationProperties {
+export interface QueueMessageContext extends MessageExpiry, DeliveredPayload, ApplicationProperties {
   queueId: string;
   lockId: string;
-  item: unknown;
   priority: number;
   /** 1 on a first delivery, 2 on the first redelivery, and so on. */
   deliveryCount: number;
@@ -227,7 +226,10 @@ export class QueueConsumer {
     const context: QueueMessageContext = {
       queueId: this.queueId,
       lockId: delivery.lockId,
-      item: delivery.item,
+      text: delivery.text,
+      bytes: delivery.bytes,
+      payload: delivery.payload,
+      decodeJson: delivery.decodeJson,
       priority: delivery.priority,
       deliveryCount: delivery.deliveryCount,
       expiryAt: delivery.expiryAt,
@@ -236,6 +238,7 @@ export class QueueConsumer {
       applicationProperties: delivery.applicationProperties,
       objectClaimToken: delivery.objectClaimToken,
       payloadSize: delivery.payloadSize,
+      payloadIsText: delivery.payloadIsText,
       contentType: delivery.contentType,
       openPayload: delivery.openPayload,
     };

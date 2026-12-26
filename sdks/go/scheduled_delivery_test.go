@@ -13,7 +13,7 @@ func TestEnqueueSendsDeliverAtAsUTCOnlyWhenSet(t *testing.T) {
 	transport := newSequence(ok(map[string]any{"success": true, "message": "ok", "itemsEnqueued": 0, "itemsScheduled": 2, "scheduleIds": []string{"a", "b"}}))
 	due := time.Date(2026, 11, 9, 11, 5, 0, 0, time.FixedZone("CET", 3600))
 
-	if _, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Item: 1, DeliverAt: due}, {Item: 2}}, nil); err != nil {
+	if _, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Text: jsonText(1), DeliverAt: due}, {Text: jsonText(2)}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -29,7 +29,7 @@ func TestEnqueueSendsDeliverAtAsUTCOnlyWhenSet(t *testing.T) {
 func TestEnqueueMapsScheduleIDs(t *testing.T) {
 	transport := newSequence(ok(map[string]any{"success": true, "message": "ok", "itemsEnqueued": 0, "itemsScheduled": 2, "scheduleIds": []string{"a", "b"}}))
 
-	result, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Item: 1, DeliverAt: time.Now()}, {Item: 2}}, nil)
+	result, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Text: jsonText(1), DeliverAt: time.Now()}, {Text: jsonText(2)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestEnqueueMapsScheduleIDs(t *testing.T) {
 func TestAnImmediateEnqueueHasNoScheduleIDs(t *testing.T) {
 	transport := newSequence(ok(map[string]any{"success": true, "message": "ok", "itemsEnqueued": 1, "itemsDeduplicated": 0}))
 
-	result, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Item: 1}}, nil)
+	result, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Text: jsonText(1)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestAnImmediateEnqueueHasNoScheduleIDs(t *testing.T) {
 func TestPublishSendsDeliverAt_AndMapsAScheduledPublishsIDs(t *testing.T) {
 	transport := newSequence(respond(202, map[string]any{"accepted": true, "scheduleIds": []string{"s1"}}, nil))
 
-	result, err := newTestClient(t, transport, fastRetry).Publish(bg, "prices", []EnqueueItem{{Item: 1, DeliverAt: time.Date(2026, 11, 9, 10, 5, 0, 0, time.UTC)}}, nil)
+	result, err := newTestClient(t, transport, fastRetry).Publish(bg, "prices", []EnqueueItem{{Text: jsonText(1), DeliverAt: time.Date(2026, 11, 9, 10, 5, 0, 0, time.UTC)}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

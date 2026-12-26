@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"slices"
@@ -16,7 +15,7 @@ func enqueueSeqs(t *testing.T, client *daprmq.Client, queueID string, seqs ...in
 	t.Helper()
 	items := make([]daprmq.EnqueueItem, len(seqs))
 	for i, s := range seqs {
-		items[i] = daprmq.EnqueueItem{Item: map[string]int{"seq": s}}
+		items[i] = daprmq.EnqueueItem{Text: jsonText(map[string]int{"seq": s})}
 	}
 	if _, err := client.Enqueue(context.Background(), queueID, items, nil); err != nil {
 		t.Fatal(err)
@@ -26,7 +25,7 @@ func enqueueSeqs(t *testing.T, client *daprmq.Client, queueID string, seqs ...in
 func seqOf(t *testing.T, d *daprmq.QueueDelivery) int {
 	t.Helper()
 	var v struct{ Seq int }
-	if err := json.Unmarshal(d.Item, &v); err != nil {
+	if err := d.DecodeJSON(&v); err != nil {
 		t.Fatal(err)
 	}
 	return v.Seq

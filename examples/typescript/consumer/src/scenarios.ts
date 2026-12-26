@@ -45,7 +45,7 @@ async function runBasic(): Promise<ScenarioRunResult> {
 
   for (const dequeued of result.items) {
     await client.acknowledge(queueId, dequeued.lockId);
-    const detail = `Acknowledged item ${JSON.stringify(dequeued.item)} (lockId=${dequeued.lockId})`;
+    const detail = `Acknowledged item ${JSON.stringify(dequeued.decodeJson())} (lockId=${dequeued.lockId})`;
     log("INFO", detail);
     steps.push({ action: "acknowledge", detail });
   }
@@ -64,7 +64,7 @@ async function runAckDeadletter(): Promise<ScenarioRunResult> {
   const client = getClient();
   const steps: ScenarioStep[] = [];
 
-  const result = await client.dequeueLocked(queueId, { count: 3, ttlSeconds: 10 });
+  const result = await client.dequeueLocked(queueId, { count: 3, lockTtlSeconds: 10 });
   if (!result || result.items.length === 0) {
     log("WARN", EMPTY_QUEUE_DETAIL);
     steps.push({ action: "dequeue", detail: EMPTY_QUEUE_DETAIL });
@@ -77,7 +77,7 @@ async function runAckDeadletter(): Promise<ScenarioRunResult> {
   steps.push({ action: "dequeue", detail: dequeueDetail });
 
   for (const dequeued of result.items) {
-    const payload = dequeued.item as { outcome?: string; n?: number };
+    const payload = dequeued.decodeJson() as { outcome?: string; n?: number };
     const outcome = payload.outcome ?? "ack";
 
     if (outcome === "deadletter") {
@@ -102,7 +102,7 @@ async function runAckDeadletter(): Promise<ScenarioRunResult> {
   steps.push({ action: "wait", detail: waitDetail });
   await sleep(11000);
 
-  const redelivered = await client.dequeueLocked(queueId, { count: 3, ttlSeconds: 10 });
+  const redelivered = await client.dequeueLocked(queueId, { count: 3, lockTtlSeconds: 10 });
   if (redelivered && redelivered.items.length > 0) {
     const redeliverDetail = `dequeued ${redelivered.items.length} item(s) again via redelivery`;
     log("INFO", redeliverDetail);
@@ -110,7 +110,7 @@ async function runAckDeadletter(): Promise<ScenarioRunResult> {
 
     for (const dequeued of redelivered.items) {
       await client.acknowledge(queueId, dequeued.lockId);
-      const detail = `acknowledged redelivered item ${JSON.stringify(dequeued.item)}`;
+      const detail = `acknowledged redelivered item ${JSON.stringify(dequeued.decodeJson())}`;
       log("INFO", detail);
       steps.push({ action: "acknowledge", detail });
     }
@@ -123,7 +123,7 @@ async function runAckDeadletter(): Promise<ScenarioRunResult> {
   const dlqResult = await client.dequeueLocked(dlqId, { count: 1 });
   if (dlqResult && dlqResult.items.length > 0) {
     const dlqItem = dlqResult.items[0];
-    const dequeueDlqDetail = `dequeued dead-lettered item from ${dlqId}: ${JSON.stringify(dlqItem.item)}`;
+    const dequeueDlqDetail = `dequeued dead-lettered item from ${dlqId}: ${JSON.stringify(dlqItem.decodeJson())}`;
     log("INFO", dequeueDlqDetail);
     steps.push({ action: "dequeue", detail: dequeueDlqDetail });
 
@@ -157,14 +157,14 @@ async function runPriority(): Promise<ScenarioRunResult> {
     return { queueId, steps };
   }
 
-  const order = result.items.map((i) => (i.item as { n?: number }).n);
+  const order = result.items.map((i) => (i.decodeJson() as { n?: number }).n);
   const dequeueDetail = `dequeued ${result.items.length} item(s) in order n=[${order.join(", ")}]`;
   log("INFO", dequeueDetail);
   steps.push({ action: "dequeue", detail: dequeueDetail });
 
   for (const dequeued of result.items) {
     await client.acknowledge(queueId, dequeued.lockId);
-    const n = (dequeued.item as { n?: number }).n;
+    const n = (dequeued.decodeJson() as { n?: number }).n;
     const detail = `acknowledged item n=${n} (priority=${dequeued.priority})`;
     log("INFO", detail);
     steps.push({ action: "acknowledge", detail });
@@ -190,14 +190,14 @@ async function drainSession(
     log("WARN", detail);
     steps.push({ action: "dequeue", detail });
   } else {
-    const order = dequeued.items.map((i) => (i.item as { seq?: number }).seq);
+    const order = dequeued.items.map((i) => (i.decodeJson() as { seq?: number }).seq);
     const dequeueDetail = `dequeued ${dequeued.items.length} item(s) from ${sessionQueueId} in order seq=[${order.join(", ")}]`;
     log("INFO", dequeueDetail);
     steps.push({ action: "dequeue", detail: dequeueDetail });
 
     for (const item of dequeued.items) {
       await client.acknowledge(sessionQueueId, item.lockId, { leaseId });
-      const seq = (item.item as { seq?: number }).seq;
+      const seq = (item.decodeJson() as { seq?: number }).seq;
       const detail = `acknowledged item seq=${seq} for session=${sessionId}`;
       log("INFO", detail);
       steps.push({ action: "acknowledge", detail });
@@ -278,14 +278,14 @@ async function runIdempotency(): Promise<ScenarioRunResult> {
     return { queueId, steps };
   }
 
-  const order = result.items.map((i) => (i.item as { n?: number }).n);
+  const order = result.items.map((i) => (i.decodeJson() as { n?: number }).n);
   const dequeueDetail = `dequeued ${result.items.length} item(s) n=[${order.join(", ")}] - expecting 2 (n=1, n=3); the duplicate n=2 should have been silently dropped by idempotency dedup`;
   log("INFO", dequeueDetail);
   steps.push({ action: "dequeue", detail: dequeueDetail });
 
   for (const dequeued of result.items) {
     await client.acknowledge(queueId, dequeued.lockId);
-    const n = (dequeued.item as { n?: number }).n;
+    const n = (dequeued.decodeJson() as { n?: number }).n;
     const detail = `acknowledged item n=${n}`;
     log("INFO", detail);
     steps.push({ action: "acknowledge", detail });

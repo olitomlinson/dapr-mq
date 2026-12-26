@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.Client.Exceptions;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
@@ -30,17 +31,17 @@ public class ClientLifecycleTests(DaprTestFixture fixture) : IntegrationTestBase
         const string sessionId = "options-ctor";
 
         // REST path.
-        var enqueued = await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 1 })]);
+        var enqueued = await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 1 })]);
         Assert.Equal(1, enqueued.ItemsEnqueued);
 
         var dequeued = await client.DequeueLockedAsync(queueId);
         var item = Assert.Single(dequeued!.Items);
-        Assert.Equal(1, Seq(item.Item));
+        Assert.Equal(1, Seq(item.DecodeJson<JsonElement>()));
         await client.AcknowledgeAsync(queueId, item.LockId);
         Assert.Null(await client.DequeueLockedAsync(queueId));
 
         // gRPC path, over the channel the same constructor built.
-        await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 2 }, SessionId: sessionId)]);
+        await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 2 }, SessionId: sessionId)]);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var delivered = new List<SessionDelivery>();
         await foreach (var delivery in client
@@ -51,7 +52,7 @@ public class ClientLifecycleTests(DaprTestFixture fixture) : IntegrationTestBase
             await delivery.AckAsync(cts.Token);
         }
 
-        Assert.Equal(2, Seq(Assert.Single(delivered).Item));
+        Assert.Equal(2, Seq(Assert.Single(delivered).DecodeJson<JsonElement>()));
     }
 
     [Fact]
@@ -63,8 +64,8 @@ public class ClientLifecycleTests(DaprTestFixture fixture) : IntegrationTestBase
         var queueId = NewQueueId();
         const string sessionId = "disposed-mid-stream";
         await client.EnqueueAsync(queueId, [
-            new EnqueueItemDto(new { seq = 1 }, SessionId: sessionId),
-            new EnqueueItemDto(new { seq = 2 }, SessionId: sessionId)
+            EnqueueItemDto.Json(new { seq = 1 }, SessionId: sessionId),
+            EnqueueItemDto.Json(new { seq = 2 }, SessionId: sessionId)
         ]);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -73,7 +74,7 @@ public class ClientLifecycleTests(DaprTestFixture fixture) : IntegrationTestBase
 
         // A live, mid-flight stream: one delivery in hand, another still to come.
         Assert.True(await enumerator.MoveNextAsync());
-        Assert.Equal(1, Seq(enumerator.Current.Item));
+        Assert.Equal(1, Seq(enumerator.Current.DecodeJson<JsonElement>()));
 
         await client.DisposeAsync();
 
@@ -112,7 +113,7 @@ public class ClientLifecycleTests(DaprTestFixture fixture) : IntegrationTestBase
         // REST: a refused connection certainly delivered nothing, so it's retried until RetryTimeout
         // runs out and then reported as unavailable - never a queue-domain outcome, never a hang.
         var restFailure = await Record.ExceptionAsync(
-            () => client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 1 })]).WaitAsync(TimeSpan.FromSeconds(30)));
+            () => client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 1 })]).WaitAsync(TimeSpan.FromSeconds(30)));
         var unavailable = Assert.IsType<DaprMQUnavailableException>(restFailure);
         Assert.Equal("Enqueue", unavailable.Operation);
 

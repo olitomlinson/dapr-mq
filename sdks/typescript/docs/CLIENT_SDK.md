@@ -21,7 +21,7 @@ cd sdks/typescript && npm install && npm run build
 ## Constructing a client
 
 ```ts
-import { DaprMQClient } from "@daprmq/client";
+import { DaprMQClient, jsonItem } from "@daprmq/client";
 
 const client = new DaprMQClient({
   httpBaseUrl: "http://localhost:8002",
@@ -75,27 +75,33 @@ only for the server instance itself.
 ## Basic queue operations
 
 ```ts
-await client.enqueue("my-queue", [{ item: { task: "send_email" } }]);
+await client.enqueue("my-queue", [
+  jsonItem({ task: "send_email" }),
+  { text: "Order 42 shipped", contentType: "text/plain" },
+  { bytes: pngBytes, contentType: "image/png" },
+]);
 
 const result = await client.dequeueLocked("my-queue", { lockTtlSeconds: 60 });
 if (result) {
   for (const item of result.items) {
-    // ... process item.item ...
+    const task = item.decodeJson<Task>(); // or item.text / item.bytes, as sent, with item.contentType
     await client.acknowledge("my-queue", item.lockId);
   }
 }
 ```
 
+An item's payload is `text` or `bytes`, exactly one, with a `contentType` (application/json when omitted). `jsonItem(value, fields?)` serializes `value` into `text`. A delivery comes back in the form it was sent: `text` or `bytes`, with `contentType`; `payload()` returns the bytes of either, and `decodeJson()` parses either.
+
 **Message expiry.** Every message expires. Set `expiryTtlSeconds` on an enqueued item to give it a time to live; omitted, the server's default applies (one year unless configured). The server rejects values below its minimum (10 minutes by default) or over 10 years with a `ValidationError`. An item still waiting in the queue past its expiry is never delivered. One already locked can still be acked, nacked or dead-lettered. Delivered items (`DequeueLockedItem`, `QueueDelivery`, `SessionDelivery` and the consumer contexts) extend `MessageExpiry`, with `expiryAt` (Unix seconds) and `expiryTtlSeconds`. Items from a dead-letter queue get the dead-letter period (28 days by default) as their expiry and also carry `originalExpiryTtlSeconds`, the producer's time to live.
 
 ```ts
-await client.enqueue("quotes", [{ item: { price: 42 }, expiryTtlSeconds: 3600 }]);
+await client.enqueue("quotes", [jsonItem({ price: 42 }, { expiryTtlSeconds: 3600 })]);
 ```
 
 **Scheduled delivery.** Set `deliverAt` (a `Date`) on an enqueue item to deliver it no sooner than that time (up to about a second after). If any item in a call has a future `deliverAt`, the whole call is scheduled: `scheduleIds` on the result then has one id per item, and items without a future `deliverAt` arrive about a second later. A scheduled item's expiry counts from its `deliverAt`. Cancel one before it is delivered with `cancelScheduled(queueId, scheduleId)`; once it has been delivered, was already cancelled, or never existed, that throws `ScheduleNotFoundError`.
 
 ```typescript
-const result = await client.enqueue("reminders", [{ item: { userId: 7 }, deliverAt: new Date(Date.now() + 24 * 3600_000) }]);
+const result = await client.enqueue("reminders", [jsonItem({ userId: 7 }, { deliverAt: new Date(Date.now() + 24 * 3600_000) })]);
 await client.cancelScheduled("reminders", result.scheduleIds![0]);
 ```
 
@@ -106,7 +112,7 @@ await client.cancelScheduled("reminders", result.scheduleIds![0]);
 Items of any size need nothing special to enqueue. How a large one comes back depends on the call:
 
 - **Streaming calls** (`enqueueStream`, `dequeueStream`) carry the payload as bytes, of any content type, up to the server's object limit (1 GiB by default). Neither the SDK nor the server holds it in memory.
-- **Buffered calls** (`dequeueLocked`, `consume`, `consumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver JSON of up to 4 MiB inline in `item`. A larger payload, or one that isn't JSON, arrives with `item` undefined and `objectClaimToken`, `payloadSize` and `contentType` set: open it with `openObject(token)`, or `openPayload()` on the item.
+- **Buffered calls** (`dequeueLocked`, `consume`, `consumeSession`, `QueueConsumer`, `SessionQueueConsumer`) deliver a payload of up to 4 MiB inline in `text` or `bytes`. A larger one arrives with neither, and `objectClaimToken`, `payloadSize` and `payloadIsText` (whether it was sent as text) set: open it with `openObject(token)`, or `openPayload()` on the item.
 
 ```ts
 import { createReadStream, createWriteStream } from "node:fs";
@@ -136,7 +142,7 @@ for (const i of (await client.dequeueLocked("orders"))?.items ?? []) {
 
 The lock on a streamed item starts when `dequeueStream` returns, before the body is read, so reading the payload counts against `lockTtlSeconds` (default 30). For a large payload, pass a longer one or call `extendLock` while reading. Settle only after the read succeeds: `acknowledge`, or `nack`/`deadLetter` on failure. An unsettled lock expires and the item returns to its position with its delivery count + 1. A `PayloadStream` is read once, through `body` or `bytes()`/`text()`/`json()`; `close()` releases one you don't read, and does not release the lock. An empty queue returns `null`; a locked one returns `{ locked: true }`.
 
-`QueueDelivery`, `SessionDelivery`, `DequeueLockedItem` and the consumers' contexts have `openPayload(signal?)`, which returns the payload as a `PayloadStream` either way: fetched by its token, or the inline `item`'s JSON. A handler that never calls it transfers nothing extra.
+`QueueDelivery`, `SessionDelivery`, `DequeueLockedItem` and the consumers' contexts have `openPayload(signal?)`, which returns the payload as a `PayloadStream` either way: fetched by its token, or the inline payload with its content type. A handler that never calls it transfers nothing extra.
 
 ```ts
 new QueueConsumer(client, "orders", {}, async (ctx) => {
@@ -158,7 +164,7 @@ for await (const delivery of client.consume("my-queue", {
   onSettleFailed: (lockId, err) => console.warn(`settle ${lockId}: ${err.message}`),
   signal,
 })) {
-  // ... process delivery.item; delivery.deliveryCount is 1 on a first delivery ...
+  // ... process delivery.text or delivery.bytes; delivery.deliveryCount is 1 on a first delivery ...
   await delivery.ack(); // or nack() / deadLetter()
 }
 ```
@@ -171,8 +177,8 @@ A rejected settle doesn't end the stream: it goes to `onSettleFailed`. Leaving t
 import { QueueConsumer } from "@daprmq/client";
 
 const consumer = new QueueConsumer(client, "my-queue", { maxConcurrentHandlers: 10 }, async (ctx, signal) => {
-  // ctx.lockId, ctx.item, ctx.priority, ctx.deliveryCount
-  await process(ctx.item, signal); // resolving acks; rejecting applies onHandlerError
+  // ctx.lockId, ctx.text or ctx.bytes, ctx.contentType, ctx.priority, ctx.deliveryCount
+  await process(ctx.decodeJson(), signal); // resolving acks; rejecting applies onHandlerError
 });
 consumer.start();
 // ... run your application ...
@@ -224,8 +230,8 @@ const consumer = new SessionQueueConsumer(
     onHandlerException: "deadLetterMessage",
   },
   async (context, signal) => {
-    // context.sessionId, context.lockId, context.item, context.priority
-    await process(context.item, signal);
+    // context.sessionId, context.lockId, context.text or context.bytes, context.contentType, context.priority
+    await process(context.decodeJson(), signal);
     // returning normally acks the item; throwing triggers onHandlerException's behavior
   },
 );

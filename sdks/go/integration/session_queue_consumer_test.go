@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"sync"
 	"testing"
@@ -23,7 +22,7 @@ func TestK02_MultiSession_Preserves_Per_Session_Order_And_Isolates_Throughput(t 
 	for seq := 1; seq <= itemsPerSession; seq++ {
 		for _, sessionID := range []string{"fast", "slow"} {
 			if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{
-				Item: map[string]any{"sessionId": sessionID, "seq": seq}, SessionID: sessionID,
+				Text: jsonText(map[string]any{"sessionId": sessionID, "seq": seq}), SessionID: sessionID,
 			}}, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -43,7 +42,7 @@ func TestK02_MultiSession_Preserves_Per_Session_Order_And_Isolates_Throughput(t 
 		var item struct {
 			Seq int `json:"seq"`
 		}
-		if err := json.Unmarshal(msg.Item, &item); err != nil {
+		if err := msg.DecodeJSON(&item); err != nil {
 			return err
 		}
 		mu.Lock()
@@ -98,7 +97,7 @@ func TestK09_Stop_Drains_In_Flight_Handlers_And_Releases_Sessions(t *testing.T) 
 	queueID := newQueueID()
 	sessionID := "drain-on-stop"
 	ctx := context.Background()
-	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Item: map[string]any{"seq": 1}, SessionID: sessionID}}, nil); err != nil {
+	if _, err := client.Enqueue(ctx, queueID, []daprmq.EnqueueItem{{Text: jsonText(map[string]any{"seq": 1}), SessionID: sessionID}}, nil); err != nil {
 		t.Fatal(err)
 	}
 

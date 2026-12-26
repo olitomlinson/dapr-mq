@@ -13,8 +13,8 @@ func TestEnqueuePostsItemsAndReturnsTheCounts(t *testing.T) {
 	transport := newSequence(ok(map[string]any{"success": true, "message": "ok", "itemsEnqueued": 1, "itemsDeduplicated": 1}))
 
 	result, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "my queue", []EnqueueItem{
-		{Item: map[string]string{"task": "a"}, Priority: Ptr(PriorityFastLane), IdempotencyKey: "k1", SessionID: "s1"},
-		{Item: "b", SessionID: "s1"},
+		{Text: jsonText(map[string]string{"task": "a"}), Priority: Ptr(PriorityFastLane), IdempotencyKey: "k1", SessionID: "s1"},
+		{Text: jsonText("b"), SessionID: "s1"},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -31,10 +31,10 @@ func TestEnqueuePostsItemsAndReturnsTheCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second := body.Items[0], body.Items[1]
-	if first["priority"] != 0.0 || first["idempotencyKey"] != "k1" || first["sessionId"] != "s1" || first["item"].(map[string]any)["task"] != "a" {
+	if first["priority"] != 0.0 || first["idempotencyKey"] != "k1" || first["sessionId"] != "s1" || first["payload"] != `{"task":"a"}` {
 		t.Fatalf("first = %v", first)
 	}
-	if second["priority"] != 1.0 || second["item"] != "b" {
+	if second["priority"] != 1.0 || second["payload"] != `"b"` {
 		t.Fatalf("an unset priority is the normal lane (1): %v", second)
 	}
 	if _, has := second["idempotencyKey"]; has {
@@ -48,7 +48,7 @@ func TestEnqueuePostsItemsAndReturnsTheCounts(t *testing.T) {
 func TestEnqueueSendsAGivenPriority(t *testing.T) {
 	transport := newSequence(okEnqueue)
 
-	if _, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Item: 1, Priority: Ptr(3)}}, nil); err != nil {
+	if _, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Text: jsonText(1), Priority: Ptr(3)}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -60,7 +60,7 @@ func TestEnqueueSendsAGivenPriority(t *testing.T) {
 func TestEnqueueValidationErrorMapsToValidation(t *testing.T) {
 	transport := newSequence(respond(400, map[string]any{"message": "bad priority"}, nil))
 
-	_, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Item: 1}}, nil)
+	_, err := newTestClient(t, transport, fastRetry).Enqueue(bg, "q", []EnqueueItem{{Text: jsonText(1)}}, nil)
 
 	e := requireCode(t, err, CodeValidation)
 	if e.Message != "bad priority" {
@@ -70,7 +70,7 @@ func TestEnqueueValidationErrorMapsToValidation(t *testing.T) {
 
 func TestDequeueLockedSendsOptionsAsHeadersAndReturnsItems(t *testing.T) {
 	transport := newSequence(ok(map[string]any{
-		"items":  []any{map[string]any{"item": map[string]int{"n": 1}, "priority": 1, "lockId": "L1", "lockExpiresAt": 1700000000.5}},
+		"items":  []any{map[string]any{"payload": `{"n":1}`, "priority": 1, "lockId": "L1", "lockExpiresAt": 1700000000.5}},
 		"locked": false,
 	}))
 
@@ -93,7 +93,7 @@ func TestDequeueLockedSendsOptionsAsHeadersAndReturnsItems(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 	item := result.Items[0]
-	if string(item.Item) != `{"n":1}` || item.LockID != "L1" || item.Priority != 1 ||
+	if item.Text != `{"n":1}` || item.LockID != "L1" || item.Priority != 1 ||
 		!item.LockExpiresAt.Equal(time.Unix(1700000000, 500_000_000)) {
 		t.Fatalf("item = %+v", item)
 	}
@@ -358,7 +358,7 @@ func TestPublishPostsItemsToTheTopicAndReturnsThePublishID(t *testing.T) {
 	transport := newSequence(respond(202, map[string]any{"accepted": true, "publishId": "p1", "sequence": 7}, nil))
 
 	result, err := newTestClient(t, transport, fastRetry).Publish(bg, "my topic", []EnqueueItem{
-		{Item: map[string]string{"task": "a"}, Priority: Ptr(PriorityFastLane), IdempotencyKey: "k1"},
+		{Text: jsonText(map[string]string{"task": "a"}), Priority: Ptr(PriorityFastLane), IdempotencyKey: "k1"},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -368,7 +368,7 @@ func TestPublishPostsItemsToTheTopicAndReturnsThePublishID(t *testing.T) {
 	if req.Method != "POST" || req.URL.EscapedPath() != "/topic/my%20topic/publish" {
 		t.Fatalf("%s %s", req.Method, req.URL.EscapedPath())
 	}
-	if !contains(transport.bodies[0], `"priority":0`) || !contains(transport.bodies[0], `"idempotencyKey":"k1"`) || !contains(transport.bodies[0], `"task":"a"`) {
+	if !contains(transport.bodies[0], `"priority":0`) || !contains(transport.bodies[0], `"idempotencyKey":"k1"`) || !contains(transport.bodies[0], `"payload":"{\"task\":\"a\"}"`) {
 		t.Fatal(transport.bodies[0])
 	}
 	if result.PublishID != "p1" || result.Sequence != 7 {
@@ -379,7 +379,7 @@ func TestPublishPostsItemsToTheTopicAndReturnsThePublishID(t *testing.T) {
 func TestPublishValidationErrorMapsToValidation(t *testing.T) {
 	transport := newSequence(respond(400, map[string]any{"message": "Items array cannot be empty"}, nil))
 
-	_, err := newTestClient(t, transport, fastRetry).Publish(bg, "t", []EnqueueItem{{Item: 1}}, nil)
+	_, err := newTestClient(t, transport, fastRetry).Publish(bg, "t", []EnqueueItem{{Text: jsonText(1)}}, nil)
 
 	requireCode(t, err, CodeValidation)
 }
@@ -420,7 +420,7 @@ func TestTopicSubscriberQueueID(t *testing.T) {
 
 func TestDequeueLockedReturnsEachItemsDeliveryCount(t *testing.T) {
 	transport := newSequence(ok(map[string]any{
-		"items": []any{map[string]any{"item": 1, "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "deliveryCount": 3}},
+		"items": []any{map[string]any{"payload": "1", "priority": 1, "lockId": "L1", "lockExpiresAt": 1.0, "deliveryCount": 3}},
 	}))
 
 	result, err := newTestClient(t, transport, fastRetry).DequeueLocked(bg, "q", nil)

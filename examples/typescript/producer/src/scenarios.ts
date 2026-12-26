@@ -25,7 +25,7 @@ async function runBasic(): Promise<ScenarioRunResult> {
   const queueId = `${getQueuePrefix()}-basic`;
   const client = getClient();
 
-  const items = [1, 2, 3].map((n) => ({ item: { n, message: "hello from producer" } }));
+  const items = [1, 2, 3].map((n) => ({ text: JSON.stringify({ n, message: "hello from producer" }) }));
   await client.enqueue(queueId, items);
 
   const steps: ScenarioStep[] = [];
@@ -44,15 +44,15 @@ async function runAckDeadletter(): Promise<ScenarioRunResult> {
   const client = getClient();
 
   const items = [
-    { item: { outcome: "ack", n: 1 } },
-    { item: { outcome: "deadletter", n: 2 } },
-    { item: { outcome: "expire", n: 3 } },
+    { text: JSON.stringify({ outcome: "ack", n: 1 }) },
+    { text: JSON.stringify({ outcome: "deadletter", n: 2 }) },
+    { text: JSON.stringify({ outcome: "expire", n: 3 }) },
   ];
   await client.enqueue(queueId, items);
 
   const steps: ScenarioStep[] = [];
-  items.forEach(({ item }) => {
-    const { outcome, n } = item as { outcome: string; n: number };
+  items.forEach(({ text }) => {
+    const { outcome, n } = JSON.parse(text) as { outcome: string; n: number };
     const detail = `Enqueued item ${n}/${items.length} (outcome=${outcome}) to queue ${queueId}`;
     log("INFO", detail);
     steps.push({ action: "enqueue", detail });
@@ -70,19 +70,19 @@ async function runPriority(): Promise<ScenarioRunResult> {
   const client = getClient();
   const steps: ScenarioStep[] = [];
 
-  const normalItems = [1, 2, 3].map((n) => ({ item: { priority: 1, n }, priority: 1 }));
+  const normalItems = [1, 2, 3].map((n) => ({ text: JSON.stringify({ priority: 1, n }), priority: 1 }));
   await client.enqueue(queueId, normalItems);
-  normalItems.forEach(({ item }) => {
-    const { n } = item as { n: number };
+  normalItems.forEach(({ text }) => {
+    const { n } = JSON.parse(text) as { n: number };
     const detail = `Enqueued item n=${n} to queue ${queueId} (priority=1, normal)`;
     log("INFO", detail);
     steps.push({ action: "enqueue", detail });
   });
 
-  const fastLaneItems = [4, 5, 6].map((n) => ({ item: { priority: 0, n }, priority: 0 }));
+  const fastLaneItems = [4, 5, 6].map((n) => ({ text: JSON.stringify({ priority: 0, n }), priority: 0 }));
   await client.enqueue(queueId, fastLaneItems);
-  fastLaneItems.forEach(({ item }) => {
-    const { n } = item as { n: number };
+  fastLaneItems.forEach(({ text }) => {
+    const { n } = JSON.parse(text) as { n: number };
     const detail = `Enqueued item n=${n} to queue ${queueId} (priority=0, fast-lane)`;
     log("INFO", detail);
     steps.push({ action: "enqueue", detail });
@@ -97,16 +97,16 @@ async function runSessions(): Promise<ScenarioRunResult> {
   const client = getClient();
 
   const items = [
-    { item: { sessionId: "session-a", seq: 1 }, sessionId: "session-a" },
-    { item: { sessionId: "session-a", seq: 2 }, sessionId: "session-a" },
-    { item: { sessionId: "session-b", seq: 1 }, sessionId: "session-b" },
-    { item: { sessionId: "session-b", seq: 2 }, sessionId: "session-b" },
+    { text: JSON.stringify({ sessionId: "session-a", seq: 1 }), sessionId: "session-a" },
+    { text: JSON.stringify({ sessionId: "session-a", seq: 2 }), sessionId: "session-a" },
+    { text: JSON.stringify({ sessionId: "session-b", seq: 1 }), sessionId: "session-b" },
+    { text: JSON.stringify({ sessionId: "session-b", seq: 2 }), sessionId: "session-b" },
   ];
   await client.enqueue(queueId, items);
 
   const steps: ScenarioStep[] = [];
   items.forEach((entry) => {
-    const { sessionId, seq } = entry.item as { sessionId: string; seq: number };
+    const { sessionId, seq } = JSON.parse(entry.text!) as { sessionId: string; seq: number };
     const detail = `Enqueued item seq=${seq} for session=${sessionId} to queue ${queueId}`;
     log("INFO", detail);
     steps.push({ action: "enqueue", detail });
@@ -127,18 +127,18 @@ async function runIdempotency(): Promise<ScenarioRunResult> {
   const steps: ScenarioStep[] = [];
   const key = `idempotency-demo-${Date.now()}`;
 
-  const first = await client.enqueue(queueId, [{ item: { n: 1 }, idempotencyKey: key }]);
+  const first = await client.enqueue(queueId, [{ text: JSON.stringify({ n: 1 }), idempotencyKey: key }]);
   let detail = `Enqueued item n=1 with idempotencyKey=${key} (itemsEnqueued=${first.itemsEnqueued}, itemsDeduplicated=${first.itemsDeduplicated})`;
   log("INFO", detail);
   steps.push({ action: "enqueue", detail });
 
-  const duplicate = await client.enqueue(queueId, [{ item: { n: 2 }, idempotencyKey: key }]);
+  const duplicate = await client.enqueue(queueId, [{ text: JSON.stringify({ n: 2 }), idempotencyKey: key }]);
   detail = `Enqueued item n=2 reusing idempotencyKey=${key} (itemsEnqueued=${duplicate.itemsEnqueued}, itemsDeduplicated=${duplicate.itemsDeduplicated}) - expected to be deduplicated`;
   log("INFO", detail);
   steps.push({ action: "enqueue", detail });
 
   const distinctKey = `${key}-b`;
-  const distinct = await client.enqueue(queueId, [{ item: { n: 3 }, idempotencyKey: distinctKey }]);
+  const distinct = await client.enqueue(queueId, [{ text: JSON.stringify({ n: 3 }), idempotencyKey: distinctKey }]);
   detail = `Enqueued item n=3 with a different idempotencyKey=${distinctKey} (itemsEnqueued=${distinct.itemsEnqueued}, itemsDeduplicated=${distinct.itemsDeduplicated})`;
   log("INFO", detail);
   steps.push({ action: "enqueue", detail });

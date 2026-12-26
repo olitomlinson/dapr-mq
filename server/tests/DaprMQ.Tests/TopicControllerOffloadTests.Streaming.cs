@@ -33,8 +33,8 @@ public partial class TopicControllerOffloadTests
     }
 
     private void StoresShared(StoredPayload stored, Action<string, double?>? callback = null) =>
-        _payloads.Setup(p => p.StoreSharedStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
-            .Callback<string, Stream, string?, double?, CancellationToken>((owner, _, _, expiryAt, _) => callback?.Invoke(owner, expiryAt))
+        _payloads.Setup(p => p.StoreSharedStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Stream, string?, long?, double?, CancellationToken>((owner, _, _, _, expiryAt, _) => callback?.Invoke(owner, expiryAt))
             .ReturnsAsync(stored);
 
     [Fact]
@@ -42,7 +42,7 @@ public partial class TopicControllerOffloadTests
     {
         string? owner = null;
         double? expiryAt = null;
-        StoresShared(new StoredPayload(string.Empty, Shared), (o, e) => (owner, expiryAt) = (o, e));
+        StoresShared(new StoredPayload(null, Shared, null), (o, e) => (owner, expiryAt) = (o, e));
         TopicReturns(new PublishResponse { Accepted = true, PublishId = "p", Sequence = 3 });
 
         var result = await StreamingController([1, 2, 3], "application/pdf").PublishStream("t", priority: 2, idempotency_key: "k", expiry_ttl_seconds: 86400);
@@ -59,7 +59,7 @@ public partial class TopicControllerOffloadTests
     [Fact]
     public async Task PublishStream_CarriesApplicationProperties()
     {
-        StoresShared(new StoredPayload(string.Empty, Shared));
+        StoresShared(new StoredPayload(null, Shared, null));
         TopicReturns(new PublishResponse { Accepted = true, PublishId = "p", Sequence = 0 });
 
         await StreamingController([1], "application/pdf", headers: ("app-property-tenant", "acme")).PublishStream("t");
@@ -71,7 +71,7 @@ public partial class TopicControllerOffloadTests
     public async Task PublishStream_FutureDeliverAt_GoesToTheTopicsScheduleActor()
     {
         ActorId? scheduleActor = null;
-        StoresShared(new StoredPayload(string.Empty, Shared));
+        StoresShared(new StoredPayload(null, Shared, null));
         _schedule.Setup(i => i.InvokeMethodAsync<ScheduleRequest, ScheduleResponse>(It.IsAny<ActorId>(), ActorMethodNames.Schedule, It.IsAny<ScheduleRequest>(), It.IsAny<CancellationToken>()))
             .Callback<ActorId, string, ScheduleRequest, CancellationToken>((id, _, r, _) => (scheduleActor, _scheduled) = (id, r))
             .ReturnsAsync(new ScheduleResponse { Success = true, ScheduleIds = ["s1"] });
@@ -90,7 +90,7 @@ public partial class TopicControllerOffloadTests
         var result = await StreamingController([1], "application/pdf", headers: ("session-id", "s1")).PublishStream("t");
 
         Assert.Equal(400, StatusOf(result));
-        _payloads.Verify(p => p.StoreSharedStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()), Times.Never);
+        _payloads.Verify(p => p.StoreSharedStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -110,13 +110,12 @@ public partial class TopicControllerOffloadTests
         var result = await StreamingController([1], "application/pdf", contentLength: ObjectCap + 1).PublishStream("t");
 
         Assert.Equal(413, StatusOf(result));
-        _payloads.Verify(p => p.StoreSharedStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()), Times.Never);
+        _payloads.Verify(p => p.StoreSharedStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
     [InlineData("too-large", 413)]
     [InlineData("full", 507)]
-    [InlineData("invalid", 400)]
     [InlineData("other", 503)]
     public async Task PublishStream_StoringFails_MapsTheFailure(string failure, int status)
     {
@@ -124,10 +123,9 @@ public partial class TopicControllerOffloadTests
         {
             "too-large" => new ObjectTooLargeException("t/a"),
             "full" => new ObjectStoreFullException("t/a"),
-            "invalid" => new InvalidPayloadException("not JSON"),
             _ => new InvalidOperationException("reaper down")
         };
-        _payloads.Setup(p => p.StoreSharedStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
+        _payloads.Setup(p => p.StoreSharedStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(ex);
 
         var result = await StreamingController([1], "application/json").PublishStream("t");
@@ -139,7 +137,7 @@ public partial class TopicControllerOffloadTests
     [Fact]
     public async Task PublishStream_Rejected_DeletesTheBlob()
     {
-        StoresShared(new StoredPayload(string.Empty, Shared));
+        StoresShared(new StoredPayload(null, Shared, null));
         TopicReturns(new PublishResponse { Accepted = false, PublishId = string.Empty, Sequence = -1, ErrorMessage = "bad" });
 
         Assert.Equal(400, StatusOf(await StreamingController([1], "application/pdf").PublishStream("t")));

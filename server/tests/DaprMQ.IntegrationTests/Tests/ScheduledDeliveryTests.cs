@@ -19,7 +19,7 @@ public class ScheduledDeliveryTests(DaprTestFixture fixture)
     private static readonly TimeSpan DeliveryWait = TimeSpan.FromSeconds(20);
 
     private static ApiEnqueueItem Item(int id, DateTimeOffset? deliverAt = null, string? sessionId = null) =>
-        new(JsonSerializer.SerializeToElement(new { id }), Priority: 1, SessionId: sessionId, DeliverAt: deliverAt);
+        new(JsonSerializer.SerializeToElement(new { id }).GetRawText(), Priority: 1, SessionId: sessionId, DeliverAt: deliverAt);
 
     private async Task<ApiEnqueueResponse> EnqueueAsync(string queueId, params ApiEnqueueItem[] items)
     {
@@ -38,7 +38,7 @@ public class ScheduledDeliveryTests(DaprTestFixture fixture)
         return fixture.ApiClient.SendAsync(request);
     }
 
-    private static int IdOf(object item) => ((JsonElement)item).GetProperty("id").GetInt32();
+    private static int IdOf(string? payload) => JsonDocument.Parse(payload!).RootElement.GetProperty("id").GetInt32();
 
     /// <summary>Dequeues until an item arrives or the wait runs out; null if none did.</summary>
     private async Task<int?> DequeueWhenDueAsync(string queueId)
@@ -50,7 +50,7 @@ public class ScheduledDeliveryTests(DaprTestFixture fixture)
             if (response.StatusCode == HttpStatusCode.OK)
             {
                 var result = await response.Content.ReadFromJsonAsync<ApiDequeueResponse>();
-                return IdOf(Assert.Single(result!.Items).Item);
+                return IdOf(Assert.Single(result!.Items).Payload);
             }
             await Task.Delay(500);
         }
@@ -223,7 +223,7 @@ public class ScheduledDeliveryTests(DaprTestFixture fixture)
         var request = new Rpc.EnqueueRequest { QueueId = queueId };
         request.Items.Add(new Rpc.EnqueueItem
         {
-            ItemJson = "{\"id\":1}",
+            Payload = "{\"id\":1}",
             Priority = 1,
             DeliverAt = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow.AddMinutes(5))
         });

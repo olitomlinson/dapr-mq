@@ -74,7 +74,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
   }, 60_000);
 
   const newQueueId = () => `ts-it-${randomUUID().replaceAll("-", "")}`;
-  const enqueueSeqs = (queueId: string, ...seqs: number[]) => client.enqueue(queueId, seqs.map((seq) => ({ item: { seq } })));
+  const enqueueSeqs = (queueId: string, ...seqs: number[]) => client.enqueue(queueId, seqs.map((seq) => ({ text: JSON.stringify({ seq }) })));
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
   it("QS01_Consume_DeliversInOrder_AndAckRemovesItems", async () => {
@@ -90,7 +90,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
       }
     }
 
-    expect(delivered.map((d) => seqOf(d.item))).toEqual([1, 2, 3]);
+    expect(delivered.map((d) => seqOf(d.decodeJson()))).toEqual([1, 2, 3]);
     expect(delivered.map((d) => d.deliveryCount)).toEqual([1, 1, 1]);
     expect(await client.dequeueLocked(queueId)).toBeNull();
   });
@@ -110,7 +110,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
       break;
     }
 
-    expect(delivered.map((d) => seqOf(d.item))).toEqual([1, 1]);
+    expect(delivered.map((d) => seqOf(d.decodeJson()))).toEqual([1, 1]);
     expect(delivered.map((d) => d.deliveryCount)).toEqual([1, 2]);
   });
 
@@ -142,7 +142,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
     }
 
     const back = await client.dequeueLocked(queueId);
-    expect(back?.items.map((i) => seqOf(i.item))).toEqual([1]);
+    expect(back?.items.map((i) => seqOf(i.decodeJson()))).toEqual([1]);
   });
 
   it("QC01_HandlerSuccess_Acks_AndTheQueueEndsEmpty", async () => {
@@ -151,7 +151,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
     const handled: number[] = [];
 
     const consumer = new QueueConsumer(client, queueId, {}, async (ctx) => {
-      handled.push(seqOf(ctx.item));
+      handled.push(seqOf(ctx.decodeJson()));
     });
     consumer.start();
     await waitFor(() => handled.length === 20, "every message to be handled");
@@ -197,7 +197,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
     }
     await consumer.stop();
 
-    expect(dead.items.map((i) => seqOf(i.item))).toEqual([7]);
+    expect(dead.items.map((i) => seqOf(i.decodeJson()))).toEqual([7]);
   });
 
   it("QC03_MaxConcurrentHandlers_IsNeverExceeded", async () => {
@@ -227,7 +227,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
     let failedOnce = false;
 
     const consumer = new QueueConsumer(client, queueId, { strictOrder: true }, async (ctx: QueueMessageContext) => {
-      const seq = seqOf(ctx.item);
+      const seq = seqOf(ctx.decodeJson());
       if (seq === 2 && !failedOnce) {
         failedOnce = true;
         throw new Error("nack 2 once");
@@ -250,7 +250,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
     const consumer = new QueueConsumer(client, queueId, { maxConcurrentHandlers: 1, maxActiveMessages: 10, lockTtlMs: 300_000 }, async (ctx) => {
       started = true;
       await sleep(500);
-      handled.push(seqOf(ctx.item));
+      handled.push(seqOf(ctx.decodeJson()));
     });
     consumer.start();
     await waitFor(() => started, "the first handler to start");
@@ -259,7 +259,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
     expect(handled).toEqual([1]);
     // Well inside the 300 s lock, so only the stream's close can have returned them.
     const back = await client.dequeueLocked(queueId, { count: 10, allowCompetingConsumers: true });
-    expect(back?.items.map((i) => seqOf(i.item))).toEqual([2, 3]);
+    expect(back?.items.map((i) => seqOf(i.decodeJson()))).toEqual([2, 3]);
   });
 
   it("QC06_BrokenStream_Reconnects_AndEveryMessageIsHandledAtLeastOnce", async () => {
@@ -272,7 +272,7 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
     try {
       const consumer = new QueueConsumer(proxied, queueId, { maxActiveMessages: 5, maxConcurrentHandlers: 2 }, async (ctx) => {
         await sleep(50);
-        const seq = seqOf(ctx.item);
+        const seq = seqOf(ctx.decodeJson());
         handled.set(seq, (handled.get(seq) ?? 0) + 1);
       });
       consumer.start();

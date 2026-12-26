@@ -71,7 +71,7 @@ class QueueStreamIT {
     private static void enqueueSeqs(DaprMQClient c, String queueId, int from, int to) {
         List<EnqueueItem> items = new ArrayList<>();
         for (int seq = from; seq <= to; seq++) {
-            items.add(new EnqueueItem(Map.of("seq", seq)));
+            items.add(EnqueueItem.json(Map.of("seq", seq)));
         }
         c.enqueue(queueId, items);
     }
@@ -113,7 +113,7 @@ class QueueStreamIT {
         }
         drain(stream, it);
 
-        assertEquals(List.of(1, 2, 3), delivered.stream().map(d -> seq(d.item())).toList());
+        assertEquals(List.of(1, 2, 3), delivered.stream().map(d -> seq(d.json())).toList());
         assertEquals(List.of(1, 1, 1), delivered.stream().map(QueueDelivery::deliveryCount).toList());
         assertNull(client.dequeueLocked(queueId));
     }
@@ -131,7 +131,7 @@ class QueueStreamIT {
         second.ack().run();
         drain(stream, it);
 
-        assertEquals(1, seq(second.item()));
+        assertEquals(1, seq(second.json()));
         assertEquals(1, first.deliveryCount());
         assertEquals(2, second.deliveryCount());
     }
@@ -165,7 +165,7 @@ class QueueStreamIT {
 
         DequeueLockedResult back = client.dequeueLocked(queueId);
         assertNotNull(back);
-        assertEquals(List.of(1), back.items().stream().map(i -> seq(i.item())).toList());
+        assertEquals(List.of(1), back.items().stream().map(i -> seq(i.json())).toList());
     }
 
     @Test
@@ -174,7 +174,7 @@ class QueueStreamIT {
         enqueueSeqs(client, queueId, 1, 20);
         List<Integer> handled = new CopyOnWriteArrayList<>();
 
-        try (QueueConsumer consumer = new QueueConsumer(client, queueId, new QueueConsumerOptions(), ctx -> handled.add(seq(ctx.item())))) {
+        try (QueueConsumer consumer = new QueueConsumer(client, queueId, new QueueConsumerOptions(), ctx -> handled.add(seq(ctx.json())))) {
             consumer.start();
             waitFor(() -> handled.size() == 20, "every message to be handled");
         }
@@ -217,7 +217,7 @@ class QueueStreamIT {
             waitFor(() -> (dead[0] = client.dequeueLocked(queueId + "-deadletter")) != null, "the message to reach the dead-letter queue");
         }
 
-        assertEquals(List.of(7), dead[0].items().stream().map(i -> seq(i.item())).toList());
+        assertEquals(List.of(7), dead[0].items().stream().map(i -> seq(i.json())).toList());
     }
 
     @Test
@@ -249,7 +249,7 @@ class QueueStreamIT {
         AtomicBoolean failedOnce = new AtomicBoolean();
 
         try (QueueConsumer consumer = new QueueConsumer(client, queueId, new QueueConsumerOptions().strictOrder(true), ctx -> {
-            int seq = seq(ctx.item());
+            int seq = seq(ctx.json());
             if (seq == 2 && failedOnce.compareAndSet(false, true)) {
                 throw new IllegalStateException("nack 2 once");
             }
@@ -273,7 +273,7 @@ class QueueStreamIT {
                 new QueueConsumerOptions().maxConcurrentHandlers(1).maxActiveMessages(10).lockTtl(Duration.ofSeconds(300)), ctx -> {
                     started.countDown();
                     Thread.sleep(500);
-                    handled.add(seq(ctx.item()));
+                    handled.add(seq(ctx.json()));
                 });
         consumer.start();
         assertTrue(started.await(30, TimeUnit.SECONDS));
@@ -283,7 +283,7 @@ class QueueStreamIT {
         // Well inside the 300 s lock, so only the stream's close can have returned them.
         DequeueLockedResult back = client.dequeueLocked(queueId, 10, 30, null, true);
         assertNotNull(back);
-        assertEquals(List.of(2, 3), back.items().stream().map(i -> seq(i.item())).toList());
+        assertEquals(List.of(2, 3), back.items().stream().map(i -> seq(i.json())).toList());
     }
 
     @Test
@@ -297,7 +297,7 @@ class QueueStreamIT {
             try (QueueConsumer consumer = new QueueConsumer(proxied, queueId,
                     new QueueConsumerOptions().maxActiveMessages(5).maxConcurrentHandlers(2), ctx -> {
                         Thread.sleep(50);
-                        handled.merge(seq(ctx.item()), 1, Integer::sum);
+                        handled.merge(seq(ctx.json()), 1, Integer::sum);
                     })) {
                 consumer.start();
                 waitFor(() -> handled.size() >= 5, "some messages to be handled before the break");

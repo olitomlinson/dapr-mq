@@ -27,7 +27,7 @@ public class QueueConsumerTests
         public void Deliver(string lockId, int deliveryCount = 1, double? expiryAt = null, int? expiryTtlSeconds = null, int? originalExpiryTtlSeconds = null) => _deliveries.Writer.TryWrite(new QueueDelivery
         {
             LockId = lockId,
-            Item = JsonDocument.Parse("{\"n\":1}").RootElement,
+            Text = "{\"n\":1}",
             Priority = 1,
             LockExpiresAt = 0,
             DeliveryCount = deliveryCount,
@@ -200,7 +200,7 @@ public class QueueConsumerTests
         Assert.Equal("q", ctx.QueueId);
         Assert.Equal("L1", ctx.LockId);
         Assert.Equal(3, ctx.DeliveryCount);
-        Assert.Equal(1, ctx.Item.GetProperty("n").GetInt32());
+        Assert.Equal(1, ctx.DecodeJson<JsonElement>().GetProperty("n").GetInt32());
     }
 
     [Fact]

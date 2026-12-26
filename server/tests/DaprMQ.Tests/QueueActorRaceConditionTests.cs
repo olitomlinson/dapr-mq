@@ -134,7 +134,7 @@ public class QueueActorRaceConditionTests
         await actor.Enqueue(new EnqueueRequest
         {
             Items = Enumerable.Range(0, 3)
-                .Select(i => new EnqueueItem { ItemJson = $"{{\"id\":{i}}}", Priority = 1 })
+                .Select(i => new EnqueueItem { Payload = $"{{\"id\":{i}}}", Priority = 1 })
                 .ToList()
         });
 

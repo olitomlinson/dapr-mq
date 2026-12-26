@@ -39,15 +39,15 @@ public class PayloadStoreTests
             new BlobReapConfig { BackstopSeconds = 30, PostDownloadSeconds = 60 }, _time, NullLogger<PayloadStore>.Instance);
 
     private static EnqueueItem Item(int bytes, double? expiryAt = 1_000_100) =>
-        new() { ItemJson = $"\"{new string('a', bytes - 2)}\"", ExpiryAt = expiryAt };
+        new() { Payload = $"\"{new string('a', bytes - 2)}\"", ExpiryAt = expiryAt };
 
     [Fact]
     public async Task Offload_AtTheLimit_StaysInline()
     {
-        var result = await Create().OffloadAsync("q", [new EnqueueItem { ItemJson = new string('1', Limit) }]);
+        var result = await Create().OffloadAsync("q", [new EnqueueItem { Payload = new string('1', Limit) }]);
 
         Assert.Null(result[0].Blob);
-        Assert.Equal(Limit, result[0].ItemJson.Length);
+        Assert.Equal(Limit, result[0].Payload!.Length);
         Assert.Empty(_calls);
     }
 
@@ -59,8 +59,8 @@ public class PayloadStoreTests
         var blob = Assert.IsType<BlobRef>(result[0].Blob);
         Assert.StartsWith("orders_eu_1/", blob.Key);
         Assert.Equal(Limit + 1, blob.Size);
-        Assert.Equal("application/json", blob.ContentType);
-        Assert.Equal(string.Empty, result[0].ItemJson);
+        Assert.True(blob.IsText);
+        Assert.Null(result[0].Payload);
         // Expiry 100s away plus the grace period, scheduled before the upload.
         Assert.Equal([$"schedule {blob.Key} {100 + BlobReaping.ExpiryGraceSeconds}", $"upload {blob.Key}"], _calls);
     }
@@ -68,7 +68,7 @@ public class PayloadStoreTests
     [Fact]
     public async Task Offload_CountsUtf8Bytes()
     {
-        var item = new EnqueueItem { ItemJson = $"\"{new string('é', 50)}\"" }; // 102 bytes, 52 chars
+        var item = new EnqueueItem { Payload = $"\"{new string('é', 50)}\"" }; // 102 bytes, 52 chars
 
         var result = await Create().OffloadAsync("q", [item]);
 
@@ -111,18 +111,35 @@ public class PayloadStoreTests
     }
 
     [Fact]
-    public async Task Read_WithoutBlob_ReturnsTheJson()
+    public async Task Offload_Base64OverTheLimit_UploadsTheDecodedBytesWithItsContentType()
     {
-        Assert.Equal("{}", await Create().ReadAsync("{}", null));
+        var bytes = Enumerable.Range(0, Limit).Select(i => (byte)i).ToArray(); // base64 is 136 chars
+        byte[]? uploaded = null;
+        _store.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), "image/png", It.IsAny<CancellationToken>()))
+            .Returns(async (string p, string o, Stream content, string? _, CancellationToken _) =>
+            {
+                using var copy = new MemoryStream();
+                await content.CopyToAsync(copy);
+                uploaded = copy.ToArray();
+                return $"{p}/{o}";
+            });
+
+        var result = await Create().OffloadAsync("q", [new EnqueueItem { PayloadBase64 = Convert.ToBase64String(bytes), ContentType = "image/png" }]);
+
+        Assert.Equal(bytes, uploaded);
+        Assert.Equal(new BlobRef(result[0].Blob!.Key, Limit, IsText: false), result[0].Blob);
+        Assert.Null(result[0].PayloadBase64);
+        Assert.Equal("image/png", result[0].ContentType);
     }
 
     [Fact]
-    public async Task Read_WithBlob_ReturnsItsContent()
+    public async Task Offload_Base64_CountsItsBase64Length()
     {
-        _store.Setup(s => s.DownloadAsync("q/1", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("{\"big\":true}")));
+        // 75 bytes encode to exactly 100 base64 characters: at the limit, so inline.
+        var item = new EnqueueItem { PayloadBase64 = Convert.ToBase64String(new byte[75]) };
 
-        Assert.Equal("{\"big\":true}", await Create().ReadAsync(string.Empty, new BlobRef("q/1", 12, "application/json")));
+        Assert.Null((await Create().OffloadAsync("q", [item]))[0].Blob);
+        Assert.NotNull((await Create().OffloadAsync("q", [item with { PayloadBase64 = Convert.ToBase64String(new byte[76]) }]))[0].Blob);
     }
 
     [Fact]
@@ -130,7 +147,7 @@ public class PayloadStoreTests
     {
         _store.Setup(s => s.DeleteAsync("q/1", It.IsAny<CancellationToken>())).ThrowsAsync(new Exception("boom"));
 
-        await Create().DeleteAsync([null, new BlobRef("q/1", 1, null), new BlobRef("q/2", 1, null)]);
+        await Create().DeleteAsync([null, new BlobRef("q/1", 1, IsText: false), new BlobRef("q/2", 1, IsText: false)]);
 
         _store.Verify(s => s.DeleteAsync("q/2", It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -138,9 +155,11 @@ public class PayloadStoreTests
     [Fact]
     public async Task Deliver_InlineItem_ReturnsItsJson()
     {
-        var delivered = await Create().DeliverAsync("q", "{}", null);
+        var delivered = await Create().DeliverAsync("q", new EnqueueItem { Payload = "{}" });
 
-        Assert.Equal("{}", delivered.Json);
+        Assert.Equal("{}", delivered.Payload);
+        Assert.Null(delivered.PayloadBase64);
+        Assert.Equal("application/json", delivered.ContentType);
         Assert.Null(delivered.ObjectClaimToken);
     }
 
@@ -150,21 +169,23 @@ public class PayloadStoreTests
         _store.Setup(s => s.DownloadAsync("q/1", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("{\"big\":true}")));
 
-        var delivered = await Create().DeliverAsync("q", string.Empty, new BlobRef("q/1", DeliveryCap, "application/json"));
+        var delivered = await Create().DeliverAsync("q", new EnqueueItem { Blob = new BlobRef("q/1", DeliveryCap, IsText: true) });
 
-        Assert.Equal("{\"big\":true}", delivered.Json);
+        Assert.Equal("{\"big\":true}", delivered.Payload);
         Assert.Null(delivered.ObjectClaimToken);
     }
 
     [Fact]
     public async Task Deliver_BlobOverTheCap_ReturnsAClaimTokenWithoutDownloading()
     {
-        var blob = new BlobRef("q/1", DeliveryCap + 1, "application/json");
+        var blob = new BlobRef("q/1", DeliveryCap + 1, IsText: true);
 
-        var delivered = await Create().DeliverAsync("orders", string.Empty, blob);
+        var delivered = await Create().DeliverAsync("orders", new EnqueueItem { Blob = blob });
 
-        Assert.Null(delivered.Json);
+        Assert.Null(delivered.Payload);
+        Assert.Null(delivered.PayloadBase64);
         Assert.Equal(DeliveryCap + 1, delivered.PayloadSize);
+        Assert.True(delivered.PayloadIsText);
         Assert.Equal("application/json", delivered.ContentType);
         Assert.True(_issuer.TryResolve(delivered.ObjectClaimToken!, out var claim, out _));
         Assert.Equal("q/1", claim!.BlobReference);
@@ -173,22 +194,45 @@ public class PayloadStoreTests
     }
 
     [Fact]
-    public async Task Deliver_SmallBlobThatIsNotJson_ReturnsAClaimToken()
+    public async Task Deliver_BinaryBlobOverTheCap_SaysItsPayloadIsNotText()
     {
-        var delivered = await Create().DeliverAsync("q", string.Empty, new BlobRef("q/1", 10, "application/pdf"));
+        var delivered = await Create().DeliverAsync("orders", new EnqueueItem { Blob = new BlobRef("q/1", DeliveryCap + 1, IsText: false) });
 
-        Assert.Null(delivered.Json);
         Assert.NotNull(delivered.ObjectClaimToken);
+        Assert.False(delivered.PayloadIsText);
+    }
+
+    [Fact]
+    public async Task Deliver_SmallBinaryBlob_IsInlineAsBase64WithItsContentType()
+    {
+        _store.Setup(s => s.DownloadAsync("q/1", It.IsAny<CancellationToken>())).ReturnsAsync(new MemoryStream([1, 2, 3]));
+
+        var delivered = await Create().DeliverAsync("q", new EnqueueItem { Blob = new BlobRef("q/1", 3, IsText: false), ContentType = "image/png" });
+
+        Assert.Null(delivered.Payload);
+        Assert.Equal("AQID", delivered.PayloadBase64);
+        Assert.Equal("image/png", delivered.ContentType);
+        Assert.Null(delivered.ObjectClaimToken);
+    }
+
+    [Fact]
+    public async Task Deliver_InlineBase64_IsReturnedAsBase64()
+    {
+        var delivered = await Create().DeliverAsync("q", new EnqueueItem { PayloadBase64 = "AQID", ContentType = "text/plain" });
+
+        Assert.Equal("AQID", delivered.PayloadBase64);
+        Assert.Null(delivered.Payload);
+        Assert.Equal("text/plain", delivered.ContentType);
     }
 
     [Fact]
     public async Task OpenClaim_ValidToken_OpensThePayloadAndPostponesItsDeletion()
     {
-        var blob = new BlobRef("q/1", 12, "application/json");
+        var blob = new BlobRef("q/1", 12, IsText: true);
         _store.Setup(s => s.DownloadAsync("q/1", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("{\"big\":true}")));
 
-        var claimed = await Create().OpenClaimAsync(_issuer.Issue("q", blob));
+        var claimed = await Create().OpenClaimAsync(_issuer.Issue("q", blob, "application/json"));
 
         Assert.Equal(ClaimStatus.Ok, claimed.Status);
         Assert.Equal("application/json", claimed.ContentType);
@@ -218,7 +262,7 @@ public class PayloadStoreTests
     {
         _store.Setup(s => s.DownloadAsync("q/1", It.IsAny<CancellationToken>())).ThrowsAsync(new ObjectNotFoundException("q/1"));
 
-        var claimed = await Create().OpenClaimAsync(_issuer.Issue("q", new BlobRef("q/1", 12, "application/json")));
+        var claimed = await Create().OpenClaimAsync(_issuer.Issue("q", new BlobRef("q/1", 12, IsText: true), "application/json"));
 
         Assert.Equal(ClaimStatus.NotFound, claimed.Status);
     }
@@ -227,24 +271,8 @@ public class PayloadStoreTests
 
     private static MemoryStream Bytes(int n) => new(new byte[n]);
 
-    [Fact]
-    public async Task StoreStream_SmallJson_IsInline()
-    {
-        var stored = await Create().StoreStreamAsync("q", Body("{\"n\":1}"), "application/json; charset=utf-8", null);
-
-        Assert.Equal("{\"n\":1}", stored.ItemJson);
-        Assert.Null(stored.Blob);
-        Assert.Empty(_calls);
-    }
-
-    [Fact]
-    public async Task StoreStream_InvalidJson_IsRejected()
-    {
-        await Assert.ThrowsAsync<InvalidPayloadException>(() => Create().StoreStreamAsync("q", Body("{nope"), "application/json", null));
-    }
-
-    [Fact]
-    public async Task StoreStream_JsonOverTheInlineLimit_IsUploadedWhole()
+    /// <summary>Records what an upload received, and returns its key.</summary>
+    private Func<byte[]?> CaptureUpload()
     {
         byte[]? uploaded = null;
         _store.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -255,34 +283,79 @@ public class PayloadStoreTests
                 uploaded = copy.ToArray();
                 return $"{p}/{o}";
             });
+        return () => uploaded;
+    }
+
+    [Fact]
+    public async Task StoreStream_SmallJson_IsInlineAsBase64()
+    {
+        var stored = await Create().StoreStreamAsync("q", Body("{\"n\":1}"), "application/json; charset=utf-8", null, null);
+
+        Assert.Equal(Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"n\":1}")), stored.PayloadBase64);
+        Assert.Equal("application/json; charset=utf-8", stored.ContentType);
+        Assert.Null(stored.Blob);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task StoreStream_AnyContentType_WithinTheLimit_IsInline_AndNeverParsed()
+    {
+        var stored = await Create().StoreStreamAsync("q", Body("{nope"), "application/json", null, null);
+
+        Assert.Equal(Convert.ToBase64String(Encoding.UTF8.GetBytes("{nope")), stored.PayloadBase64);
+        Assert.Null(stored.ContentType); // application/json is stored as the default
+    }
+
+    [Fact]
+    public async Task StoreStream_SmallBinary_IsInlineWithItsContentType()
+    {
+        var stored = await Create().StoreStreamAsync("q", Bytes(4), "image/png", null, null);
+
+        Assert.Equal("AAAAAA==", stored.PayloadBase64);
+        Assert.Equal("image/png", stored.ContentType);
+        Assert.Null(stored.Blob);
+    }
+
+    [Fact]
+    public async Task StoreStream_AtTheRawLimit_IsInline_AndOneByteMoreIsUploaded()
+    {
+        // Limit 100 stored characters: 75 bytes is 100 base64 characters, 76 is 104.
+        var uploaded = CaptureUpload();
+
+        Assert.Null((await Create().StoreStreamAsync("q", Bytes(75), "image/png", null, null)).Blob);
+        var over = await Create().StoreStreamAsync("q", Bytes(76), "image/png", null, null);
+
+        Assert.Null(over.PayloadBase64);
+        Assert.Equal(new BlobRef(over.Blob!.Key, 76, IsText: false), over.Blob);
+        Assert.Equal(76, uploaded()!.Length);
+    }
+
+    [Fact]
+    public async Task StoreStream_OverTheLimit_IsUploadedWhole_AfterSchedulingDeletion()
+    {
+        var uploaded = CaptureUpload();
         var json = $"\"{new string('a', 3000)}\"";
 
-        var stored = await Create().StoreStreamAsync("q", Body(json), "application/json", 1_000_100);
+        var stored = await Create().StoreStreamAsync("q", Body(json), "application/json", null, 1_000_100);
 
-        Assert.Equal(string.Empty, stored.ItemJson);
+        Assert.Null(stored.PayloadBase64);
+        Assert.Null(stored.ContentType);
         Assert.Equal(json.Length, stored.Blob!.Size);
-        Assert.Equal("application/json", stored.Blob.ContentType);
-        Assert.Equal(json, Encoding.UTF8.GetString(uploaded!));
+        Assert.False(stored.Blob.IsText); // the server can't know a stream is text
+        Assert.Equal(json, Encoding.UTF8.GetString(uploaded()!));
         Assert.StartsWith("schedule ", _calls[0]);
     }
 
     [Fact]
-    public async Task StoreStream_SmallBinary_IsUploadedWithItsContentType()
+    public async Task StoreStream_AContentLengthOverTheLimit_DecidesWithoutReadingAhead()
     {
-        byte[]? uploaded = null;
-        _store.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), "image/png", It.IsAny<CancellationToken>()))
-            .Returns(async (string p, string o, Stream content, string? _, CancellationToken _) =>
-            {
-                using var copy = new MemoryStream();
-                await content.CopyToAsync(copy);
-                uploaded = copy.ToArray();
-                return $"{p}/{o}";
-            });
+        var uploaded = CaptureUpload();
 
-        var stored = await Create().StoreStreamAsync("q", Bytes(4), "image/png", null);
+        // The body is small, but the declared length says it won't fit, so it goes straight to the store.
+        var stored = await Create().StoreStreamAsync("q", Bytes(10), "image/png", contentLength: 1000, null);
 
-        Assert.Equal(new BlobRef(stored.Blob!.Key, 4, "image/png"), stored.Blob);
-        Assert.Equal(4, uploaded!.Length);
+        Assert.NotNull(stored.Blob);
+        Assert.Equal(10, uploaded()!.Length);
     }
 
     [Fact]
@@ -295,7 +368,7 @@ public class PayloadStoreTests
                 return $"{p}/{o}";
             });
 
-        await Assert.ThrowsAsync<ObjectTooLargeException>(() => Create().StoreStreamAsync("q", Bytes((int)ObjectCap + 1), "application/octet-stream", null));
+        await Assert.ThrowsAsync<ObjectTooLargeException>(() => Create().StoreStreamAsync("q", Bytes((int)ObjectCap + 1), "application/octet-stream", null, null));
 
         _store.Verify(s => s.DeleteAsync(It.Is<string>(k => k.StartsWith("q/")), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -310,7 +383,7 @@ public class PayloadStoreTests
                 return $"{p}/{o}";
             });
 
-        var stored = await Create().StoreStreamAsync("q", Bytes((int)ObjectCap), "application/octet-stream", null);
+        var stored = await Create().StoreStreamAsync("q", Bytes((int)ObjectCap), "application/octet-stream", null, null);
 
         Assert.Equal(ObjectCap, stored.Blob!.Size);
     }
@@ -327,20 +400,20 @@ public class PayloadStoreTests
                 return $"{p}/{o}";
             });
 
-        var stored = await Create().StoreSharedStreamAsync("topic:t", Bytes(4), "application/pdf", null);
+        var stored = await Create().StoreSharedStreamAsync("topic:t", Bytes(200), "application/pdf", null, null);
 
         Assert.Equal("topic_t", prefix);
         Assert.StartsWith("topic_t/", stored.Blob!.Key);
         Assert.True(stored.Blob.Shared);
-        Assert.Equal(4, stored.Blob.Size);
+        Assert.Equal(200, stored.Blob.Size);
     }
 
     [Fact]
     public async Task StoreSharedStream_SmallJson_IsInline()
     {
-        var stored = await Create().StoreSharedStreamAsync("topic:t", Body("{\"n\":1}"), "application/json", null);
+        var stored = await Create().StoreSharedStreamAsync("topic:t", Body("{\"n\":1}"), "application/json", null, null);
 
-        Assert.Equal("{\"n\":1}", stored.ItemJson);
+        Assert.Equal(Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"n\":1}")), stored.PayloadBase64);
         Assert.Null(stored.Blob);
     }
 
@@ -350,7 +423,7 @@ public class PayloadStoreTests
         // Under the limit as sent, over it once its quotes are escaped inside the actor's state.
         var json = "[" + string.Join(",", Enumerable.Repeat("\"a\"", 24)) + "]"; // 97 bytes
 
-        Assert.NotNull((await Create().OffloadAsync("q", [new EnqueueItem { ItemJson = json }]))[0].Blob);
-        Assert.NotNull((await Create().StoreStreamAsync("q", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), "application/json", null)).Blob);
+        Assert.NotNull((await Create().OffloadAsync("q", [new EnqueueItem { Payload = json }]))[0].Blob);
+        Assert.NotNull((await Create().StoreStreamAsync("q", new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), "application/json", null, null)).Blob);
     }
 }

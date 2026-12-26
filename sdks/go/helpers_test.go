@@ -106,3 +106,12 @@ func requireCode(t *testing.T, err error, code Code) *Error {
 }
 
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
+
+// jsonText is v marshalled to JSON, for an item's Text.
+func jsonText(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}

@@ -59,10 +59,13 @@ public partial class QueueController
             {
                 return BadRequest(new ApiErrorResponse(propertiesError));
             }
+            if (Request.ContentType is { Length: > TypedPayloadValidator.MaxContentTypeLength })
+            {
+                return BadRequest(new ApiErrorResponse($"Content-Type must be at most {TypedPayloadValidator.MaxContentTypeLength} characters", ErrorCode: "VALIDATION_ERROR"));
+            }
 
             var item = _expiryStamper.Stamp(new EnqueueItem
             {
-                ItemJson = string.Empty,
                 Priority = priority,
                 IdempotencyKey = idempotency_key,
                 ApplicationProperties = properties
@@ -71,18 +74,14 @@ public partial class QueueController
             StoredPayload stored;
             try
             {
-                stored = await _payloads.StoreStreamAsync(queueId, Request.Body, Request.ContentType, item.ExpiryAt, cancellationToken);
-            }
-            catch (InvalidPayloadException ex)
-            {
-                return BadRequest(new ApiErrorResponse(ex.Message));
+                stored = await _payloads.StoreStreamAsync(queueId, Request.Body, Request.ContentType, Request.ContentLength, item.ExpiryAt, cancellationToken);
             }
             catch (Exception ex) when (ex is not ObjectTooLargeException and not ObjectStoreFullException)
             {
                 throw new ActorCallException(DeliveryOutcome.NotDelivered, ex);
             }
 
-            List<EnqueueItem> items = [item with { ItemJson = stored.ItemJson, Blob = stored.Blob }];
+            List<EnqueueItem> items = [item with { PayloadBase64 = stored.PayloadBase64, ContentType = stored.ContentType, Blob = stored.Blob }];
             if (_expiryStamper.IsFuture(deliver_at))
             {
                 return await ScheduleItemsAsync(queueId, session_id, items, [deliver_at]);
@@ -140,8 +139,7 @@ public partial class QueueController
         try
         {
             var actorId = new ActorId(queueId);
-            string itemJson;
-            BlobRef? blob;
+            ITypedPayload delivered;
             if (require_ack)
             {
                 var (refusal, result) = await CallDequeueLockedAsync(actorId, ttl_seconds, 1, allow_competing_consumers, lease_id);
@@ -150,7 +148,7 @@ public partial class QueueController
                     return refusal;
                 }
                 var item = result.Items[0];
-                (itemJson, blob) = (item.ItemJson, item.Blob);
+                delivered = item;
                 SetItemHeaders(item.Priority, item.ExpiryAt, item.ApplicationProperties);
                 Response.Headers["lock-id"] = item.LockId;
                 Response.Headers["lock-expires-at"] = item.LockExpiresAt.ToString(CultureInfo.InvariantCulture);
@@ -164,17 +162,18 @@ public partial class QueueController
                     return refusal;
                 }
                 var item = result.Items[0];
-                (itemJson, blob) = (item.ItemJson, item.Blob);
+                delivered = item;
                 SetItemHeaders(item.Priority, item.ExpiryAt, item.ApplicationProperties);
             }
 
-            if (blob == null)
+            // The raw bytes, whatever the form: inline text as UTF-8, inline base64 decoded, or the blob.
+            if (delivered.Blob is not { } blob)
             {
-                return Content(itemJson, "application/json");
+                return File(delivered.Bytes(), delivered.MediaType());
             }
             var stream = await _payloads.OpenAsync(blob, cancellationToken);
             Response.ContentLength = blob.Size;
-            return File(stream, blob.ContentType ?? "application/octet-stream");
+            return File(stream, delivered.MediaType());
         }
         catch (ActorCallException ex)
         {

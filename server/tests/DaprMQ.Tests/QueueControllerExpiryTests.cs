@@ -51,7 +51,7 @@ public class QueueControllerExpiryTests
             new MessageExpiryStamper(expiryConfig ?? new ExpiryConfig(), new FakeTimeProvider(Now)), Mock.Of<IScheduleActorInvoker>(), PassThroughPayloadStore.Instance);
 
     private static ApiEnqueueRequest Request(int? expiryTtlSeconds) =>
-        new([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }), ExpiryTtlSeconds: expiryTtlSeconds)]);
+        new([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }).GetRawText(), ExpiryTtlSeconds: expiryTtlSeconds)]);
 
     [Theory]
     [InlineData(599)]
@@ -113,7 +113,7 @@ public class QueueControllerExpiryTests
             .ReturnsAsync(new DequeueResponse { ExpiredMore = true })
             .ReturnsAsync(new DequeueResponse
             {
-                Items = [new DequeueItem { ItemJson = "{\"id\":1}", Priority = 1, ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600 }]
+                Items = [new DequeueItem { Payload = "{\"id\":1}", Priority = 1, ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600 }]
             });
 
         var result = await CreateController().Dequeue("q");
@@ -151,7 +151,7 @@ public class QueueControllerExpiryTests
                 [
                     new DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":1}", Priority = 1, LockId = "lock", LockExpiresAt = 1_800_000_030,
+                        Payload = "{\"id\":1}", Priority = 1, LockId = "lock", LockExpiresAt = 1_800_000_030,
                         ExpiryAt = 1_800_003_600, ExpiryTtlSeconds = 3600, OriginalExpiryTtlSeconds = 60
                     }
                 ]

@@ -46,8 +46,8 @@ public class HttpSinkActorBlobOffloadTests
         var mockHttpClientFactory = new Mock<IHttpClientFactory>();
         var mockTimerManager = new Mock<ActorTimerManager>();
         var payloads = new Mock<IPayloadStore>();
-        payloads.Setup(p => p.DeliverAsync("test-queue", string.Empty, It.Is<BlobRef>(b => b.Key == "test-queue/obj-123"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DeliveredPayload("{\"big\":true}"));
+        payloads.Setup(p => p.DeliverAsync("test-queue", It.Is<ITypedPayload>(i => i.Blob!.Key == "test-queue/obj-123"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DeliveredPayload("{\"big\":true}", null, "application/json"));
 
         mockQueueInvoker.Setup(m => m.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(
                 It.IsAny<ActorId>(), "DequeueLocked", It.IsAny<DequeueLockedRequest>()))
@@ -57,8 +57,8 @@ public class HttpSinkActorBlobOffloadTests
                 {
                     new()
                     {
-                        ItemJson = string.Empty,
-                        Blob = new BlobRef("test-queue/obj-123", 12, "application/json"),
+                        Payload = string.Empty,
+                        Blob = new BlobRef("test-queue/obj-123", 12, IsText: true),
                         LockId = "lock-1",
                         Priority = 1,
                         LockExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds(),
@@ -93,7 +93,8 @@ public class HttpSinkActorBlobOffloadTests
 
         Assert.NotNull(capturedBody);
         using var document = JsonDocument.Parse(capturedBody!);
-        var deliveredItem = document.RootElement[0].GetProperty("item");
+        var deliveredItem = JsonDocument.Parse(document.RootElement[0].GetProperty("payload").GetString()!).RootElement;
+        Assert.Equal("application/json", document.RootElement[0].GetProperty("contentType").GetString());
 
         Assert.True(deliveredItem.GetProperty("big").GetBoolean());
 
@@ -121,8 +122,8 @@ public class HttpSinkActorBlobOffloadTests
         var mockHttpClientFactory = new Mock<IHttpClientFactory>();
         var mockTimerManager = new Mock<ActorTimerManager>();
         var payloads = new Mock<IPayloadStore>();
-        payloads.Setup(p => p.DeliverAsync("test-queue", string.Empty, It.Is<BlobRef>(b => b.Key == "test-queue/obj-123"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DeliveredPayload(null, "claim-token-123", 5_000_000, "application/json"));
+        payloads.Setup(p => p.DeliverAsync("test-queue", It.Is<ITypedPayload>(i => i.Blob!.Key == "test-queue/obj-123"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DeliveredPayload(null, null, "application/json", "claim-token-123", 5_000_000, PayloadIsText: true));
 
         mockQueueInvoker.Setup(m => m.InvokeMethodAsync<DequeueLockedRequest, DequeueLockedResponse>(
                 It.IsAny<ActorId>(), "DequeueLocked", It.IsAny<DequeueLockedRequest>()))
@@ -132,8 +133,8 @@ public class HttpSinkActorBlobOffloadTests
                 {
                     new()
                     {
-                        ItemJson = string.Empty,
-                        Blob = new BlobRef("test-queue/obj-123", 12, "application/json"),
+                        Payload = string.Empty,
+                        Blob = new BlobRef("test-queue/obj-123", 12, IsText: true),
                         LockId = "lock-1",
                         Priority = 1,
                         LockExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds(),
@@ -172,6 +173,7 @@ public class HttpSinkActorBlobOffloadTests
 
         Assert.False(delivered.TryGetProperty("item", out var item) && item.ValueKind != JsonValueKind.Null);
         Assert.Equal("claim-token-123", delivered.GetProperty("objectClaimToken").GetString());
+        Assert.True(delivered.GetProperty("payloadIsText").GetBoolean());
         Assert.Equal(5_000_000, delivered.GetProperty("payloadSize").GetInt64());
         Assert.Equal("application/json", delivered.GetProperty("contentType").GetString());
 
@@ -207,7 +209,7 @@ public class HttpSinkActorBlobOffloadTests
                 {
                     new()
                     {
-                        ItemJson = "{\"task\":\"send_email\"}",
+                        Payload = "{\"task\":\"send_email\"}",
                         LockId = "lock-2",
                         Priority = 1,
                         LockExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds()
@@ -242,7 +244,8 @@ public class HttpSinkActorBlobOffloadTests
 
         Assert.NotNull(capturedBody);
         using var document = JsonDocument.Parse(capturedBody!);
-        var deliveredItem = document.RootElement[0].GetProperty("item");
+        var deliveredItem = JsonDocument.Parse(document.RootElement[0].GetProperty("payload").GetString()!).RootElement;
+        Assert.Equal("application/json", document.RootElement[0].GetProperty("contentType").GetString());
         Assert.Equal("send_email", deliveredItem.GetProperty("task").GetString());
     }
 
@@ -271,7 +274,7 @@ public class HttpSinkActorBlobOffloadTests
                 {
                     new()
                     {
-                        ItemJson = "{\"task\":\"send_email\"}",
+                        Payload = "{\"task\":\"send_email\"}",
                         LockId = "lock-2",
                         ApplicationProperties = new Dictionary<string, string> { ["tenant"] = "acme" },
                         Priority = 1,

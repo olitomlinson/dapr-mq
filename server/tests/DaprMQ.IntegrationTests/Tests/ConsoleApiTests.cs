@@ -28,7 +28,7 @@ public class ConsoleApiTests(OperatorTestFixture fixture)
 
     private async Task EnqueueAsync(string queueId, int count)
     {
-        var items = Enumerable.Range(0, count).Select(i => new { item = new { n = i } });
+        var items = Enumerable.Range(0, count).Select(i => new { payload = JsonSerializer.Serialize(new { n = i }) });
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new { items });
         response.EnsureSuccessStatusCode();
     }

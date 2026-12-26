@@ -68,7 +68,7 @@ public class QueueControllerLargeObjectTests
             .Returns(Task.CompletedTask);
 
         var controller = CreateController(mockInvoker, mockObjectStore, mockBlobReaperActorInvoker: mockBlobReaperActorInvoker);
-        var token = _tokenIssuer.Issue("q", new BlobRef("blob-ref-3", 3, "application/pdf"));
+        var token = _tokenIssuer.Issue("q", new BlobRef("blob-ref-3", 3, IsText: false), "application/pdf");
 
         var result = await controller.GetObject(token, CancellationToken.None);
 
@@ -103,7 +103,7 @@ public class QueueControllerLargeObjectTests
             SigningKey = SigningKey,
             TokenTtl = TimeSpan.FromSeconds(-1)
         });
-        var expiredToken = expiredTokenIssuer.Issue("q", new BlobRef("blob-ref-4", 3, "application/pdf"));
+        var expiredToken = expiredTokenIssuer.Issue("q", new BlobRef("blob-ref-4", 3, IsText: false), "application/pdf");
 
         var result = await controller.GetObject(expiredToken, CancellationToken.None);
 
@@ -134,7 +134,7 @@ public class QueueControllerLargeObjectTests
             .ThrowsAsync(new ObjectNotFoundException("blob-ref-gone"));
         var mockBlobReaperActorInvoker = new Mock<IBlobReaperActorInvoker>();
         var controller = CreateController(new Mock<IQueueActorInvoker>(), mockObjectStore, mockBlobReaperActorInvoker: mockBlobReaperActorInvoker);
-        var token = _tokenIssuer.Issue("q", new BlobRef("blob-ref-gone", 3, "application/pdf"));
+        var token = _tokenIssuer.Issue("q", new BlobRef("blob-ref-gone", 3, IsText: false), "application/pdf");
 
         var result = await controller.GetObject(token, CancellationToken.None);
 

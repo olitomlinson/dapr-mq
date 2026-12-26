@@ -31,7 +31,7 @@ public class TopicControllerTests
                 It.IsAny<ActorId>(), DaprMQ.ApiServer.Constants.ActorMethodNames.Schedule, It.IsAny<ScheduleRequest>(), It.IsAny<CancellationToken>()))
             .Callback<ActorId, string, ScheduleRequest, CancellationToken>((id, _, req, _) => (actor, scheduled) = (id, req))
             .ReturnsAsync(new ScheduleResponse { Success = true, ScheduleIds = ["s1"] });
-        var request = new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { a = 1 }), ExpiryTtlSeconds: 3600, DeliverAt: Now.AddHours(1))]);
+        var request = new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { a = 1 }).GetRawText(), ExpiryTtlSeconds: 3600, DeliverAt: Now.AddHours(1))]);
 
         var result = await CreateController(invoker.Object, schedule: schedule.Object).Publish("topic-a", request);
 
@@ -72,7 +72,7 @@ public class TopicControllerTests
 
     private static ApiPublishRequest PublishRequestWithExpiry(int? expiryTtlSeconds) => new(new List<ApiEnqueueItem>
     {
-        new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { hello = "world" }), ExpiryTtlSeconds: expiryTtlSeconds)
+        new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { hello = "world" }).GetRawText(), ExpiryTtlSeconds: expiryTtlSeconds)
     });
 
     private static (Mock<ITopicActorInvoker> Invoker, Func<PublishRequest?> Captured) CapturingInvoker()
@@ -124,7 +124,7 @@ public class TopicControllerTests
 
     private static ApiPublishRequest SinglePublishRequest() => new(new List<ApiEnqueueItem>
     {
-        new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { hello = "world" }))
+        new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { hello = "world" }).GetRawText())
     });
 
     [Fact]
@@ -157,7 +157,7 @@ public class TopicControllerTests
         var controller = CreateController(mockInvoker.Object);
         var request = new ApiPublishRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { hello = "world" }), IdempotencyKey: "topic-key-1")
+            new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { hello = "world" }).GetRawText(), IdempotencyKey: "topic-key-1")
         });
 
         await controller.Publish("topic-a", request);
@@ -439,7 +439,7 @@ public class TopicControllerTests
     {
         var (invoker, captured) = CapturingInvoker();
         var props = new Dictionary<string, string> { ["tenant"] = "acme" };
-        var request = new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { a = 1 }), ApplicationProperties: props)]);
+        var request = new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { a = 1 }).GetRawText(), ApplicationProperties: props)]);
 
         await CreateController(invoker.Object).Publish("topic-a", request);
 
@@ -450,7 +450,7 @@ public class TopicControllerTests
     public async Task Publish_InvalidApplicationProperties_Returns400()
     {
         var (invoker, captured) = CapturingInvoker();
-        var request = new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { a = 1 }),
+        var request = new ApiPublishRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { a = 1 }).GetRawText(),
             ApplicationProperties: new Dictionary<string, string> { [""] = "v" })]);
 
         var result = await CreateController(invoker.Object).Publish("topic-a", request);

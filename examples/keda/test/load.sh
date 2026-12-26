@@ -112,7 +112,7 @@ publisher() {
     local id="$1" ok=0 bad=0 err="" from to n items status
     for ((from = 1; from <= MESSAGES; from += STEP)); do
         to=$((from + STEP - 1 < MESSAGES ? from + STEP - 1 : MESSAGES)); items=""
-        for ((n = from; n <= to; n++)); do items+="${items:+,}{\"item\":{\"publisher\":${id},\"n\":${n}}}"; done
+        for ((n = from; n <= to; n++)); do items+="${items:+,}{\"payload\":\"{\\\"publisher\\\":${id},\\\"n\\\":${n}}\"}"; done
         status="$(curl -s -o /dev/null -w '%{http_code}' -m 30 -X POST "http://127.0.0.1:${PF_PORT}/queue/${QUEUE}/enqueue" \
             -H 'Content-Type: application/json' -d "{\"items\":[${items}]}" || true)"
         if [[ "$status" == "200" ]]; then ok=$((ok + to - from + 1)); else bad=$((bad + to - from + 1)); err="${err:-HTTP ${status}}"; fi

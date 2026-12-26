@@ -18,7 +18,7 @@ public class RetryAndReadinessTests(DaprTestFixture fixture) : IntegrationTestBa
 
         await client.WaitForReadyAsync(ct: cts.Token);
 
-        var result = await client.EnqueueAsync(NewQueueId(), [new EnqueueItemDto(new { seq = 1 })]);
+        var result = await client.EnqueueAsync(NewQueueId(), [EnqueueItemDto.Json(new { seq = 1 })]);
         Assert.Equal(1, result.ItemsEnqueued);
     }
 
@@ -28,7 +28,7 @@ public class RetryAndReadinessTests(DaprTestFixture fixture) : IntegrationTestBa
         var client = new DaprMQClient(Fixture.ApiClient, SharedGrpcChannel.For(Fixture.GrpcUrl),
             new DaprMQRetryOptions { AutoIdempotencyKeys = true });
         var queueId = NewQueueId();
-        EnqueueItemDto[] items = [new(new { seq = 1 }, IdempotencyKey: $"mine-{Guid.NewGuid():N}"), new(new { seq = 2 })];
+        EnqueueItemDto[] items = [EnqueueItemDto.Json(new { seq = 1 }, IdempotencyKey: $"mine-{Guid.NewGuid():N}"), EnqueueItemDto.Json(new { seq = 2 })];
 
         await client.EnqueueAsync(queueId, items);
         var second = await client.EnqueueAsync(queueId, items);
@@ -59,7 +59,7 @@ public class SplitStackRetryTests(SplitTopologyFixture fixture)
         await fixture.Environment.StopWorkersAsync();
         try
         {
-            var enqueue = client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq = 1 })]);
+            var enqueue = client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq = 1 })]);
             await Task.Delay(TimeSpan.FromSeconds(3));
             await fixture.Environment.StartWorkersAsync();
 
@@ -85,7 +85,7 @@ public class SplitStackRetryTests(SplitTopologyFixture fixture)
             var sw = Stopwatch.StartNew();
 
             var ex = await Assert.ThrowsAsync<DaprMQUnavailableException>(() =>
-                client.EnqueueAsync($"r03-{Guid.NewGuid():N}", [new EnqueueItemDto(new { seq = 1 })]));
+                client.EnqueueAsync($"r03-{Guid.NewGuid():N}", [EnqueueItemDto.Json(new { seq = 1 })]));
 
             Assert.True(sw.Elapsed < TimeSpan.FromSeconds(8), $"elapsed {sw.Elapsed}");
             Assert.Equal("Enqueue", ex.Operation);

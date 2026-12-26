@@ -28,10 +28,17 @@ export interface SessionAssignedMessage {
 }
 
 /** Proto3 optional fields: absent, not 0, when unset. */
-/** Set instead of itemJson when the payload came as a claim token; empty (and 0) otherwise. */
+/**
+ * The payload: `body` names the oneof field set, "payload" (text) or "payloadRaw"; unset for a
+ * claim token, which sets objectClaimToken and payloadSize instead.
+ */
 export interface PayloadTokenFields {
+  body?: "payload" | "payloadRaw";
+  payload?: string;
+  payloadRaw?: Uint8Array;
   objectClaimToken: string;
   payloadSize: number;
+  payloadIsText?: boolean;
   contentType: string;
 }
 
@@ -45,7 +52,6 @@ export interface ExpiryFields {
 
 export interface SessionDeliveredMessage extends ExpiryFields, PayloadTokenFields {
   lockId: string;
-  itemJson: string;
   priority: number;
   lockExpiresAt: number;
 }
@@ -88,7 +94,6 @@ export interface ConsumeRequestMessage {
 
 export interface ConsumeDeliveredMessage extends ExpiryFields, PayloadTokenFields {
   lockId: string;
-  itemJson: string;
   priority: number;
   lockExpiresAt: number;
   deliveryCount: number;

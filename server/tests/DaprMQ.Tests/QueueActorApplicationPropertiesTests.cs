@@ -63,7 +63,7 @@ public class QueueActorApplicationPropertiesTests
     }
 
     private static EnqueueItem Item(IReadOnlyDictionary<string, string>? props = null, string json = "{}") =>
-        new() { ItemJson = json, Priority = 1, ApplicationProperties = props };
+        new() { Payload = json, Priority = 1, ApplicationProperties = props };
 
     private static async Task EnqueueAsync(QueueActor actor, params EnqueueItem[] items) =>
         Assert.True((await actor.Enqueue(new EnqueueRequest { Items = items.ToList() })).Success);

@@ -27,7 +27,7 @@ describe.skipIf(!dockerAvailable())("Scheduled delivery (integration)", () => {
   it("SD-01: a scheduled item is delivered only after it is due", async () => {
     const queueId = newQueueId();
 
-    const result = await client.enqueue(queueId, [{ item: { seq: 1 }, deliverAt: new Date(Date.now() + 3000) }]);
+    const result = await client.enqueue(queueId, [{ text: JSON.stringify({ seq: 1 }), deliverAt: new Date(Date.now() + 3000) }]);
 
     expect(result.scheduleIds).toHaveLength(1);
     expect(await client.dequeueLocked(queueId)).toBeNull();
@@ -43,7 +43,7 @@ describe.skipIf(!dockerAvailable())("Scheduled delivery (integration)", () => {
 
   it("SD-02: a cancelled item is never delivered, and a second cancel is ScheduleNotFound", async () => {
     const queueId = newQueueId();
-    const result = await client.enqueue(queueId, [{ item: { seq: 1 }, deliverAt: new Date(Date.now() + 2000) }]);
+    const result = await client.enqueue(queueId, [{ text: JSON.stringify({ seq: 1 }), deliverAt: new Date(Date.now() + 2000) }]);
     const [scheduleId] = result.scheduleIds!;
 
     await client.cancelScheduled(queueId, scheduleId);

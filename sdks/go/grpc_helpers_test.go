@@ -109,7 +109,7 @@ func assigned(sessionID string) *pb.ConsumeSessionResponse {
 
 func delivered(lockID, itemJSON string) *pb.ConsumeSessionResponse {
 	return &pb.ConsumeSessionResponse{Payload: &pb.ConsumeSessionResponse_Delivered{
-		Delivered: &pb.SessionDelivered{LockId: lockID, ItemJson: itemJSON, Priority: 1, LockExpiresAt: 1700000030},
+		Delivered: &pb.SessionDelivered{LockId: lockID, Body: &pb.SessionDelivered_Payload{Payload: itemJSON}, Priority: 1, LockExpiresAt: 1700000030},
 	}}
 }
 

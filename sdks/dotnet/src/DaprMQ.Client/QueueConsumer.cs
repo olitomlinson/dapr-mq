@@ -68,22 +68,24 @@ public enum QueueHandlerFailureAction
 /// message's expiry; OriginalExpiryTtlSeconds is set only on messages from a dead-letter queue.
 /// </summary>
 public record QueueMessageContext(
-    string QueueId, string LockId, JsonElement Item, int Priority, int DeliveryCount,
-    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null)
+    string QueueId, string LockId, string? Text, byte[]? Bytes, int Priority, int DeliveryCount,
+    double? ExpiryAt = null, int? ExpiryTtlSeconds = null, int? OriginalExpiryTtlSeconds = null) : IDeliveredPayload
 {
     /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
     public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
 
-    /// <summary>Set, with PayloadSize and ContentType, when the payload is over the inline delivery cap: Item is then empty.</summary>
+    /// <summary>Set, with PayloadSize, when the payload is over the inline delivery cap: Text and Bytes are then null.</summary>
     public string? ObjectClaimToken { get; init; }
     public long? PayloadSize { get; init; }
+    /// <summary>With ObjectClaimToken: whether the payload was sent as text rather than bytes, so the fetched bytes can be handed on in their form.</summary>
+    public bool? PayloadIsText { get; init; }
     public string? ContentType { get; init; }
 
     internal Func<CancellationToken, Task<PayloadStream>>? Opener { get; init; }
 
-    /// <summary>The payload as a stream: fetched by its claim token, or the inline Item. Dispose it.</summary>
+    /// <summary>The payload as a stream with its content type: fetched by its claim token, or the inline payload. Dispose it.</summary>
     public Task<PayloadStream> OpenPayloadAsync(CancellationToken ct = default) =>
-        Opener?.Invoke(ct) ?? Task.FromResult(PayloadStream.FromJson(Item));
+        Opener?.Invoke(ct) ?? Task.FromResult(this.OpenInline());
 }
 
 /// <summary>
@@ -291,12 +293,13 @@ public sealed class QueueConsumer : IAsyncDisposable
             await delivery.StartedAsync(ct);
             try
             {
-                await _handler(new QueueMessageContext(_queueId, delivery.LockId, delivery.Item, delivery.Priority, delivery.DeliveryCount,
+                await _handler(new QueueMessageContext(_queueId, delivery.LockId, delivery.Text, delivery.Bytes, delivery.Priority, delivery.DeliveryCount,
                     delivery.ExpiryAt, delivery.ExpiryTtlSeconds, delivery.OriginalExpiryTtlSeconds)
                 {
                     ApplicationProperties = delivery.ApplicationProperties,
                     ObjectClaimToken = delivery.ObjectClaimToken,
                     PayloadSize = delivery.PayloadSize,
+                    PayloadIsText = delivery.PayloadIsText,
                     ContentType = delivery.ContentType,
                     Opener = delivery.OpenPayloadAsync
                 }, ct);

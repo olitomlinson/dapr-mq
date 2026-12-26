@@ -113,7 +113,7 @@ func TestQueueConsumerAcksOnSuccessAndPassesTheDelivery(t *testing.T) {
 		t.Fatalf("want an ack of L1, got %+v", ack)
 	}
 	msg := <-got
-	if msg.QueueID != "q" || msg.LockID != "L1" || string(msg.Item) != `{"n":1}` || msg.Priority != 1 || msg.DeliveryCount != 3 {
+	if msg.QueueID != "q" || msg.LockID != "L1" || msg.Text != `{"n":1}` || msg.Priority != 1 || msg.DeliveryCount != 3 {
 		t.Fatalf("msg = %+v", msg)
 	}
 }

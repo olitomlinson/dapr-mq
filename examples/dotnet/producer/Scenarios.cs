@@ -44,9 +44,9 @@ public static class Scenarios
 
         var items = new[]
         {
-            new EnqueueItemDto(new { n = 1, message = "hello from producer" }),
-            new EnqueueItemDto(new { n = 2, message = "hello from producer" }),
-            new EnqueueItemDto(new { n = 3, message = "hello from producer" }),
+            EnqueueItemDto.Json(new { n = 1, message = "hello from producer" }),
+            EnqueueItemDto.Json(new { n = 2, message = "hello from producer" }),
+            EnqueueItemDto.Json(new { n = 3, message = "hello from producer" }),
         };
 
         await client.EnqueueAsync(queueId, items);
@@ -71,7 +71,7 @@ public static class Scenarios
             ("deadletter", 2),
             ("expire", 3),
         };
-        var items = payloads.Select(p => new EnqueueItemDto(new { outcome = p.Outcome, n = p.N })).ToArray();
+        var items = payloads.Select(p => EnqueueItemDto.Json(new { outcome = p.Outcome, n = p.N })).ToArray();
 
         await client.EnqueueAsync(queueId, items);
 
@@ -93,9 +93,9 @@ public static class Scenarios
         // then fast-lane (priority=0) items, to demonstrate priority ordering on dequeue.
         var normal = new[]
         {
-            new EnqueueItemDto(new { priority = 1, n = 1 }, Priority: 1),
-            new EnqueueItemDto(new { priority = 1, n = 2 }, Priority: 1),
-            new EnqueueItemDto(new { priority = 1, n = 3 }, Priority: 1),
+            EnqueueItemDto.Json(new { priority = 1, n = 1 }, Priority: 1),
+            EnqueueItemDto.Json(new { priority = 1, n = 2 }, Priority: 1),
+            EnqueueItemDto.Json(new { priority = 1, n = 3 }, Priority: 1),
         };
         await client.EnqueueAsync(queueId, normal);
         for (var i = 0; i < normal.Length; i++)
@@ -105,9 +105,9 @@ public static class Scenarios
 
         var fast = new[]
         {
-            new EnqueueItemDto(new { priority = 0, n = 4 }, Priority: 0),
-            new EnqueueItemDto(new { priority = 0, n = 5 }, Priority: 0),
-            new EnqueueItemDto(new { priority = 0, n = 6 }, Priority: 0),
+            EnqueueItemDto.Json(new { priority = 0, n = 4 }, Priority: 0),
+            EnqueueItemDto.Json(new { priority = 0, n = 5 }, Priority: 0),
+            EnqueueItemDto.Json(new { priority = 0, n = 6 }, Priority: 0),
         };
         await client.EnqueueAsync(queueId, fast);
         for (var i = 0; i < fast.Length; i++)
@@ -126,10 +126,10 @@ public static class Scenarios
 
         var items = new[]
         {
-            new EnqueueItemDto(new { sessionId = "session-a", seq = 1 }, SessionId: "session-a"),
-            new EnqueueItemDto(new { sessionId = "session-a", seq = 2 }, SessionId: "session-a"),
-            new EnqueueItemDto(new { sessionId = "session-b", seq = 1 }, SessionId: "session-b"),
-            new EnqueueItemDto(new { sessionId = "session-b", seq = 2 }, SessionId: "session-b"),
+            EnqueueItemDto.Json(new { sessionId = "session-a", seq = 1 }, SessionId: "session-a"),
+            EnqueueItemDto.Json(new { sessionId = "session-a", seq = 2 }, SessionId: "session-a"),
+            EnqueueItemDto.Json(new { sessionId = "session-b", seq = 1 }, SessionId: "session-b"),
+            EnqueueItemDto.Json(new { sessionId = "session-b", seq = 2 }, SessionId: "session-b"),
         };
 
         await client.EnqueueAsync(queueId, items);
@@ -155,16 +155,16 @@ public static class Scenarios
         var steps = new List<StepDto>();
         var key = $"idempotency-demo-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
 
-        var first = await client.EnqueueAsync(queueId, new[] { new EnqueueItemDto(new { n = 1 }, IdempotencyKey: key) });
+        var first = await client.EnqueueAsync(queueId, new[] { EnqueueItemDto.Json(new { n = 1 }, IdempotencyKey: key) });
         Step(steps, log, "enqueue",
             $"Enqueued item n=1 with idempotencyKey={key} (itemsEnqueued={first.ItemsEnqueued}, itemsDeduplicated={first.ItemsDeduplicated})");
 
-        var duplicate = await client.EnqueueAsync(queueId, new[] { new EnqueueItemDto(new { n = 2 }, IdempotencyKey: key) });
+        var duplicate = await client.EnqueueAsync(queueId, new[] { EnqueueItemDto.Json(new { n = 2 }, IdempotencyKey: key) });
         Step(steps, log, "enqueue",
             $"Enqueued item n=2 reusing idempotencyKey={key} (itemsEnqueued={duplicate.ItemsEnqueued}, itemsDeduplicated={duplicate.ItemsDeduplicated}) - expected to be deduplicated");
 
         var distinctKey = $"{key}-b";
-        var distinct = await client.EnqueueAsync(queueId, new[] { new EnqueueItemDto(new { n = 3 }, IdempotencyKey: distinctKey) });
+        var distinct = await client.EnqueueAsync(queueId, new[] { EnqueueItemDto.Json(new { n = 3 }, IdempotencyKey: distinctKey) });
         Step(steps, log, "enqueue",
             $"Enqueued item n=3 with a different idempotencyKey={distinctKey} (itemsEnqueued={distinct.ItemsEnqueued}, itemsDeduplicated={distinct.ItemsDeduplicated})");
 
@@ -177,7 +177,7 @@ public static class Scenarios
         var queueId = $"{queuePrefix}-autoscale";
         var steps = new List<StepDto>();
 
-        var items = Enumerable.Range(1, AutoscaleItemCount).Select(n => new EnqueueItemDto(new { n })).ToArray();
+        var items = Enumerable.Range(1, AutoscaleItemCount).Select(n => EnqueueItemDto.Json(new { n })).ToArray();
         var result = await client.EnqueueAsync(queueId, items);
 
         Step(steps, log, "enqueue",

@@ -56,12 +56,12 @@ class QueueConsumerTest {
 
         void deliver(String lockId, int deliveryCount) {
             whenOpen(() -> responses.onNext(ConsumeResponse.newBuilder().setDelivered(ConsumeDelivered.newBuilder()
-                    .setLockId(lockId).setItemJson("{\"n\":1}").setPriority(1).setLockExpiresAt(0).setDeliveryCount(deliveryCount)).build()));
+                    .setLockId(lockId).setPayload("{\"n\":1}").setPriority(1).setLockExpiresAt(0).setDeliveryCount(deliveryCount)).build()));
         }
 
         void deliverWithExpiry(String lockId) {
             whenOpen(() -> responses.onNext(ConsumeResponse.newBuilder().setDelivered(ConsumeDelivered.newBuilder()
-                    .setLockId(lockId).setItemJson("{\"n\":1}").setPriority(1).setLockExpiresAt(0).setDeliveryCount(1)
+                    .setLockId(lockId).setPayload("{\"n\":1}").setPriority(1).setLockExpiresAt(0).setDeliveryCount(1)
                     .setExpiryAt(1800003600.0).setExpiryTtlSeconds(3600).setOriginalExpiryTtlSeconds(600)).build()));
         }
 
@@ -146,7 +146,7 @@ class QueueConsumerTest {
         QueueMessageContext ctx = contexts.get(0);
         assertEquals("q", ctx.queueId());
         assertEquals("L1", ctx.lockId());
-        assertEquals(1, ctx.item().get("n").asInt());
+        assertEquals(1, ctx.json().get("n").asInt());
         assertEquals(1, ctx.priority());
         assertEquals(3, ctx.deliveryCount());
     }

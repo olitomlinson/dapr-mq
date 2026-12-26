@@ -88,9 +88,26 @@ message ApplicationProperties {
   map<string, string> values = 1;
 }
 
+// One item's payload in a batch response, where a oneof can't be repeated directly. Neither is set for
+// an item delivered as a claim token.
+message ItemPayload {
+  oneof body {
+    // The payload as text, as sent in `payload`.
+    string payload = 1;
+    // The payload's raw bytes, as sent in `payload_raw` (or `payloadBase64` over HTTP).
+    bytes payload_raw = 2;
+  }
+}
+
 message EnqueueItem {
-  // Item data as JSON string
-  string item_json = 1;
+  // The payload: text, sent as is, or raw bytes. Exactly one must be set. See typed-items.md.
+  oneof body {
+    string payload = 1;
+    bytes payload_raw = 8;
+  }
+
+  // A media type, at most 255 characters, parameters allowed. Empty means application/json.
+  string content_type = 9;
 
   // Priority level (0=fast lane, 1=default, 2+=lower priority)
   // Lower numbers processed first
@@ -193,8 +210,8 @@ message DequeueResponse {
 
 // Successfully dequeued items
 message DequeueSuccess {
-  // Item data as JSON strings (array of items)
-  repeated string item_json = 1;
+  // Each item's payload, in the form it was sent (array of items)
+  repeated ItemPayload payload = 1;
 
   // Priority levels of the dequeued items (parallel array)
   repeated int32 priority = 2;
@@ -206,13 +223,18 @@ message DequeueSuccess {
 
   // Payloads too large to return inline (parallel arrays): a signed claim token to fetch the payload
   // with GetObject or GET /object/{token}, its size in bytes and content type. Empty and 0 for an item
-  // whose payload is in item_json; item_json is empty for one that has a token.
+  // whose payload is inline; payload is unset for one that has a token.
+  // content_type is set for every item.
   repeated string object_claim_token = 6;
   repeated int64 payload_size = 7;
   repeated string content_type = 8;
 
-  // One entry per item, in step with item_json: empty when the item has none.
+  // One entry per item, in step with payload: empty when the item has none.
   repeated ApplicationProperties application_properties = 9;
+
+  // For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+  // consumer can hand on the fetched bytes in their form. False for an inline payload (parallel array).
+  repeated bool payload_is_text = 10;
 }
 
 // Queue is empty
@@ -266,8 +288,8 @@ message DequeueLockedResponse {
 
 // Successfully dequeued items with locks
 message DequeueLockedSuccess {
-  // Item data as JSON strings (array of items)
-  repeated string item_json = 1;
+  // Each item's payload, in the form it was sent (array of items)
+  repeated ItemPayload payload = 1;
 
   // Priority levels of the dequeued items (parallel array)
   repeated int32 priority = 2;
@@ -285,13 +307,18 @@ message DequeueLockedSuccess {
 
   // Payloads too large to return inline (parallel arrays): a signed claim token to fetch the payload
   // with GetObject or GET /object/{token}, its size in bytes and content type. Empty and 0 for an item
-  // whose payload is in item_json; item_json is empty for one that has a token.
+  // whose payload is inline; payload is unset for one that has a token.
+  // content_type is set for every item.
   repeated string object_claim_token = 8;
   repeated int64 payload_size = 9;
   repeated string content_type = 10;
 
-  // One entry per item, in step with item_json: empty when the item has none.
+  // One entry per item, in step with payload: empty when the item has none.
   repeated ApplicationProperties application_properties = 11;
+
+  // For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+  // consumer can hand on the fetched bytes in their form. False for an inline payload (parallel array).
+  repeated bool payload_is_text = 13;
 
   // How many times each item has been delivered, counting this delivery (1 on the first) (parallel array).
   repeated int32 delivery_count = 12;
@@ -632,7 +659,11 @@ message SessionAssigned {
 // One delivered, locked item - the streaming equivalent of one DequeueLockedSuccess entry.
 message SessionDelivered {
   string lock_id = 1;
-  string item_json = 2;
+  // The payload, in the form it was sent. Neither is set for a claim token.
+  oneof body {
+    string payload = 2;
+    bytes payload_raw = 12;
+  }
   int32 priority = 3;
   double lock_expires_at = 4;
 
@@ -643,9 +674,14 @@ message SessionDelivered {
   optional int32 original_expiry_ttl_seconds = 7;
 
   // A payload too large to return inline: a signed claim token to fetch it with GetObject or
-  // GET /object/{token}, its size in bytes and content type. item_json is then empty.
+  // GET /object/{token}, and its size in bytes. The payload is then unset.
   string object_claim_token = 8;
   int64 payload_size = 9;
+  // For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+  // consumer can hand on the fetched bytes in their form. False for an inline payload.
+  bool payload_is_text = 13;
+
+  // The payload's media type, set for every item (application/json unless the producer gave another).
   string content_type = 10;
 
   // The producer's string key/value pairs, stored and delivered with the item. Keys are case-insensitive HTTP
@@ -762,7 +798,11 @@ message ConsumeResponse {
 // One delivered, locked item.
 message ConsumeDelivered {
   string lock_id = 1;
-  string item_json = 2;
+  // The payload, in the form it was sent. Neither is set for a claim token.
+  oneof body {
+    string payload = 2;
+    bytes payload_raw = 13;
+  }
   int32 priority = 3;
   double lock_expires_at = 4;
 
@@ -776,9 +816,14 @@ message ConsumeDelivered {
   optional int32 original_expiry_ttl_seconds = 8;
 
   // A payload too large to return inline: a signed claim token to fetch it with GetObject or
-  // GET /object/{token}, its size in bytes and content type. item_json is then empty.
+  // GET /object/{token}, and its size in bytes. The payload is then unset.
   string object_claim_token = 9;
   int64 payload_size = 10;
+  // For a claim token, whether the payload was sent as text (payload) rather than bytes, so a
+  // consumer can hand on the fetched bytes in their form. False for an inline payload.
+  bool payload_is_text = 14;
+
+  // The payload's media type, set for every item (application/json unless the producer gave another).
   string content_type = 11;
 
   // The producer's string key/value pairs, stored and delivered with the item. Keys are case-insensitive HTTP

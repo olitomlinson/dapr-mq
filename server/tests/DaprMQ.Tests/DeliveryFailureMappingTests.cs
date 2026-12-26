@@ -50,7 +50,7 @@ public class DeliveryFailureMappingTests
     }
 
     private static ApiEnqueueRequest OneItem() =>
-        new([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { n = 1 }), Priority: 1)]);
+        new([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { n = 1 }).GetRawText(), Priority: 1)]);
 
     /// <summary>Formats the result as MVC would, and returns the response headers it set.</summary>
     private static IHeaderDictionary Headers(IActionResult result)
@@ -181,7 +181,7 @@ public class DeliveryFailureMappingTests
         var invoker = EnqueueThrows(notDelivered ? NotDelivered() : Unknown());
         var service = new DaprMQGrpcService(new Mock<ILogger<DaprMQGrpcService>>().Object, invoker.Object, new Mock<ISessionCoordinatorActorInvoker>().Object);
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "q" };
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{\"n\":1}", Priority = 1 });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{\"n\":1}", Priority = 1 });
 
         var ex = await Assert.ThrowsAsync<RpcException>(() => service.Enqueue(request, new Mock<ServerCallContext>().Object));
 
@@ -220,7 +220,7 @@ public class DeliveryFailureMappingTests
     {
         var service = new DaprMQGrpcService(new Mock<ILogger<DaprMQGrpcService>>().Object, EnqueueReturnsUnavailable().Object, new Mock<ISessionCoordinatorActorInvoker>().Object);
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "q" };
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{\"n\":1}", Priority = 1 });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{\"n\":1}", Priority = 1 });
 
         var ex = await Assert.ThrowsAsync<RpcException>(() => service.Enqueue(request, new Mock<ServerCallContext>().Object));
 

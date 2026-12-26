@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import builtins
+
 import asyncio
 import contextlib
 import time
@@ -8,7 +10,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Protocol
 
-from .payload import OpenObject, PayloadStream, open_payload
+from .payload import DeliveredPayload, OpenObject, PayloadStream
 from .types import QueueDelivery
 
 
@@ -44,10 +46,9 @@ class QueueConsumerOptions:
 
 
 @dataclass
-class QueueMessageContext:
+class QueueMessageContext(DeliveredPayload):
     queue_id: str
     lock_id: str
-    item: Any
     priority: int
     delivery_count: int
     """1 on a first delivery, 2 on the first redelivery, and so on."""
@@ -58,18 +59,20 @@ class QueueMessageContext:
     """On a message from a dead-letter queue, the producer's original time to live."""
     application_properties: dict[str, str] = field(default_factory=dict)
     """The producer's application properties: string key/value pairs delivered with the item."""
+    text: str | None = None
+    """The payload as text, when it was sent as text."""
+    bytes: builtins.bytes | None = None
+    """The payload's raw bytes, when it was sent as bytes."""
     object_claim_token: str | None = None
-    """Set instead of ``item`` when the payload is over the inline delivery cap (4 MiB by default) or
-    isn't JSON; read it with ``open_payload()``."""
+    """Set, with ``payload_size``, when the payload is over the inline delivery cap (4 MiB by default):
+    ``text`` and ``bytes`` are then None. Read it with ``open_payload()``."""
     payload_size: int | None = None
     """With ``object_claim_token``: the payload's size in bytes."""
-    content_type: str | None = None
-    """With ``object_claim_token``: the payload's media type."""
+    payload_is_text: bool | None = None
+    """With ``object_claim_token``: whether the payload was sent as text rather than bytes."""
+    content_type: str = "application/json"
+    """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
-
-    async def open_payload(self) -> PayloadStream:
-        """The payload as a stream: fetched by its claim token, or else the inline item's JSON."""
-        return await open_payload(self.item, self.object_claim_token, self._open_object)
 
 
 class QueueCapableClient(Protocol):
@@ -216,7 +219,8 @@ class QueueConsumer:
         context = QueueMessageContext(
             queue_id=self.queue_id,
             lock_id=delivery.lock_id,
-            item=delivery.item,
+            text=delivery.text,
+            bytes=delivery.bytes,
             priority=delivery.priority,
             delivery_count=delivery.delivery_count,
             expiry_at=delivery.expiry_at,
@@ -225,6 +229,7 @@ class QueueConsumer:
             application_properties=delivery.application_properties,
             object_claim_token=delivery.object_claim_token,
             payload_size=delivery.payload_size,
+            payload_is_text=delivery.payload_is_text,
             content_type=delivery.content_type,
             _open_object=delivery._open_object,
         )

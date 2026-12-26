@@ -27,7 +27,7 @@ export const TopicPublishSection = ({ topicId, currentPayload, isPublishing, onP
   }, [currentPayload]);
 
   const generateCurl = (topicId: string, payload: QueuePayload, priority: number): string => {
-    const item: Record<string, unknown> = { item: payload, priority };
+    const item: Record<string, unknown> = { payload: JSON.stringify(payload), priority };
     if (idempotencyKey) item.idempotencyKey = idempotencyKey;
     const body = JSON.stringify({ items: [item] });
     return `curl -X POST '${API_BASE}/topic/${topicId}/publish' \\\n  -H 'Content-Type: application/json' \\\n  -d '${body}'`;

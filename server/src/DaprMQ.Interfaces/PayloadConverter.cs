@@ -17,7 +17,7 @@ namespace DaprMQ.Interfaces;
 /// The item is escaped in pieces. Escaped whole, the writer rents room for the worst case, 12 bytes per
 /// character, and a gateway with a 512Mi limit ran out of memory on single items of a few MiB.
 /// </summary>
-public sealed class ItemJsonConverter : JsonConverter<string>
+public sealed class PayloadConverter : JsonConverter<string>
 {
     private const int PieceChars = 4096;
 

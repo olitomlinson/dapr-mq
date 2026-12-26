@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 
@@ -35,8 +36,8 @@ public sealed class QueueDrainScenario(IDaprMQClient client, QueueDrainParams sc
         }, async (ctx, handlerCt) =>
         {
             var start = Now();
-            var deliveryLatencyMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ctx.Item.GetProperty("publishedAt").GetInt64();
-            var seq = ctx.Item.GetProperty("seq").GetInt32();
+            var deliveryLatencyMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ctx.DecodeJson<JsonElement>().GetProperty("publishedAt").GetInt64();
+            var seq = ctx.DecodeJson<JsonElement>().GetProperty("seq").GetInt32();
             if (scenario.HandlerMs(seq) is > 0 and var settleMs)
             {
                 await Task.Delay(settleMs, handlerCt);
@@ -113,7 +114,7 @@ public sealed class QueueDrainScenario(IDaprMQClient client, QueueDrainParams sc
     {
         // Same process publishes and consumes, so wall-clock ms is a consistent publish -> handler clock.
         var publishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var items = seqs.Select(seq => new EnqueueItemDto(new { seq, publishedAt })).ToList();
+        var items = seqs.Select(seq => EnqueueItemDto.Json(new { seq, publishedAt })).ToList();
         var result = await client.EnqueueAsync(queueId, items, ct);
         if (!result.Success || result.ItemsEnqueued != items.Count)
         {

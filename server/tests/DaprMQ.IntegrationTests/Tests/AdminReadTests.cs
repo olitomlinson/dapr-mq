@@ -31,7 +31,7 @@ public class AdminReadTests(DaprTestFixture fixture)
     private async Task EnqueueAsync(string queueId, object payload, int priority = 1, string? sessionId = null)
     {
         var item = JsonSerializer.SerializeToElement(payload);
-        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new(item, priority, SessionId: sessionId) });
+        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new(item.GetRawText(), priority, SessionId: sessionId) });
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", request);
         response.EnsureSuccessStatusCode();
     }
@@ -188,7 +188,7 @@ public class AdminReadTests(DaprTestFixture fixture)
         var page = await GetOkAsync<AdminMessagePage>($"queues/{queueId}/messages");
         var message = Assert.Single(page.Items);
         Assert.True(message.IsBlobReference);
-        Assert.Equal("application/json", message.BlobContentType);
+        Assert.Equal("application/json", message.ContentType);
         Assert.Equal(JsonSerializer.Serialize(new { data }).Length, message.BlobSize);
 
         var payload = await GetOkAsync<AdminPayload>(

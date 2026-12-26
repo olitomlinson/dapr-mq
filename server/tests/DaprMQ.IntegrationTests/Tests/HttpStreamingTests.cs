@@ -1,3 +1,4 @@
+using DaprMQ.IntegrationTests.Infrastructure;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -81,7 +82,7 @@ public class HttpStreamingTests(DaprTestFixture fixture)
     }
 
     [Fact]
-    public async Task SmallJson_IsStoredInline_AndBufferedDequeueReturnsIt()
+    public async Task SmallJson_IsStoredInline_AndBufferedDequeueReturnsItAsBase64()
     {
         var queueId = NewQueueId("json");
         var enqueue = await EnqueueStreamAsync(queueId, new StringContent("{\"n\":1}", Encoding.UTF8, "application/json"));
@@ -91,28 +92,27 @@ public class HttpStreamingTests(DaprTestFixture fixture)
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
         var dequeue = await fixture.ApiClient.SendAsync(request);
         using var body = JsonDocument.Parse(await dequeue.Content.ReadAsStringAsync());
-        Assert.Equal(1, body.RootElement.GetProperty("items")[0].GetProperty("item").GetProperty("n").GetInt32());
+        // The server can't know a stream is text, so a buffered call returns it as payloadBase64.
+        var item = body.RootElement.GetProperty("items")[0];
+        Assert.Equal("{\"n\":1}", Encoding.UTF8.GetString(Convert.FromBase64String(item.GetProperty("payloadBase64").GetString()!)));
+        Assert.Equal("application/json; charset=utf-8", item.GetProperty("contentType").GetString()); // parameters kept
     }
 
     [Fact]
-    public async Task SmallBinary_IsOffloaded_AndBufferedDequeueReturnsAClaimToken()
+    public async Task SmallBinary_IsStoredInline_AndBufferedDequeueReturnsItAsBase64()
     {
         var queueId = NewQueueId("binary");
         var bytes = new byte[] { 0x89, 0x50, 0x4E, 0x47 };
         var content = new ByteArrayContent(bytes);
         content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
         Assert.Equal(HttpStatusCode.OK, (await EnqueueStreamAsync(queueId, content)).StatusCode);
-        Assert.Equal(1, await BlobCountAsync(queueId));
+        Assert.Equal(0, await BlobCountAsync(queueId));
 
         var dequeue = await fixture.ApiClient.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue"));
         using var body = JsonDocument.Parse(await dequeue.Content.ReadAsStringAsync());
         var item = body.RootElement.GetProperty("items")[0];
         Assert.Equal("image/png", item.GetProperty("contentType").GetString());
-        Assert.Equal(4, item.GetProperty("payloadSize").GetInt64());
-
-        var fetched = await fixture.ApiClient.GetAsync($"/object/{item.GetProperty("objectClaimToken").GetString()}");
-        Assert.Equal(bytes, await fetched.Content.ReadAsByteArrayAsync());
-        Assert.Equal("image/png", fetched.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(bytes, Convert.FromBase64String(item.GetProperty("payloadBase64").GetString()!));
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public class HttpStreamingTests(DaprTestFixture fixture)
     {
         var queueId = NewQueueId("inline-out");
         var enqueue = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue",
-            new { items = new[] { new { item = new { n = 7 }, priority = 1 } } });
+            new { items = new[] { new { payload = JsonSerializer.Serialize(new { n = 7 }), priority = 1 } } });
         Assert.Equal(HttpStatusCode.OK, enqueue.StatusCode);
 
         using var dequeue = await DequeueStreamAsync(queueId, requireAck: false);

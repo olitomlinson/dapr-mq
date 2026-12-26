@@ -11,9 +11,11 @@ export interface EnqueueResponseWire {
 }
 
 export interface DequeueLockedItemWire {
-  item?: unknown;
+  payload?: string;
+  payloadBase64?: string;
   objectClaimToken?: string;
   payloadSize?: number;
+  payloadIsText?: boolean;
   contentType?: string;
   priority: number;
   lockId: string;

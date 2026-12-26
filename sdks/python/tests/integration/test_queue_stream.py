@@ -8,11 +8,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
-from daprmq_client import DaprMQClient, EnqueueItem, QueueDelivery
+from daprmq_client import DaprMQClient, EnqueueItem, json_item, QueueDelivery
 
 
 async def enqueue_seqs(client: DaprMQClient, queue_id: str, *seqs: int) -> None:
-    await client.enqueue(queue_id, [EnqueueItem({"seq": s}) for s in seqs])
+    await client.enqueue(queue_id, [json_item({"seq": s}) for s in seqs])
 
 
 async def test_qs01_consume_delivers_in_order_and_ack_removes_items(client: DaprMQClient, queue_id: str) -> None:
@@ -26,7 +26,7 @@ async def test_qs01_consume_delivers_in_order_and_ack_removes_items(client: Dapr
             if len(delivered) == 3:
                 break
 
-    assert [d.item["seq"] for d in delivered] == [1, 2, 3]
+    assert [d.decode_json()["seq"] for d in delivered] == [1, 2, 3]
     assert all(d.delivery_count == 1 for d in delivered)
     assert await client.dequeue_locked(queue_id) is None
 
@@ -44,7 +44,7 @@ async def test_qs02_consume_nack_redelivers_with_the_next_delivery_count(client:
             await delivery.ack()
             break
 
-    assert [d.item["seq"] for d in delivered] == [1, 1]
+    assert [d.decode_json()["seq"] for d in delivered] == [1, 1]
     assert [d.delivery_count for d in delivered] == [1, 2]
 
 
@@ -75,4 +75,4 @@ async def test_qs04_closing_the_stream_returns_unsettled_items_straight_away(cli
             break
 
     back = await client.dequeue_locked(queue_id)
-    assert back is not None and [i.item["seq"] for i in back.items] == [1]
+    assert back is not None and [i.decode_json()["seq"] for i in back.items] == [1]

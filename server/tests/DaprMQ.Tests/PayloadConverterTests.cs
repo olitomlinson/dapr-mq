@@ -9,9 +9,9 @@ namespace DaprMQ.Tests;
 /// The converter escapes an item in pieces. Escaping it whole made the writer rent a buffer of 12 bytes per character,
 /// so a gateway with a 512Mi limit ran out of memory on single items of a few MiB.
 /// </summary>
-public class ItemJsonConverterTests
+public class PayloadConverterTests
 {
-    private sealed record Holder([property: JsonConverter(typeof(ItemJsonConverter))] string ItemJson);
+    private sealed record Holder([property: JsonConverter(typeof(PayloadConverter))] string Payload);
 
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -52,12 +52,12 @@ public class ItemJsonConverterTests
     [Theory]
     [MemberData(nameof(Awkward))]
     public void StoredSize_IsTheSizeOfTheEscapedItem(string itemJson) =>
-        Assert.Equal(Reference(itemJson).Length - 2, ItemJsonConverter.StoredSize(itemJson));
+        Assert.Equal(Reference(itemJson).Length - 2, PayloadConverter.StoredSize(itemJson));
 
     [Theory]
     [MemberData(nameof(Awkward))]
     public void Write_WritesTheEscapedItem(string itemJson) =>
-        Assert.Equal("{\"ItemJson\":"u8.ToArray().Concat(Reference(itemJson)).Append((byte)'}'),
+        Assert.Equal("{\"Payload\":"u8.ToArray().Concat(Reference(itemJson)).Append((byte)'}'),
             JsonSerializer.SerializeToUtf8Bytes(new Holder(itemJson)));
 
     [Fact]
@@ -66,8 +66,8 @@ public class ItemJsonConverterTests
         foreach (var itemJson in Random())
         {
             var expected = Reference(itemJson);
-            Assert.Equal(expected.Length - 2, ItemJsonConverter.StoredSize(itemJson));
-            Assert.Equal("{\"ItemJson\":"u8.ToArray().Concat(expected).Append((byte)'}'),
+            Assert.Equal(expected.Length - 2, PayloadConverter.StoredSize(itemJson));
+            Assert.Equal("{\"Payload\":"u8.ToArray().Concat(expected).Append((byte)'}'),
                 JsonSerializer.SerializeToUtf8Bytes(new Holder(itemJson)));
         }
     }
@@ -76,10 +76,10 @@ public class ItemJsonConverterTests
     public void StoredSize_OfALargeItem_AllocatesLittle()
     {
         var item = Item(8);
-        ItemJsonConverter.StoredSize("\"warm\"");
+        PayloadConverter.StoredSize("\"warm\"");
 
         var before = GC.GetAllocatedBytesForCurrentThread();
-        ItemJsonConverter.StoredSize(item);
+        PayloadConverter.StoredSize(item);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.True(allocated < 1 << 20, $"Sizing an 8 MiB item allocated {allocated >> 20} MiB");

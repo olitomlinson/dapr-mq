@@ -15,7 +15,7 @@ public class AcknowledgeBatchTests(DaprTestFixture fixture)
     private async Task EnqueueAsync(string queueId, int count, string? sessionId = null)
     {
         var items = Enumerable.Range(0, count)
-            .Select(id => new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id }), Priority: 1, SessionId: sessionId))
+            .Select(id => new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id }).GetRawText(), Priority: 1, SessionId: sessionId))
             .ToList();
         var response = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(items));
         response.EnsureSuccessStatusCode();

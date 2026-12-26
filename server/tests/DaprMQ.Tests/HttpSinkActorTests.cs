@@ -170,7 +170,7 @@ public class HttpSinkActorTests
             {
                 Items = new List<DequeueLockedItem>
                 {
-                    new() { ItemJson = "{\"test\":1}", LockId = Guid.NewGuid().ToString(), Priority = 1, LockExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds() }
+                    new() { Payload = "{\"test\":1}", LockId = Guid.NewGuid().ToString(), Priority = 1, LockExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds() }
                 },
                 IsEmpty = false,
                 MaxConcurrencyReached = false

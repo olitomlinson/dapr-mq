@@ -21,7 +21,7 @@ public class SessionQueueConsumerTests
             {
                 SessionId = sessionId,
                 LockId = lockId,
-                Item = JsonDocument.Parse("{}").RootElement,
+                Text = "{}",
                 Priority = 0,
                 LockExpiresAt = 0,
                 ExpiryAt = expiryAt,

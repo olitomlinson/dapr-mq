@@ -52,16 +52,18 @@ describe.skipIf(!dockerAvailable())("Large payloads (integration)", () => {
     await client.enqueueStream(queueId, new TextEncoder().encode('{"n":1}'), "application/json");
 
     const [item] = (await client.dequeueLocked(queueId))!.items;
-    expect(item.item).toEqual({ n: 1 });
+    // A stream's body is bytes: the server can't know they are text.
+    expect([item.text, new TextDecoder().decode(item.bytes), item.contentType]).toEqual([undefined, '{"n":1}', "application/json"]);
+    expect(item.decodeJson()).toEqual({ n: 1 });
     expect(item.objectClaimToken).toBeUndefined();
   });
 
   it("LP04_DequeueLocked_Over_The_Delivery_Cap_Returns_A_Claim_Token_And_OpenObject_Reads_It", async () => {
     const queueId = newQueueId();
-    await client.enqueue(queueId, [{ item: bigJson() }]);
+    await client.enqueue(queueId, [{ text: JSON.stringify(bigJson()) }]);
 
     const [item] = (await client.dequeueLocked(queueId))!.items;
-    expect(item.item).toBeUndefined();
+    expect(item.text).toBeUndefined();
     expect(item.objectClaimToken).toBeTruthy();
     expect(item.contentType).toBe("application/json");
     expect(item.payloadSize).toBeGreaterThan(FIVE_MIB);
@@ -74,14 +76,14 @@ describe.skipIf(!dockerAvailable())("Large payloads (integration)", () => {
 
   it("LP06_Consume_Large_Item_Carries_A_Token_And_OpenPayload_Reads_Either", async () => {
     const queueId = newQueueId();
-    await client.enqueue(queueId, [{ item: bigJson() }, { item: { n: 2 } }]);
+    await client.enqueue(queueId, [{ text: JSON.stringify(bigJson()) }, { text: JSON.stringify({ n: 2 }) }]);
 
     const stream = client.consume(queueId, { prefetchCount: 2 })[Symbol.asyncIterator]();
     try {
       const big = (await stream.next()).value!;
       const small = (await stream.next()).value!;
 
-      expect(big.item).toBeUndefined();
+      expect(big.text).toBeUndefined();
       expect(big.objectClaimToken).toBeTruthy();
       expect(big.contentType).toBe("application/json");
       expect(await dataLength(await big.openPayload())).toBe(FIVE_MIB);
@@ -96,12 +98,12 @@ describe.skipIf(!dockerAvailable())("Large payloads (integration)", () => {
 
   it("LP07_ConsumeSession_Large_Item_Carries_A_Token_And_OpenPayload_Reads_It", async () => {
     const queueId = newQueueId();
-    await client.enqueue(queueId, [{ item: bigJson(), sessionId: "s1" }]);
+    await client.enqueue(queueId, [{ text: JSON.stringify(bigJson()), sessionId: "s1" }]);
 
     const stream = client.consumeSession(queueId, { sessionId: "s1" })[Symbol.asyncIterator]();
     try {
       const delivery = (await stream.next()).value!;
-      expect(delivery.item).toBeUndefined();
+      expect(delivery.text).toBeUndefined();
       expect(delivery.objectClaimToken).toBeTruthy();
       expect(await dataLength(await delivery.openPayload())).toBe(FIVE_MIB);
       await delivery.ack();
@@ -112,7 +114,7 @@ describe.skipIf(!dockerAvailable())("Large payloads (integration)", () => {
 
   it("LP08_QueueConsumer_Handler_Opens_A_Large_Payload", async () => {
     const queueId = newQueueId();
-    await client.enqueue(queueId, [{ item: bigJson() }]);
+    await client.enqueue(queueId, [{ text: JSON.stringify(bigJson()) }]);
 
     let resolve!: (length: number) => void;
     const received = new Promise<number>((r, reject) => {

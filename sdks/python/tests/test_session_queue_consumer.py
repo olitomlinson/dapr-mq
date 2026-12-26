@@ -41,7 +41,7 @@ def make_delivery(session_id: str, lock_id: str, **expiry: object) -> DeliveryHa
     delivery = SessionDelivery(
         session_id=session_id,
         lock_id=lock_id,
-        item={},
+        text="{}",
         priority=0,
         lock_expires_at=0,
         ack=ack,

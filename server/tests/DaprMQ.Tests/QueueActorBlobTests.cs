@@ -7,12 +7,12 @@ namespace DaprMQ.Tests;
 
 /// <summary>
 /// An offloaded item's Blob travels with it through every move, and its deletion is scheduled when the
-/// item is finished with (large-payload-offload.md, phase 2a). A producer controls ItemJson, so an item
+/// item is finished with (large-payload-offload.md, phase 2a). A producer controls Payload, so an item
 /// that only looks like a blob reference is ordinary payload (phase 1).
 /// </summary>
 public class QueueActorBlobTests
 {
-    private static readonly BlobRef Blob = new("q/blob-1", 100_000, "application/json");
+    private static readonly BlobRef Blob = new("q/blob-1", 100_000, IsText: true);
     private readonly BlobReapConfig _reapConfig = new() { BackstopSeconds = 30, PostDownloadSeconds = 30 };
     private readonly Mock<IBlobReaperActorInvoker> _reaper = new();
     private readonly Mock<IQueueActorInvoker> _invoker = new();
@@ -101,10 +101,10 @@ public class QueueActorBlobTests
     {
         var actor = await CreateActorAsync(CreateMockStateManager());
 
-        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new() { ItemJson = Forged("victim/blob-1"), Priority = 0 } } });
+        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new() { Payload = Forged("victim/blob-1"), Priority = 0 } } });
         var result = await actor.Dequeue(new DequeueRequest());
 
-        Assert.Equal(Forged("victim/blob-1"), result.Items[0].ItemJson);
+        Assert.Equal(Forged("victim/blob-1"), result.Items[0].Payload);
         Assert.Null(result.Items[0].Blob);
     }
 
@@ -113,15 +113,15 @@ public class QueueActorBlobTests
     {
         var actor = await CreateActorAsync(CreateMockStateManager());
 
-        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new() { ItemJson = Forged("victim/blob-2"), Priority = 0 } } });
+        await actor.Enqueue(new EnqueueRequest { Items = new List<EnqueueItem> { new() { Payload = Forged("victim/blob-2"), Priority = 0 } } });
         var result = await actor.DequeueLocked(new DequeueLockedRequest());
 
-        Assert.Equal(Forged("victim/blob-2"), result.Items[0].ItemJson);
+        Assert.Equal(Forged("victim/blob-2"), result.Items[0].Payload);
         Assert.Null(result.Items[0].Blob);
     }
 
     private static EnqueueItem BlobItem(double? expiryAt = null, string? idempotencyKey = null) =>
-        new() { ItemJson = string.Empty, Blob = Blob, Priority = 1, ExpiryAt = expiryAt, ExpiryTtlSeconds = 3600, IdempotencyKey = idempotencyKey };
+        new() { Payload = string.Empty, Blob = Blob, Priority = 1, ExpiryAt = expiryAt, ExpiryTtlSeconds = 3600, IdempotencyKey = idempotencyKey };
 
     private static double Now() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -140,7 +140,7 @@ public class QueueActorBlobTests
     {
         var actor = await CreateActorAsync(CreateMockStateManager());
 
-        var result = await actor.Enqueue(new EnqueueRequest { Items = [new() { ItemJson = string.Empty }] });
+        var result = await actor.Enqueue(new EnqueueRequest { Items = [new() { Payload = string.Empty }] });
 
         Assert.False(result.Success);
     }
@@ -161,7 +161,7 @@ public class QueueActorBlobTests
     public async Task Dequeue_InlineItem_SchedulesNothing()
     {
         var actor = await CreateActorAsync(CreateMockStateManager());
-        await EnqueueAsync(actor, new EnqueueItem { ItemJson = "{}" });
+        await EnqueueAsync(actor, new EnqueueItem { Payload = "{}" });
 
         await actor.Dequeue(new DequeueRequest());
 
@@ -208,7 +208,7 @@ public class QueueActorBlobTests
 
         var forwarded = Assert.Single(Assert.Single(_forwarded).Items);
         Assert.Equal(Blob, forwarded.Blob);
-        Assert.Equal(string.Empty, forwarded.ItemJson);
+        Assert.Equal(string.Empty, forwarded.Payload);
         var expected = forwarded.ExpiryAt!.Value - Now() + BlobReaping.ExpiryGraceSeconds;
         _reaper.Verify(r => r.InvokeMethodAsync(BlobReaping.ReaperId(Blob.Key), BlobReaping.PostponeDeletionMethod,
             It.Is<PostponeDeletionRequest>(q => q.BlobReference == Blob.Key && Math.Abs(q.NewDelaySeconds - expected) <= 2),
@@ -277,10 +277,10 @@ public class QueueActorBlobTests
         {
             Items =
             [
-                new() { ItemJson = "{}", Priority = 1, IdempotencyKey = "a" },
-                new() { ItemJson = "{}", Priority = 0, IdempotencyKey = "b" },
-                new() { ItemJson = "{}", Priority = 1, IdempotencyKey = "a" },
-                new() { ItemJson = "{}", Priority = 0, IdempotencyKey = "b" },
+                new() { Payload = "{}", Priority = 1, IdempotencyKey = "a" },
+                new() { Payload = "{}", Priority = 0, IdempotencyKey = "b" },
+                new() { Payload = "{}", Priority = 1, IdempotencyKey = "a" },
+                new() { Payload = "{}", Priority = 0, IdempotencyKey = "b" },
             ]
         });
 
@@ -288,10 +288,10 @@ public class QueueActorBlobTests
         Assert.Equal([2, 3], result.DeduplicatedIndexes.Order());
     }
 
-    private static EnqueueItem Inline(int bytes) => new() { ItemJson = $"\"{new string('a', bytes - 2)}\"", Priority = 1 };
+    private static EnqueueItem Inline(int bytes) => new() { Payload = $"\"{new string('a', bytes - 2)}\"", Priority = 1 };
 
     private static EnqueueItem Offloaded(long size, string contentType = "application/json") =>
-        new() { ItemJson = string.Empty, Blob = new BlobRef($"q/{Guid.NewGuid():N}", size, contentType), Priority = 1 };
+        new() { ContentType = TypedPayload.Normalize(contentType), Blob = new BlobRef($"q/{Guid.NewGuid():N}", size, IsText: contentType == "application/json"), Priority = 1 };
 
     [Fact]
     public async Task Dequeue_StopsBeforeTheBatchPassesTheBudget()
@@ -407,7 +407,7 @@ public class QueueActorBlobTests
     {
         var state = CreateMockStateManager();
         var actor = await CreateActorAsync(state);
-        EnqueueItem Large(char c) => new() { ItemJson = $"\"{new string(c, 12 * 1024 * 1024)}\"", Priority = 1 };
+        EnqueueItem Large(char c) => new() { Payload = $"\"{new string(c, 12 * 1024 * 1024)}\"", Priority = 1 };
         foreach (var c in "abc")
         {
             await EnqueueAsync(actor, Large(c));
@@ -426,7 +426,7 @@ public class QueueActorBlobTests
         var order = new List<char>();
         for (int i = 0; i < 3; i++)
         {
-            order.Add((await actor.Dequeue(new DequeueRequest())).Items[0].ItemJson[1]);
+            order.Add((await actor.Dequeue(new DequeueRequest())).Items[0].Payload[1]);
         }
         Assert.Equal(['a', 'b', 'c'], order);
     }

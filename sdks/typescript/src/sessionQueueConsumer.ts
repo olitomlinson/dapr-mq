@@ -1,4 +1,4 @@
-import type { PayloadReference } from "./payload.js";
+import type { DeliveredPayload } from "./payload.js";
 import {
   NoSessionsAvailableError,
   SessionActorUnavailableError,
@@ -47,11 +47,10 @@ interface ResolvedOptions {
  * never exposes one to the client, since the server tracks the lease internally. See
  * SessionDelivery.
  */
-export interface SessionMessageContext extends MessageExpiry, PayloadReference, ApplicationProperties {
+export interface SessionMessageContext extends MessageExpiry, DeliveredPayload, ApplicationProperties {
   queueId: string;
   sessionId: string;
   lockId: string;
-  item: unknown;
   priority: number;
 }
 
@@ -261,7 +260,10 @@ export class SessionQueueConsumer {
       queueId: this.queueId,
       sessionId: delivery.sessionId,
       lockId: delivery.lockId,
-      item: delivery.item,
+      text: delivery.text,
+      bytes: delivery.bytes,
+      payload: delivery.payload,
+      decodeJson: delivery.decodeJson,
       priority: delivery.priority,
       expiryAt: delivery.expiryAt,
       expiryTtlSeconds: delivery.expiryTtlSeconds,
@@ -269,6 +271,7 @@ export class SessionQueueConsumer {
       applicationProperties: delivery.applicationProperties,
       objectClaimToken: delivery.objectClaimToken,
       payloadSize: delivery.payloadSize,
+      payloadIsText: delivery.payloadIsText,
       contentType: delivery.contentType,
       openPayload: delivery.openPayload,
     };

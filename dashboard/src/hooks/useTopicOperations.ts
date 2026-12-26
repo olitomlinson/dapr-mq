@@ -38,7 +38,7 @@ export const useTopicOperations = (topicId: string) => {
     setIsPublishing(true);
     try {
       const response = await topicApi.publish(topicId, {
-        items: [{ item: payload, priority, idempotencyKey: idempotencyKey || undefined }],
+        items: [{ payload: JSON.stringify(payload), priority, idempotencyKey: idempotencyKey || undefined }],
       });
       setLastPublish(response);
       setCurrentPayload(generatePayload());

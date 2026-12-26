@@ -8,7 +8,7 @@ export {
   type DequeueStreamOptions,
   type RetryOptions,
 } from "./client.js";
-export { PayloadStream, StreamedItem, type DequeueStreamResult, type PayloadReference } from "./payload.js";
+export { PayloadStream, StreamedItem, type DequeueStreamResult, type DeliveredPayload } from "./payload.js";
 export {
   SessionQueueConsumer,
   type SessionQueueConsumerOptions,
@@ -38,7 +38,7 @@ export type {
   AcknowledgeBatchResult,
   LockAcknowledgeResult,
 } from "./types.js";
-export { AcknowledgeOutcome } from "./types.js";
+export { AcknowledgeOutcome, jsonItem } from "./types.js";
 export {
   DaprMQError,
   DaprMQUnavailableError,

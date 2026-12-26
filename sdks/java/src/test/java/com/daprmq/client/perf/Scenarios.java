@@ -246,7 +246,7 @@ public final class Scenarios {
         long publishedAt = System.currentTimeMillis();
         List<EnqueueItem> items = new ArrayList<>(count);
         for (int n = seq; n < seq + count; n++) {
-            items.add(new EnqueueItem(Map.of("worker", worker, "seq", n, "publishedAt", publishedAt, "pad", pad)));
+            items.add(EnqueueItem.json(Map.of("worker", worker, "seq", n, "publishedAt", publishedAt, "pad", pad)));
         }
         return items;
     }
@@ -300,10 +300,10 @@ public final class Scenarios {
                 .sessionIdleTimeoutSeconds(s.sessionIdleTimeoutSeconds())
                 .drainTimeoutMillis(5000), ctx -> {
             double start = clock.ms();
-            double deliveryLatencyMs = System.currentTimeMillis() - ctx.item().get("publishedAt").asLong();
+            double deliveryLatencyMs = System.currentTimeMillis() - ctx.json().get("publishedAt").asLong();
             Thread.sleep(s.settleMs());
             double end = clock.ms();
-            int seq = ctx.item().get("seq").asInt();
+            int seq = ctx.json().get("seq").asInt();
             handlers.add(new HandlerRecord(ctx.sessionId(), seq, start, end, deliveryLatencyMs));
             if (seen.add(ctx.sessionId() + "/" + seq) && seen.size() == expected) {
                 completedMs.compareAndSet(null, end);
@@ -377,7 +377,7 @@ public final class Scenarios {
         long publishedAt = System.currentTimeMillis();
         List<EnqueueItem> items = new ArrayList<>(count);
         for (int seq = from; seq < from + count; seq++) {
-            items.add(new EnqueueItem(Map.of("session", session, "seq", seq, "publishedAt", publishedAt), 1, null, session));
+            items.add(EnqueueItem.json(Map.of("session", session, "seq", seq, "publishedAt", publishedAt), 1, null, session));
         }
         requireEnqueued(client.enqueue(queueId, items), count, "Publishing to session " + session);
     }
@@ -404,8 +404,8 @@ public final class Scenarios {
                 .strictOrder(s.strictOrder())
                 .drainTimeoutMillis(5000), ctx -> {
             double start = clock.ms();
-            double deliveryLatencyMs = System.currentTimeMillis() - ctx.item().get("publishedAt").asLong();
-            int seq = ctx.item().get("seq").asInt();
+            double deliveryLatencyMs = System.currentTimeMillis() - ctx.json().get("publishedAt").asLong();
+            int seq = ctx.json().get("seq").asInt();
             int settleMs = s.handlerMs(seq);
             if (settleMs > 0) {
                 Thread.sleep(settleMs);
@@ -473,7 +473,7 @@ public final class Scenarios {
         long publishedAt = System.currentTimeMillis();
         List<EnqueueItem> items = new ArrayList<>(count);
         for (int seq = from; seq < from + count; seq++) {
-            items.add(new EnqueueItem(Map.of("seq", seq, "publishedAt", publishedAt)));
+            items.add(EnqueueItem.json(Map.of("seq", seq, "publishedAt", publishedAt)));
         }
         requireEnqueued(client.enqueue(queueId, items), count, "Publishing to " + queueId);
     }

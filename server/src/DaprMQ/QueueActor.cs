@@ -86,10 +86,19 @@ public record QueueMetadata
 /// <summary>
 /// Queue segment item containing item data.
 /// </summary>
-public record QueueSegmentItem
+public record QueueSegmentItem : ITypedPayload
 {
-    [JsonConverter(typeof(ItemJsonConverter))]
-    public required string ItemJson { get; init; }
+    [JsonConverter(typeof(PayloadConverter))]
+    [JsonPropertyName("p")]
+    public string? Payload { get; init; }
+
+    /// <summary>See EnqueueItem.PayloadBase64.</summary>
+    [JsonPropertyName("b")]
+    public string? PayloadBase64 { get; init; }
+
+    /// <summary>See EnqueueItem.ContentType: null for application/json.</summary>
+    [JsonPropertyName("c")]
+    public string? ContentType { get; init; }
 
     /// <summary>
     /// Monotonic position stamp, taken from ActorMetadata.NextSequence at enqueue and never
@@ -98,6 +107,7 @@ public record QueueSegmentItem
     /// position it left from regardless of how the expiries were batched. Required rather than
     /// defaulted: an unstamped item would silently sort equal to every other unstamped item.
     /// </summary>
+    [JsonPropertyName("s")]
     public required long Sequence { get; init; }
 
     /// <summary>
@@ -107,6 +117,8 @@ public record QueueSegmentItem
     /// a poison message cycling forever. Note this counts *detected* lapses: expiry is swept lazily,
     /// so escalation tracks consumer activity rather than wall-clock time.
     /// </summary>
+    [JsonPropertyName("d")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int DeliveryCount { get; init; }
 
     /// <summary>
@@ -114,21 +126,26 @@ public record QueueSegmentItem
     /// only items queued before message expiry existed, or planted by tests. Checked while the item
     /// waits in the queue, and again whenever it would go back into it.
     /// </summary>
+    [JsonPropertyName("x")]
     public double? ExpiryAt { get; init; }
 
     /// <summary>The time to live ExpiryAt was computed from.</summary>
+    [JsonPropertyName("xt")]
     public int? ExpiryTtlSeconds { get; init; }
 
     /// <summary>The producer's time to live, kept once the item is dead-lettered. Null otherwise.</summary>
+    [JsonPropertyName("ox")]
     public int? OriginalExpiryTtlSeconds { get; init; }
 
     /// <summary>
-    /// Where the payload is stored when it was offloaded; ItemJson is then empty. Set only by the API
+    /// Where the payload is stored when it was offloaded; Payload and PayloadBase64 are then null. Set only by the API
     /// server. Carried through every move so the blob is deleted once the item is finished with.
     /// </summary>
+    [JsonPropertyName("bl")]
     public BlobRef? Blob { get; init; }
 
     /// <summary>See EnqueueItem.ApplicationProperties. Carried through every move.</summary>
+    [JsonPropertyName("ap")]
     public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
 }
 
@@ -136,28 +153,45 @@ public record QueueSegmentItem
 /// Lock state for DequeueLocked operations.
 /// Stores the dequeued item data along with lock metadata.
 /// </summary>
-public record LockState
+public record LockState : ITypedPayload
 {
+    [JsonPropertyName("l")]
     public required string LockId { get; init; }
+    [JsonPropertyName("ca")]
     public required double CreatedAt { get; init; }
+    [JsonPropertyName("le")]
     public required double ExpiresAt { get; init; }
+    [JsonPropertyName("pr")]
     public required int Priority { get; init; }
-    public required int HeadSegment { get; init; }  // Kept for debugging/backward compat
-    [JsonConverter(typeof(ItemJsonConverter))]
-    public required string ItemJson { get; init; }  // Stores dequeued item
-    public required bool CompetingConsumerMode { get; init; }  // Whether competing consumers are enabled for this lock
+    [JsonConverter(typeof(PayloadConverter))]
+    [JsonPropertyName("p")]
+    public string? Payload { get; init; }
+
+    /// <summary>See EnqueueItem.PayloadBase64.</summary>
+    [JsonPropertyName("b")]
+    public string? PayloadBase64 { get; init; }
+
+    /// <summary>See EnqueueItem.ContentType: null for application/json.</summary>
+    [JsonPropertyName("c")]
+    public string? ContentType { get; init; }
+    [JsonPropertyName("cc")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CompetingConsumerMode { get; init; }  // Whether competing consumers are enabled for this lock. Not required: it is omitted from state when false.
 
     /// <summary>
     /// The item's QueueSegmentItem.Sequence, carried across the dequeue -> lock -> restore round trip
     /// so expiry can put it back where it came from. Not required: a lock planted directly in state
     /// (tests, repair tooling) restores ahead of everything, which is the safe direction.
     /// </summary>
+    [JsonPropertyName("s")]
     public long Sequence { get; init; }
 
     /// <summary>
     /// Carried through from the queued item so the count survives the dequeue -> lock -> requeue round
     /// trip rather than resetting each time the item is locked. See QueueSegmentItem.DeliveryCount.
     /// </summary>
+    [JsonPropertyName("d")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int DeliveryCount { get; init; }
 
     /// <summary>
@@ -165,18 +199,23 @@ public record LockState
     /// the lock's own expiry. The consumer holding the lock may settle the item after it passes; it is
     /// checked again only if the item would go back into the queue. See QueueSegmentItem.ExpiryAt.
     /// </summary>
+    [JsonPropertyName("x")]
     public double? ExpiryAt { get; init; }
 
     /// <summary>See QueueSegmentItem.ExpiryTtlSeconds.</summary>
+    [JsonPropertyName("xt")]
     public int? ExpiryTtlSeconds { get; init; }
 
     /// <summary>See QueueSegmentItem.OriginalExpiryTtlSeconds.</summary>
+    [JsonPropertyName("ox")]
     public int? OriginalExpiryTtlSeconds { get; init; }
 
     /// <summary>See QueueSegmentItem.Blob.</summary>
+    [JsonPropertyName("bl")]
     public BlobRef? Blob { get; init; }
 
     /// <summary>See EnqueueItem.ApplicationProperties. Carried through every move.</summary>
+    [JsonPropertyName("ap")]
     public IReadOnlyDictionary<string, string>? ApplicationProperties { get; init; }
 }
 
@@ -187,6 +226,7 @@ public record LockState
 /// </summary>
 public record IdempotencyMarker
 {
+    [JsonPropertyName("ca")]
     public required double CreatedAt { get; init; }
 }
 
@@ -1009,7 +1049,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         // One priority per batch: moving a very large head item (MergeAtHeadAsync) saves partway through a
         // restore, which must not commit another priority's half-staged one.
         var batches = locks.GroupBy(l => l.Priority).OrderBy(g => g.Key)
-            .SelectMany(g => InlineBatches(g.OrderByDescending(l => l.Item.Sequence), l => PayloadStoreConfig.InlineSize(l.Item.ItemJson, l.Item.ApplicationProperties))).ToList();
+            .SelectMany(g => InlineBatches(g.OrderByDescending(l => l.Item.Sequence), l => PayloadStoreConfig.InlineSize(l.Item.Stored(), l.Item.ApplicationProperties))).ToList();
         for (int b = 0; b < batches.Count; b++)
         {
             if (b > 0)
@@ -1040,7 +1080,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     private async Task<int> DeadLetterExpiredLocksAsync(List<(string LockId, LockState Lock)> locks)
     {
         int removed = 0;
-        foreach (var batch in InlineBatches(locks, l => PayloadStoreConfig.InlineSize(l.Lock.ItemJson, l.Lock.ApplicationProperties)))
+        foreach (var batch in InlineBatches(locks, l => PayloadStoreConfig.InlineSize(l.Lock.Stored(), l.Lock.ApplicationProperties)))
         {
             if (!await TryDeadLetterAsync(batch.Select(l => DeadLetterItem(l.Lock)).ToList()))
             {
@@ -1141,12 +1181,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     private static QueueSegmentItem ReclaimedItem(LockState lockData, int deliveryCount) =>
         new()
         {
-            ItemJson = lockData.ItemJson,
+            Payload = lockData.Payload,
             DeliveryCount = deliveryCount,
             Sequence = lockData.Sequence,
             ExpiryAt = lockData.ExpiryAt,
             ExpiryTtlSeconds = lockData.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = lockData.OriginalExpiryTtlSeconds,
+            PayloadBase64 = lockData.PayloadBase64,
+            ContentType = lockData.ContentType,
             Blob = lockData.Blob,
             ApplicationProperties = lockData.ApplicationProperties
         };
@@ -1197,13 +1239,12 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// </summary>
     private async Task<bool> EnqueueInternal(EnqueueItem item)
     {
-        string itemJson = item.ItemJson;
         int priority = item.Priority;
 
         // Validation
-        if (string.IsNullOrEmpty(itemJson) && item.Blob == null)
+        if (item.Stored().Length == 0 && item.Blob == null)
         {
-            Logger.LogWarning("Enqueue failed: ItemJson is empty");
+            Logger.LogWarning("Enqueue failed: Payload is empty");
             return false;
         }
 
@@ -1218,12 +1259,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
         var segmentItem = new QueueSegmentItem
         {
-            ItemJson = itemJson,
+            Payload = item.Payload,
             DeliveryCount = 0,
             Sequence = metadata.NextSequence,
             ExpiryAt = item.ExpiryAt,
             ExpiryTtlSeconds = item.ExpiryTtlSeconds,
             OriginalExpiryTtlSeconds = item.OriginalExpiryTtlSeconds,
+            PayloadBase64 = item.PayloadBase64,
+            ContentType = item.ContentType,
             Blob = item.Blob,
             ApplicationProperties = item.ApplicationProperties
         };
@@ -1294,8 +1337,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             // Validate all items before processing (fail fast)
             foreach (var item in request.Items)
             {
-                // An offloaded item's payload is in its Blob, so only its ItemJson is empty.
-                if (string.IsNullOrEmpty(item.ItemJson) && item.Blob == null)
+                // An offloaded item's payload is in its Blob, so only its Payload is empty.
+                if (item.Stored().Length == 0 && item.Blob == null)
                 {
                     Logger.LogWarning("Enqueue failed: Item JSON is empty");
                     return new EnqueueResponse
@@ -1354,11 +1397,11 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 int tail = metadata.Queues.TryGetValue(priority, out var queueMeta) ? queueMeta.TailSegment : 0;
                 var segment = await StateManager.TryGetStateAsync<Queue<QueueSegmentItem>>($"queue_{priority}_seg_{tail}");
                 // The smallest item is the likeliest to be added to the tail rather than to a new segment.
-                var smallest = request.Items.Where(i => i.Priority == priority).MinBy(i => i.ItemJson.Length)!;
+                var smallest = request.Items.Where(i => i.Priority == priority).MinBy(i => i.Stored().Length)!;
                 if (segment.HasValue
-                    && await Segments(priority).NextSegmentAsync(queueMeta, new QueueSegmentItem { ItemJson = smallest.ItemJson, ApplicationProperties = smallest.ApplicationProperties, Sequence = 0 }) == tail)
+                    && await Segments(priority).NextSegmentAsync(queueMeta, new QueueSegmentItem { Payload = smallest.Payload, PayloadBase64 = smallest.PayloadBase64, ApplicationProperties = smallest.ApplicationProperties, Sequence = 0 }) == tail)
                 {
-                    rewritten.AddRange(segment.Value.Select(i => i.ItemJson));
+                    rewritten.AddRange(segment.Value.Select(i => i.Stored()));
                 }
             }
 
@@ -1579,7 +1622,6 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         for (int i = 0; i < request.Count; i++)
         {
             var (response, priority, segmentItem) = await DequeueWithPriorityAsync(expired, fits: budget.Fits);
-            var itemJson = segmentItem?.ItemJson;
 
             // Out of expiry budget: commit the removals, and the caller calls again unless it already
             // has items.
@@ -1625,11 +1667,13 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             // Add the dequeued item
             items.Add(new DequeueItem
             {
-                ItemJson = itemJson!,
+                Payload = segmentItem!.Payload,
                 Priority = priority,
                 ExpiryAt = segmentItem!.ExpiryAt,
                 ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
                 OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
+                PayloadBase64 = segmentItem.PayloadBase64,
+                ContentType = segmentItem.ContentType,
                 Blob = segmentItem.Blob,
                 ApplicationProperties = segmentItem.ApplicationProperties
             });
@@ -1790,13 +1834,13 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         private bool _any;
 
         public bool Fits(QueueSegmentItem item) =>
-            !_any || (_used + (config.DeliverySize(item.ItemJson, item.Blob) + PayloadStoreConfig.PropertiesSize(item.ApplicationProperties)) <= config.BatchBudgetBytes
-                && _inline + PayloadStoreConfig.InlineSize(item.ItemJson, item.ApplicationProperties) <= config.TurnInlineMaxBytes);
+            !_any || (_used + (config.DeliverySize(item) + PayloadStoreConfig.PropertiesSize(item.ApplicationProperties)) <= config.BatchBudgetBytes
+                && _inline + PayloadStoreConfig.InlineSize(item.Stored(), item.ApplicationProperties) <= config.TurnInlineMaxBytes);
 
         public void Add(QueueSegmentItem item)
         {
-            _used += (config.DeliverySize(item.ItemJson, item.Blob) + PayloadStoreConfig.PropertiesSize(item.ApplicationProperties));
-            _inline += PayloadStoreConfig.InlineSize(item.ItemJson, item.ApplicationProperties);
+            _used += (config.DeliverySize(item) + PayloadStoreConfig.PropertiesSize(item.ApplicationProperties));
+            _inline += PayloadStoreConfig.InlineSize(item.Stored(), item.ApplicationProperties);
             _any = true;
         }
     }
@@ -1815,14 +1859,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         /// <summary>Whether another item stays within the inline budget; the first always does. Spends the budget if not.</summary>
         public bool Fits(QueueSegmentItem item)
         {
-            _full = Items.Count > 0 && _inline + PayloadStoreConfig.InlineSize(item.ItemJson, item.ApplicationProperties) > inlineBudget;
+            _full = Items.Count > 0 && _inline + PayloadStoreConfig.InlineSize(item.Stored(), item.ApplicationProperties) > inlineBudget;
             return !_full;
         }
 
         public void Add(QueueSegmentItem item, int priority)
         {
             Items.Add((item, priority));
-            _inline += PayloadStoreConfig.InlineSize(item.ItemJson, item.ApplicationProperties);
+            _inline += PayloadStoreConfig.InlineSize(item.Stored(), item.ApplicationProperties);
         }
     }
 
@@ -1916,7 +1960,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         }
 
         var items = expired.Items
-            .Select(e => DeadLetterItem(e.Item.ItemJson, e.Item.Blob, e.Priority, e.Item.ExpiryTtlSeconds, e.Item.ApplicationProperties))
+            .Select(e => DeadLetterItem(e.Item, e.Priority, e.Item.ExpiryTtlSeconds, e.Item.ApplicationProperties))
             .ToList();
         if (!await TryDeadLetterAsync(items))
         {
@@ -1935,12 +1979,14 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// An item as it is enqueued to the dead-letter queue: its expiry replaced by the dead-letter period
     /// from now, and the producer's time to live kept in OriginalExpiryTtlSeconds.
     /// </summary>
-    private EnqueueItem DeadLetterItem(string itemJson, BlobRef? blob, int priority, int? expiryTtlSeconds,
+    private EnqueueItem DeadLetterItem(ITypedPayload payload, int priority, int? expiryTtlSeconds,
         IReadOnlyDictionary<string, string>? applicationProperties) =>
         new()
         {
-            ItemJson = itemJson,
-            Blob = blob,
+            Payload = payload.Payload,
+            PayloadBase64 = payload.PayloadBase64,
+            ContentType = payload.ContentType,
+            Blob = payload.Blob,
             ApplicationProperties = applicationProperties,
             Priority = priority,
             ExpiryAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + _expiryConfig.DeadLetterExpiryTtlSeconds,
@@ -1949,7 +1995,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         };
 
     private EnqueueItem DeadLetterItem(LockState lockData) =>
-        DeadLetterItem(lockData.ItemJson, lockData.Blob, lockData.Priority, lockData.ExpiryTtlSeconds, lockData.ApplicationProperties);
+        DeadLetterItem(lockData, lockData.Priority, lockData.ExpiryTtlSeconds, lockData.ApplicationProperties);
 
     /// <summary>Enqueues items to this queue's dead-letter queue in one call. False on any failure.</summary>
     /// <summary>
@@ -2095,10 +2141,9 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 // Dequeue item (removes from queue) and store in lock
                 // Skip lock check to allow parallel locks
                 var (dequeueResult, priority, segmentItem) = await DequeueWithPriorityAsync(expired, skipLockCheck: true, fits: budget.Fits);
-                var itemJson = segmentItem?.ItemJson;
 
                 // If queue is empty, or the expiry budget is spent, return partial results
-                if (itemJson == null)
+                if (segmentItem == null)
                 {
                     break;
                 }
@@ -2112,14 +2157,15 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     CreatedAt = nowUnix,
                     ExpiresAt = lockExpiresAt,
                     Priority = priority,
-                    HeadSegment = 0,  // No longer used but kept for backward compat
-                    ItemJson = itemJson!,
+                    Payload = segmentItem.Payload,
                     CompetingConsumerMode = request.AllowCompetingConsumers,
                     DeliveryCount = segmentItem!.DeliveryCount,
                     Sequence = segmentItem.Sequence,
                     ExpiryAt = segmentItem.ExpiryAt,
                     ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
                     OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
+                    PayloadBase64 = segmentItem.PayloadBase64,
+                    ContentType = segmentItem.ContentType,
                     Blob = segmentItem.Blob,
                     ApplicationProperties = segmentItem.ApplicationProperties
                 };
@@ -2132,7 +2178,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 // Add to response items
                 lockedItems.Add(new DequeueLockedItem
                 {
-                    ItemJson = itemJson,
+                    Payload = segmentItem.Payload,
                     Priority = priority,
                     LockId = lockId,
                     LockExpiresAt = lockExpiresAt,
@@ -2140,6 +2186,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                     ExpiryAt = segmentItem.ExpiryAt,
                     ExpiryTtlSeconds = segmentItem.ExpiryTtlSeconds,
                     OriginalExpiryTtlSeconds = segmentItem.OriginalExpiryTtlSeconds,
+                    PayloadBase64 = segmentItem.PayloadBase64,
+                    ContentType = segmentItem.ContentType,
                     Blob = segmentItem.Blob,
                     ApplicationProperties = segmentItem.ApplicationProperties
                 });
@@ -2916,7 +2964,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     /// <summary>A priority's segmented list. Segments live at "queue_{priority}_seg_{n}" (see SegmentKey).</summary>
     private SegmentedQueue<QueueSegmentItem> Segments(int priority) =>
         new(StateManager, $"queue_{priority}", MaxSegmentSize, Logger, _payloadConfig.SegmentMaxBytes,
-            i => PayloadStoreConfig.InlineSize(i.ItemJson, i.ApplicationProperties));
+            i => PayloadStoreConfig.InlineSize(i.Stored(), i.ApplicationProperties));
 
     /// <summary>
     /// Offloads a priority's full segments beyond the buffer, and stages the updated range. Called after

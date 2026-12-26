@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-from daprmq_client import DaprMQClient, EnqueueItem, SessionMessageContext, SessionQueueConsumer, SessionQueueConsumerOptions
+from daprmq_client import DaprMQClient, EnqueueItem, json_item, SessionMessageContext, SessionQueueConsumer, SessionQueueConsumerOptions
 
 ITEMS_PER_SESSION = 5
 SLOW_HANDLER_SECONDS = 0.3
@@ -15,7 +15,7 @@ async def test_k02_multi_session_preserves_per_session_order_and_isolates_throug
     for seq in range(1, ITEMS_PER_SESSION + 1):
         for session_id in ("fast", "slow"):
             await client.enqueue(
-                queue_id, [EnqueueItem({"sessionId": session_id, "seq": seq}, priority=1, session_id=session_id)]
+                queue_id, [json_item({"sessionId": session_id, "seq": seq}, priority=1, session_id=session_id)]
             )
 
     observed: dict[str, list[int]] = {"fast": [], "slow": []}
@@ -27,7 +27,7 @@ async def test_k02_multi_session_preserves_per_session_order_and_isolates_throug
         if ctx.session_id == "slow":
             await asyncio.sleep(SLOW_HANDLER_SECONDS)
 
-        observed[ctx.session_id].append(ctx.item["seq"])
+        observed[ctx.session_id].append(ctx.decode_json()["seq"])
         if len(observed[ctx.session_id]) == ITEMS_PER_SESSION:
             if ctx.session_id == "fast":
                 fast_completed_at.append(time.monotonic() - started)
@@ -59,7 +59,7 @@ async def test_k02_multi_session_preserves_per_session_order_and_isolates_throug
 
 async def test_k09_stop_drains_in_flight_handlers_and_releases_sessions(client: DaprMQClient, queue_id: str) -> None:
     session_id = "drain-on-stop"
-    await client.enqueue(queue_id, [EnqueueItem({"seq": 1}, priority=1, session_id=session_id)])
+    await client.enqueue(queue_id, [json_item({"seq": 1}, priority=1, session_id=session_id)])
     entered = asyncio.Event()
     completed: list[bool] = []
 

@@ -25,7 +25,7 @@ public class MessageExpiryTests(DaprTestFixture fixture)
 
     private async Task<HttpResponseMessage> EnqueueAsync(string queueId, int id, int? expiryTtlSeconds)
     {
-        var item = new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id }), Priority: 1, ExpiryTtlSeconds: expiryTtlSeconds);
+        var item = new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id }).GetRawText(), Priority: 1, ExpiryTtlSeconds: expiryTtlSeconds);
         return await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest([item]));
     }
 
@@ -37,7 +37,7 @@ public class MessageExpiryTests(DaprTestFixture fixture)
         return fixture.ApiClient.SendAsync(request);
     }
 
-    private static int IdOf(object item) => ((JsonElement)item).GetProperty("id").GetInt32();
+    private static int IdOf(string? payload) => JsonDocument.Parse(payload!).RootElement.GetProperty("id").GetInt32();
 
     [Fact]
     public async Task ExpiredItem_IsNotDelivered()
@@ -64,7 +64,7 @@ public class MessageExpiryTests(DaprTestFixture fixture)
         var response = await DequeueAsync(queueId, requireAck: true);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var result = await response.Content.ReadFromJsonAsync<ApiDequeueLockedResponse>();
-        Assert.Equal(2, IdOf(Assert.Single(result!.Items).Item));
+        Assert.Equal(2, IdOf(Assert.Single(result!.Items).Payload));
     }
 
     [Fact]
@@ -125,7 +125,7 @@ public class MessageExpiryTests(DaprTestFixture fixture)
 
     private static Rpc.EnqueueRequest GrpcEnqueue(string queueId, int id, int? expiryTtlSeconds)
     {
-        var item = new Rpc.EnqueueItem { ItemJson = $"{{\"id\":{id}}}", Priority = 1 };
+        var item = new Rpc.EnqueueItem { Payload = $"{{\"id\":{id}}}", Priority = 1 };
         if (expiryTtlSeconds is int ttl)
         {
             item.ExpiryTtlSeconds = ttl;

@@ -18,7 +18,7 @@ public class MessageExpiryTests(DaprTestFixture fixture) : IntegrationTestBase(f
     {
         var client = CreateClient();
         var queueId = NewQueueId();
-        await client.EnqueueAsync(queueId, [new EnqueueItemDto(Json("""{"seq":1}"""), ExpiryTtlSeconds: 1)]);
+        await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(Json("""{"seq":1}"""), ExpiryTtlSeconds: 1)]);
 
         await Task.Delay(TimeSpan.FromSeconds(2.5));
 
@@ -32,8 +32,8 @@ public class MessageExpiryTests(DaprTestFixture fixture) : IntegrationTestBase(f
         var queueId = NewQueueId();
         double before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         await client.EnqueueAsync(queueId, [
-            new EnqueueItemDto(Json("""{"seq":1}"""), ExpiryTtlSeconds: 3600),
-            new EnqueueItemDto(Json("""{"seq":2}"""), ExpiryTtlSeconds: 7200)
+            EnqueueItemDto.Json(Json("""{"seq":1}"""), ExpiryTtlSeconds: 3600),
+            EnqueueItemDto.Json(Json("""{"seq":2}"""), ExpiryTtlSeconds: 7200)
         ]);
 
         var locked = Assert.Single((await client.DequeueLockedAsync(queueId))!.Items);
@@ -57,7 +57,7 @@ public class MessageExpiryTests(DaprTestFixture fixture) : IntegrationTestBase(f
     {
         var client = CreateClient();
         var queueId = NewQueueId();
-        await client.EnqueueAsync(queueId, [new EnqueueItemDto(Json("""{"seq":1}"""), ExpiryTtlSeconds: 3600)]);
+        await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(Json("""{"seq":1}"""), ExpiryTtlSeconds: 3600)]);
         var locked = Assert.Single((await client.DequeueLockedAsync(queueId))!.Items);
         await client.DeadLetterAsync(queueId, locked.LockId);
 

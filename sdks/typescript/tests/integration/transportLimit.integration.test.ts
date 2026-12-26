@@ -26,7 +26,7 @@ describe.skipIf(!dockerAvailable())("Transport limits (integration)", () => {
     // {"data":"..."} adds 11 bytes, so the payload is exactly the delivery cap.
     const dataLength = 4 * 1024 * 1024 - 11;
     const queueId = `ts-it-${randomUUID().replaceAll("-", "")}`;
-    await client.enqueue(queueId, [{ item: { data: "a".repeat(dataLength) } }]);
+    await client.enqueue(queueId, [{ text: JSON.stringify({ data: "a".repeat(dataLength) }) }]);
 
     let resolve!: (length: number) => void;
     const received = new Promise<number>((r, reject) => {
@@ -34,7 +34,7 @@ describe.skipIf(!dockerAvailable())("Transport limits (integration)", () => {
       setTimeout(() => reject(new Error("no message handled")), 30_000);
     });
     const consumer = new QueueConsumer(client, queueId, {}, async (ctx: QueueMessageContext) => {
-      resolve((ctx.item as { data: string }).data.length);
+      resolve((ctx.decodeJson() as { data: string }).data.length);
     });
     consumer.start();
     try {

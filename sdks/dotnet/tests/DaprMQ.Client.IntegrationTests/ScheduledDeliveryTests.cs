@@ -14,7 +14,7 @@ public class ScheduledDeliveryTests(DaprTestFixture fixture) : IntegrationTestBa
         var client = CreateClient();
         var queueId = NewQueueId();
 
-        var result = await client.EnqueueAsync(queueId, [new EnqueueItemDto(Json("""{"seq":1}"""), DeliverAt: DateTimeOffset.UtcNow.AddSeconds(3))]);
+        var result = await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(Json("""{"seq":1}"""), DeliverAt: DateTimeOffset.UtcNow.AddSeconds(3))]);
 
         Assert.Single(result.ScheduleIds!);
         Assert.Null(await client.DequeueLockedAsync(queueId));
@@ -35,7 +35,7 @@ public class ScheduledDeliveryTests(DaprTestFixture fixture) : IntegrationTestBa
     {
         var client = CreateClient();
         var queueId = NewQueueId();
-        var result = await client.EnqueueAsync(queueId, [new EnqueueItemDto(Json("""{"seq":1}"""), DeliverAt: DateTimeOffset.UtcNow.AddSeconds(2))]);
+        var result = await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(Json("""{"seq":1}"""), DeliverAt: DateTimeOffset.UtcNow.AddSeconds(2))]);
         var scheduleId = Assert.Single(result.ScheduleIds!);
 
         await client.CancelScheduledAsync(queueId, scheduleId);

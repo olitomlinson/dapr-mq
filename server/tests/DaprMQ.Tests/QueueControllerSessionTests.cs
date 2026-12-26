@@ -271,7 +271,7 @@ public class QueueControllerSessionTests
         var itemElement = JsonSerializer.SerializeToElement(new { value = "test" });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, SessionId: "s1")
+            new ApiEnqueueItem(itemElement.GetRawText(), SessionId: "s1")
         });
 
         var result = await controller.Enqueue("test-queue", request);
@@ -292,7 +292,7 @@ public class QueueControllerSessionTests
 
         var controller = CreateController(actorInvoker: mockInvoker.Object);
         var itemElement = JsonSerializer.SerializeToElement(new { value = "test" });
-        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement) });
+        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText()) });
 
         await controller.Enqueue("test-queue", request);
 
@@ -313,8 +313,8 @@ public class QueueControllerSessionTests
         var itemElement = JsonSerializer.SerializeToElement(new { value = "test" });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, SessionId: "s1"),
-            new ApiEnqueueItem(itemElement, SessionId: "s1")
+            new ApiEnqueueItem(itemElement.GetRawText(), SessionId: "s1"),
+            new ApiEnqueueItem(itemElement.GetRawText(), SessionId: "s1")
         });
 
         var result = await controller.Enqueue("test-queue", request);
@@ -335,8 +335,8 @@ public class QueueControllerSessionTests
         var itemElement = JsonSerializer.SerializeToElement(new { value = "test" });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, SessionId: "s1"),
-            new ApiEnqueueItem(itemElement, SessionId: "s2")
+            new ApiEnqueueItem(itemElement.GetRawText(), SessionId: "s1"),
+            new ApiEnqueueItem(itemElement.GetRawText(), SessionId: "s2")
         });
 
         var result = await controller.Enqueue("test-queue", request);
@@ -353,8 +353,8 @@ public class QueueControllerSessionTests
         var itemElement = JsonSerializer.SerializeToElement(new { value = "test" });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement),
-            new ApiEnqueueItem(itemElement, SessionId: "s1")
+            new ApiEnqueueItem(itemElement.GetRawText()),
+            new ApiEnqueueItem(itemElement.GetRawText(), SessionId: "s1")
         });
 
         var result = await controller.Enqueue("test-queue", request);
@@ -376,7 +376,7 @@ public class QueueControllerSessionTests
 
         var controller = CreateController(actorInvoker: mockQueueInvoker.Object, sessionCoordinatorActorInvoker: mockSessionCoordinatorInvoker.Object);
         var itemElement = JsonSerializer.SerializeToElement(new { value = "test" });
-        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, SessionId: "s1") });
+        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), SessionId: "s1") });
 
         await controller.Enqueue("test-queue", request);
 
@@ -390,7 +390,7 @@ public class QueueControllerSessionTests
         var itemElement = JsonSerializer.SerializeToElement(new { value = "test" });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, SessionId: new string('a', 257))
+            new ApiEnqueueItem(itemElement.GetRawText(), SessionId: new string('a', 257))
         });
 
         var result = await controller.Enqueue("test-queue", request);

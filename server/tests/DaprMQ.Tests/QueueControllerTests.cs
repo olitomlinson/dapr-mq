@@ -83,7 +83,7 @@ public class QueueControllerTests
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test" });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1)
         });
 
         // Act
@@ -115,9 +115,9 @@ public class QueueControllerTests
 
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(item1, Priority: 1),
-            new ApiEnqueueItem(item2, Priority: 0),
-            new ApiEnqueueItem(item3, Priority: 1)
+            new ApiEnqueueItem(item1.GetRawText(), Priority: 1),
+            new ApiEnqueueItem(item2.GetRawText(), Priority: 0),
+            new ApiEnqueueItem(item3.GetRawText(), Priority: 1)
         });
 
         // Act
@@ -148,7 +148,7 @@ public class QueueControllerTests
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1, value = "test" });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: 1, IdempotencyKey: "my-key-123")
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1, IdempotencyKey: "my-key-123")
         });
 
         // Act
@@ -173,7 +173,7 @@ public class QueueControllerTests
 
         var controller = CreateController(mockInvoker.Object);
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1 });
-        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement, Priority: 1) });
+        var request = new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1) });
 
         // Act
         var result = await controller.Enqueue("test-queue", request);
@@ -227,7 +227,7 @@ public class QueueControllerTests
         var itemElement = JsonSerializer.SerializeToElement(new { id = 1 });
         var request = new ApiEnqueueRequest(new List<ApiEnqueueItem>
         {
-            new ApiEnqueueItem(itemElement, Priority: -1)
+            new ApiEnqueueItem(itemElement.GetRawText(), Priority: -1)
         });
 
         // Act
@@ -250,7 +250,7 @@ public class QueueControllerTests
         for (int i = 0; i < 10001; i++)
         {
             var itemElement = JsonSerializer.SerializeToElement(new { id = i });
-            items.Add(new ApiEnqueueItem(itemElement, Priority: 1));
+            items.Add(new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1));
         }
 
         var request = new ApiEnqueueRequest(items);
@@ -271,7 +271,7 @@ public class QueueControllerTests
     /// This test verifies the expected behavior for DequeueLocked when successfully creating a lock.
     ///
     /// Expected behavior:
-    /// - Actor returns: Locked=true, LockId="xyz123", ItemJson="...", LockExpiresAt=timestamp
+    /// - Actor returns: Locked=true, LockId="xyz123", Payload="...", LockExpiresAt=timestamp
     /// - Controller should return: HTTP 200 OK with ApiDequeueLockedResponse containing all fields
     ///
     /// This is the bug we fixed - controller was incorrectly returning 423 for this case.
@@ -293,7 +293,7 @@ public class QueueControllerTests
                 {
                     new DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":1}",
+                        Payload = "{\"id\":1}",
                         Priority = 1,
                         LockId = "test-lock-123",
                         LockExpiresAt = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds()
@@ -322,7 +322,7 @@ public class QueueControllerTests
     /// This test verifies the expected behavior for DequeueLocked when queue is already locked.
     ///
     /// Expected behavior:
-    /// - Actor returns: Locked=true, LockId=null, ItemJson=null, Message="Queue is locked..."
+    /// - Actor returns: Locked=true, LockId=null, Payload=null, Message="Queue is locked..."
     /// - Controller should return: HTTP 423 Locked with ApiLockedResponse
     /// </summary>
     [Fact]
@@ -359,7 +359,7 @@ public class QueueControllerTests
     /// This test verifies the expected behavior for DequeueLocked when queue is empty.
     ///
     /// Expected behavior:
-    /// - Actor returns: IsEmpty=true, Locked=false, ItemJson=null
+    /// - Actor returns: IsEmpty=true, Locked=false, Payload=null
     /// - Controller should return: HTTP 204 No Content
     /// </summary>
     [Fact]
@@ -429,7 +429,7 @@ public class QueueControllerTests
     /// This test verifies the expected behavior for regular Dequeue when successful.
     ///
     /// Expected behavior:
-    /// - Actor returns: Items=[{ItemJson="...", Priority=1}], Locked=false, IsEmpty=false
+    /// - Actor returns: Items=[{Payload="...", Priority=1}], Locked=false, IsEmpty=false
     /// - Controller should return: HTTP 200 OK with ApiDequeueResponse
     /// </summary>
     [Fact]
@@ -446,7 +446,7 @@ public class QueueControllerTests
             {
                 Items = new List<DequeueItem>
                 {
-                    new DequeueItem { ItemJson = "{\"id\":1}", Priority = 1 }
+                    new DequeueItem { Payload = "{\"id\":1}", Priority = 1 }
                 },
                 Locked = false,
                 IsEmpty = false
@@ -1036,9 +1036,9 @@ public class QueueControllerTests
             {
                 Items = new List<DequeueItem>
                 {
-                    new DequeueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                    new DequeueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                    new DequeueItem { ItemJson = "{\"id\":3}", Priority = 1 }
+                    new DequeueItem { Payload = "{\"id\":1}", Priority = 1 },
+                    new DequeueItem { Payload = "{\"id\":2}", Priority = 1 },
+                    new DequeueItem { Payload = "{\"id\":3}", Priority = 1 }
                 },
                 Locked = false,
                 IsEmpty = false
@@ -1192,21 +1192,21 @@ public class QueueControllerTests
                 {
                     new DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":1}",
+                        Payload = "{\"id\":1}",
                         Priority = 1,
                         LockId = "lock-1",
                         LockExpiresAt = expiresAt
                     },
                     new DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":2}",
+                        Payload = "{\"id\":2}",
                         Priority = 1,
                         LockId = "lock-2",
                         LockExpiresAt = expiresAt
                     },
                     new DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":3}",
+                        Payload = "{\"id\":3}",
                         Priority = 0,
                         LockId = "lock-3",
                         LockExpiresAt = expiresAt
@@ -1248,7 +1248,7 @@ public class QueueControllerTests
                 It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<EnqueueRequest>(), It.IsAny<CancellationToken>()))
             .Callback<ActorId, string, EnqueueRequest, CancellationToken>((_, _, req, _) => captured = req)
             .ReturnsAsync(new EnqueueResponse { Success = true, ItemsEnqueued = 1 });
-        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }), ApplicationProperties: Props)]);
+        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }).GetRawText(), ApplicationProperties: Props)]);
 
         await CreateController(mockInvoker.Object).Enqueue("test-queue", request);
 
@@ -1259,7 +1259,7 @@ public class QueueControllerTests
     public async Task Enqueue_InvalidApplicationProperties_Returns400WithoutCallingTheActor()
     {
         var mockInvoker = new Mock<IQueueActorInvoker>();
-        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }),
+        var request = new ApiEnqueueRequest([new ApiEnqueueItem(JsonSerializer.SerializeToElement(new { id = 1 }).GetRawText(),
             ApplicationProperties: new Dictionary<string, string> { ["has space"] = "v" })]);
 
         var result = await CreateController(mockInvoker.Object).Enqueue("test-queue", request);
@@ -1274,7 +1274,7 @@ public class QueueControllerTests
         var mockInvoker = new Mock<IQueueActorInvoker>();
         mockInvoker.Setup(i => i.InvokeMethodAsync<DequeueRequest, DequeueResponse>(
                 It.IsAny<ActorId>(), "Dequeue", It.IsAny<DequeueRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { ItemJson = "{}", Priority = 1, ApplicationProperties = Props }] });
+            .ReturnsAsync(new DequeueResponse { Items = [new DequeueItem { Payload = "{}", Priority = 1, ApplicationProperties = Props }] });
 
         var result = await CreateController(mockInvoker.Object).Dequeue("test-queue", require_ack: false);
 
@@ -1290,7 +1290,7 @@ public class QueueControllerTests
                 It.IsAny<ActorId>(), "DequeueLocked", It.IsAny<DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DequeueLockedResponse
             {
-                Items = [new DequeueLockedItem { ItemJson = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1, ApplicationProperties = Props }]
+                Items = [new DequeueLockedItem { Payload = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1, ApplicationProperties = Props }]
             });
 
         var result = await CreateController(mockInvoker.Object).Dequeue("test-queue", require_ack: true, ttl_seconds: 30);
@@ -1309,8 +1309,8 @@ public class QueueControllerTests
             {
                 Items =
                 [
-                    new DequeueLockedItem { ItemJson = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1 },
-                    new DequeueLockedItem { ItemJson = "{}", Priority = 1, LockId = "l2", LockExpiresAt = 1, DeliveryCount = 2 }
+                    new DequeueLockedItem { Payload = "{}", Priority = 1, LockId = "l1", LockExpiresAt = 1 },
+                    new DequeueLockedItem { Payload = "{}", Priority = 1, LockId = "l2", LockExpiresAt = 1, DeliveryCount = 2 }
                 ]
             });
 

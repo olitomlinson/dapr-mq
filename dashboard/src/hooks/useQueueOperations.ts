@@ -71,7 +71,7 @@ export const useQueueOperations = (queueId: string) => {
     setIsEnqueuing(true);
     try {
       const response = await queueApi.enqueue(queueId, {
-        items: [{ item: payload, priority, idempotencyKey: idempotencyKey || undefined, applicationProperties }],
+        items: [{ payload: JSON.stringify(payload), priority, idempotencyKey: idempotencyKey || undefined, applicationProperties }],
       });
       const deduplicated = (response.itemsDeduplicated ?? 0) > 0;
       setLastEnqueueDeduplicated(deduplicated);
@@ -98,7 +98,11 @@ export const useQueueOperations = (queueId: string) => {
         alert('Queue is empty');
       } else {
         const newMessages = data.items.map((responseItem) => ({
-          item: responseItem.item,
+          payload: responseItem.payload,
+          payloadBase64: responseItem.payloadBase64,
+          contentType: responseItem.contentType,
+          objectClaimToken: responseItem.objectClaimToken,
+          payloadSize: responseItem.payloadSize,
           priority: responseItem.priority,
           locked: responseItem.lockId ? true : false,
           lockId: responseItem.lockId,
@@ -127,7 +131,11 @@ export const useQueueOperations = (queueId: string) => {
         alert('Queue is empty');
       } else {
         const newMessages = data.items.map((responseItem) => ({
-          item: responseItem.item,
+          payload: responseItem.payload,
+          payloadBase64: responseItem.payloadBase64,
+          contentType: responseItem.contentType,
+          objectClaimToken: responseItem.objectClaimToken,
+          payloadSize: responseItem.payloadSize,
           priority: responseItem.priority,
           locked: true,
           lockId: responseItem.lockId,

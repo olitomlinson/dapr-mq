@@ -54,7 +54,7 @@ public class QueueControllerScheduleTests
             _schedule.Object, PassThroughPayloadStore.Instance);
 
     private static ApiEnqueueItem Item(int id, DateTimeOffset? deliverAt = null, string? sessionId = null, int? expiryTtlSeconds = null) =>
-        new(JsonSerializer.SerializeToElement(new { id }), SessionId: sessionId, ExpiryTtlSeconds: expiryTtlSeconds, DeliverAt: deliverAt);
+        new(JsonSerializer.SerializeToElement(new { id }).GetRawText(), SessionId: sessionId, ExpiryTtlSeconds: expiryTtlSeconds, DeliverAt: deliverAt);
 
     [Fact]
     public async Task Enqueue_WithAFutureDeliverAt_MakesOneScheduleCall_CarryingEveryItem_AndNoEnqueue()

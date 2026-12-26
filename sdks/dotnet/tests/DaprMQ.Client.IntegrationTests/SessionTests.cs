@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DaprMQ.Client.Exceptions;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
@@ -31,7 +32,7 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
         var sessionQueueId = SessionQueueId(queueId, sessionId);
         var drained = await DrainAsync(client, sessionQueueId, leaseId: lease.LeaseId);
 
-        Assert.Equal([1, 2, 3], drained.Select(i => Seq(i.Item)));
+        Assert.Equal([1, 2, 3], drained.Select(i => Seq(i.DecodeJson<JsonElement>())));
     }
 
     [Fact]
@@ -119,7 +120,7 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
 
         // The real holder still gets through.
         var dequeued = await client.DequeueLockedAsync(sessionQueueId, leaseId: lease!.LeaseId);
-        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).Item));
+        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).DecodeJson<JsonElement>()));
     }
 
     [Fact]
@@ -149,7 +150,7 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
         await Task.Delay(TimeSpan.FromSeconds(3));
 
         var dequeued = await client.DequeueLockedAsync(SessionQueueId(queueId, sessionId), leaseId: lease.LeaseId);
-        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).Item));
+        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).DecodeJson<JsonElement>()));
     }
 
     [Fact]
@@ -169,7 +170,7 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
         // The first holder takes the item and never acks it, so a lock is outstanding when the
         // lease lapses - the case where reclaiming those locks must not drop the lease guard.
         var taken = await client.DequeueLockedAsync(sessionQueueId, leaseId: firstLease!.LeaseId);
-        Assert.Equal(1, Seq(Assert.Single(taken!.Items).Item));
+        Assert.Equal(1, Seq(Assert.Single(taken!.Items).DecodeJson<JsonElement>()));
 
         // Poll straight across the expiry boundary. Until it passes the item stays locked; after it,
         // the original holder is told the lease expired rather than being handed the item again.
@@ -209,7 +210,7 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
 
         // The new holder gets through, and the item is still there untouched.
         var dequeued = await client.DequeueLockedAsync(sessionQueueId, leaseId: secondLease.LeaseId);
-        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).Item));
+        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).DecodeJson<JsonElement>()));
 
         // The superseded lease is now rejected as the wrong holder, not as an expired one.
         await Assert.ThrowsAsync<ValidationException>(
@@ -259,7 +260,7 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
 
         // The genuine holder is unaffected by the rejected release.
         var dequeued = await client.DequeueLockedAsync(SessionQueueId(queueId, sessionId), leaseId: reclaimed!.LeaseId);
-        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).Item));
+        Assert.Equal(1, Seq(Assert.Single(dequeued!.Items).DecodeJson<JsonElement>()));
     }
 
     [Fact]
@@ -295,7 +296,7 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
         // DeadLetter: same guard, and it routes off the *session* queue's own DLQ.
         var second = await client.DequeueLockedAsync(sessionQueueId, leaseId: lease.LeaseId);
         var secondItem = Assert.Single(second!.Items);
-        Assert.Equal(2, Seq(secondItem.Item));
+        Assert.Equal(2, Seq(secondItem.DecodeJson<JsonElement>()));
 
         await Assert.ThrowsAsync<InvalidLeaseIdException>(
             () => client.DeadLetterAsync(sessionQueueId, secondItem.LockId));
@@ -304,7 +305,7 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
         await client.DeadLetterAsync(sessionQueueId, secondItem.LockId, leaseId: lease.LeaseId);
 
         var dead = await DrainAsync(client, DeadLetterQueueId(sessionQueueId));
-        Assert.Equal(2, Seq(Assert.Single(dead).Item));
+        Assert.Equal(2, Seq(Assert.Single(dead).DecodeJson<JsonElement>()));
     }
 
     [Fact]
@@ -317,8 +318,8 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
         // up as interleaved delivery.
         for (int seq = 1; seq <= 3; seq++)
         {
-            await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq }, SessionId: "s1")]);
-            await client.EnqueueAsync(queueId, [new EnqueueItemDto(new { seq }, SessionId: "s2")]);
+            await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq }, SessionId: "s1")]);
+            await client.EnqueueAsync(queueId, [EnqueueItemDto.Json(new { seq }, SessionId: "s2")]);
         }
 
         var leaseA = await client.AcceptSessionAsync(queueId, "s1", leaseSeconds: 300);
@@ -331,8 +332,8 @@ public class SessionTests(DaprTestFixture fixture) : IntegrationTestBase(fixture
         var drainB = DrainAsync(client, SessionQueueId(queueId, "s2"), leaseId: leaseB!.LeaseId);
         await Task.WhenAll(drainA, drainB);
 
-        Assert.Equal([1, 2, 3], (await drainA).Select(i => Seq(i.Item)));
-        Assert.Equal([1, 2, 3], (await drainB).Select(i => Seq(i.Item)));
+        Assert.Equal([1, 2, 3], (await drainA).Select(i => Seq(i.DecodeJson<JsonElement>())));
+        Assert.Equal([1, 2, 3], (await drainB).Select(i => Seq(i.DecodeJson<JsonElement>())));
 
         // Nothing landed on the plain, session-free queue.
         Assert.Null(await client.DequeueLockedAsync(queueId));

@@ -18,6 +18,7 @@ from daprmq_client import (
     DaprMQUnavailableError,
     DeliveryUnknownError,
     EnqueueItem,
+    json_item,
     RetryOptions,
 )
 
@@ -111,7 +112,7 @@ async def test_acknowledge_batch_unknown_is_retried_because_resending_is_harmles
 async def test_every_attempt_sends_the_remaining_retry_time_not_a_call_deadline() -> None:
     transport = SequenceTransport(ok(OK))
 
-    await make_client(transport).enqueue("q", [EnqueueItem(item={"n": 1})])
+    await make_client(transport).enqueue("q", [json_item({"n": 1})])
 
     assert 4_000 <= int(transport.requests[0].headers["daprmq-retry-timeout"]) <= 5_000
     assert "daprmq-timeout" not in transport.requests[0].headers
@@ -127,7 +128,7 @@ async def test_a_slow_response_outlives_the_retry_timeout() -> None:
     # e.g. queued behind thousands of calls on one busy queue: slow, but progressing.
     client = make_client(SlowTransport(), RetryOptions(timeout=0.05, min_attempt_window=0.01, initial_backoff=0.001))
 
-    result = await client.enqueue("q", [EnqueueItem(item={"n": 1})])
+    result = await client.enqueue("q", [json_item({"n": 1})])
 
     assert result.success
 
@@ -165,7 +166,7 @@ async def test_connection_refused_is_not_delivered_and_retried() -> None:
             raise httpx.ConnectError("refused", request=request)
         return httpx.Response(200, json=OK, request=request)
 
-    await make_client(SequenceTransport(answer)).enqueue("q", [EnqueueItem(item={"n": 1})])
+    await make_client(SequenceTransport(answer)).enqueue("q", [json_item({"n": 1})])
 
     assert attempts == 3
 
@@ -198,7 +199,7 @@ async def test_unknown_is_not_retried_for_an_enqueue_with_unkeyed_items_and_repo
 
     with pytest.raises(DeliveryUnknownError) as raised:
         await make_client(transport).enqueue(
-            "q", [EnqueueItem(item={"n": 1}, idempotency_key="k1"), EnqueueItem(item={"n": 2})]
+            "q", [json_item({"n": 1}, idempotency_key="k1"), json_item({"n": 2})]
         )
 
     assert len(transport.requests) == 1
@@ -208,7 +209,7 @@ async def test_unknown_is_not_retried_for_an_enqueue_with_unkeyed_items_and_repo
 async def test_unknown_is_retried_for_a_fully_keyed_enqueue() -> None:
     transport = SequenceTransport(unknown, ok(OK))
 
-    await make_client(transport).enqueue("q", [EnqueueItem(item={"n": 1}, idempotency_key="k1")])
+    await make_client(transport).enqueue("q", [json_item({"n": 1}, idempotency_key="k1")])
 
     assert len(transport.requests) == 2
 
@@ -217,7 +218,7 @@ async def test_auto_idempotency_keys_fill_missing_keys_keep_given_ones_and_make_
     transport = SequenceTransport(unknown, ok(OK))
     client = make_client(transport, RetryOptions(timeout=5.0, auto_idempotency_keys=True, min_attempt_window=0.01, initial_backoff=0.001))
 
-    await client.enqueue("q", [EnqueueItem(item={"n": 1}, idempotency_key="mine"), EnqueueItem(item={"n": 2})])
+    await client.enqueue("q", [json_item({"n": 1}, idempotency_key="mine"), json_item({"n": 2})])
 
     bodies = [r.content.decode() for r in transport.requests]
     assert len(bodies) == 2
@@ -261,6 +262,6 @@ async def test_caller_cancellation_stops_retrying_as_cancellation() -> None:
 async def test_enqueue_accepts_a_generator() -> None:
     transport = SequenceTransport(ok(OK))
 
-    await make_client(transport).enqueue("q", (EnqueueItem(item={"n": n}) for n in range(2)))
+    await make_client(transport).enqueue("q", (json_item({"n": n}) for n in range(2)))
 
     assert len(json.loads(transport.requests[0].content)["items"]) == 2

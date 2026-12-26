@@ -14,6 +14,7 @@ import pytest
 from daprmq_client import (
     DaprMQClient,
     EnqueueItem,
+    json_item,
     PayloadStream,
     QueueConsumer,
     QueueConsumerOptions,
@@ -61,19 +62,20 @@ async def test_lp03_enqueue_stream_small_json_is_delivered_inline_by_dequeue_loc
     result = await client.dequeue_locked(queue_id)
     assert result is not None
     [item] = result.items
-    assert item.item == {"n": 1}
+    assert item.text is None and item.bytes == b"{\"n\":1}"  # a stream's body is bytes
+    assert item.decode_json() == {"n": 1}
     assert item.object_claim_token is None
 
 
 async def test_lp04_dequeue_locked_over_the_delivery_cap_returns_a_claim_token_and_open_object_reads_it(
     client: DaprMQClient, queue_id: str
 ) -> None:
-    await client.enqueue(queue_id, [EnqueueItem(big_json())])
+    await client.enqueue(queue_id, [json_item(big_json())])
 
     result = await client.dequeue_locked(queue_id)
     assert result is not None
     [item] = result.items
-    assert item.item is None
+    assert item.text is None
     assert item.object_claim_token
     assert item.content_type == "application/json"
     assert item.payload_size > FIVE_MIB
@@ -88,13 +90,13 @@ async def test_lp05_open_object_invalid_token_is_a_validation_error(client: Dapr
 async def test_lp06_consume_large_item_carries_a_token_and_open_payload_reads_either(
     client: DaprMQClient, queue_id: str
 ) -> None:
-    await client.enqueue(queue_id, [EnqueueItem(big_json()), EnqueueItem({"n": 2})])
+    await client.enqueue(queue_id, [json_item(big_json()), json_item({"n": 2})])
 
     async with contextlib.aclosing(client.consume(queue_id, prefetch_count=2)) as stream:
         big = await asyncio.wait_for(anext(stream), 30)
         small = await asyncio.wait_for(anext(stream), 30)
 
-        assert big.item is None
+        assert big.text is None
         assert big.object_claim_token and big.content_type == "application/json"
         assert data_length(await read_all(await big.open_payload())) == FIVE_MIB
         assert small.object_claim_token is None
@@ -106,18 +108,18 @@ async def test_lp06_consume_large_item_carries_a_token_and_open_payload_reads_ei
 async def test_lp07_consume_session_large_item_carries_a_token_and_open_payload_reads_it(
     client: DaprMQClient, queue_id: str
 ) -> None:
-    await client.enqueue(queue_id, [EnqueueItem(big_json(), session_id="s1")])
+    await client.enqueue(queue_id, [json_item(big_json(), session_id="s1")])
 
     async with contextlib.aclosing(client.consume_session(queue_id, session_id="s1")) as stream:
         delivery = await asyncio.wait_for(anext(stream), 30)
 
-        assert delivery.item is None and delivery.object_claim_token
+        assert delivery.text is None and delivery.object_claim_token
         assert data_length(await read_all(await delivery.open_payload())) == FIVE_MIB
         await delivery.ack()
 
 
 async def test_lp08_queue_consumer_handler_opens_a_large_payload(client: DaprMQClient, queue_id: str) -> None:
-    await client.enqueue(queue_id, [EnqueueItem(big_json())])
+    await client.enqueue(queue_id, [json_item(big_json())])
     received: asyncio.Future[int] = asyncio.get_running_loop().create_future()
 
     async def handler(ctx: QueueMessageContext) -> None:

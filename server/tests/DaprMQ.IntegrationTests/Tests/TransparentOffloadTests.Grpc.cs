@@ -17,7 +17,7 @@ public partial class TransparentOffloadTests
     private static async Task GrpcEnqueueAsync(GrpcService.DaprMQClient client, string queueId, string json)
     {
         var request = new EnqueueRequest { QueueId = queueId };
-        request.Items.Add(new EnqueueItem { ItemJson = json, Priority = 1 });
+        request.Items.Add(new EnqueueItem { Payload = json, Priority = 1 });
         var response = await client.EnqueueAsync(request);
         Assert.True(response.Success, response.Message);
     }
@@ -37,7 +37,7 @@ public partial class TransparentOffloadTests
         var response = await client.DequeueAsync(new DequeueRequest { QueueId = queueId, Count = 1 });
 
         Assert.Equal(DequeueResponse.ResultOneofCase.Success, response.ResultCase);
-        AssertSameJson(json, Assert.Single(response.Success.ItemJson));
+        AssertSameJson(json, Assert.Single(response.Success.Payload).Payload);
     }
 
     [Fact]
@@ -51,7 +51,7 @@ public partial class TransparentOffloadTests
         var response = await client.DequeueLockedAsync(new DequeueLockedRequest { QueueId = queueId, TtlSeconds = 30, Count = 1 });
 
         Assert.Equal(DequeueLockedResponse.ResultOneofCase.Success, response.ResultCase);
-        AssertSameJson(json, Assert.Single(response.Success.ItemJson));
+        AssertSameJson(json, Assert.Single(response.Success.Payload).Payload);
     }
 
     [Fact]
@@ -72,7 +72,7 @@ public partial class TransparentOffloadTests
         var response = call.ResponseStream.Current;
 
         Assert.Equal(ConsumeResponse.PayloadOneofCase.Delivered, response.PayloadCase);
-        AssertSameJson(json, response.Delivered.ItemJson);
+        AssertSameJson(json, response.Delivered.Payload);
         await call.RequestStream.WriteAsync(new ConsumeRequest { Ack = new ConsumeAck { LockId = response.Delivered.LockId } });
         await call.RequestStream.CompleteAsync();
     }

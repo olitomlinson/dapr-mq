@@ -103,7 +103,7 @@ trap cleanup EXIT
 # enqueue <queueId> <first n> <last n>
 enqueue() {
     local items="" n
-    for n in $(seq "$2" "$3"); do items+="${items:+,}{\"item\":{\"n\":${n}}}"; done
+    for n in $(seq "$2" "$3"); do items+="${items:+,}{\"payload\":\"{\\\"n\\\":${n}}\"}"; done
     local status
     status="$(curl -s -o /dev/null -w '%{http_code}' -m 10 -X POST "http://127.0.0.1:${PF_PORT}/queue/$1/enqueue" \
         -H 'Content-Type: application/json' -d "{\"items\":[${items}]}")"

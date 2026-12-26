@@ -7,10 +7,10 @@ npm install @daprmq/client
 ```
 
 ```ts
-import { DaprMQClient } from "@daprmq/client";
+import { DaprMQClient, jsonItem } from "@daprmq/client";
 
 const client = new DaprMQClient({ httpBaseUrl: "http://localhost:8002", grpcAddress: "localhost:8003" });
-await client.enqueue("orders", [{ item: { id: 1 } }]);
+await client.enqueue("orders", [jsonItem({ id: 1 })]);
 ```
 
 DaprMQ is pre-release: versions are `0.0.0-alpha.N`, and `latest` is the newest of them until the first full release.

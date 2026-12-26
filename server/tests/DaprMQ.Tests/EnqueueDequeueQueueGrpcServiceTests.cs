@@ -44,7 +44,7 @@ public class DaprMQGrpcServiceTests
         };
         request.Items.Add(new ApiServer.Grpc.EnqueueItem
         {
-            ItemJson = "{\"id\":1,\"value\":\"test\"}",
+            Payload = "{\"id\":1,\"value\":\"test\"}",
             Priority = 1
         });
 
@@ -75,7 +75,7 @@ public class DaprMQGrpcServiceTests
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "test-queue" };
         request.Items.Add(new ApiServer.Grpc.EnqueueItem
         {
-            ItemJson = "{\"id\":1}",
+            Payload = "{\"id\":1}",
             Priority = 1,
             IdempotencyKey = "grpc-key-789"
         });
@@ -104,7 +104,7 @@ public class DaprMQGrpcServiceTests
 
         var service = new DaprMQGrpcService(_mockLogger.Object, mockInvoker.Object, _mockSessionCoordinatorActorInvoker.Object);
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "test-queue" };
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 });
 
         // Act
         await service.Enqueue(request, _mockContext.Object);
@@ -128,7 +128,7 @@ public class DaprMQGrpcServiceTests
 
         var service = new DaprMQGrpcService(_mockLogger.Object, mockInvoker.Object, _mockSessionCoordinatorActorInvoker.Object);
         var request = new ApiServer.Grpc.EnqueueRequest { QueueId = "test-queue" };
-        request.Items.Add(new ApiServer.Grpc.EnqueueItem { ItemJson = "{\"id\":1}", Priority = 1 });
+        request.Items.Add(new ApiServer.Grpc.EnqueueItem { Payload = "{\"id\":1}", Priority = 1 });
 
         // Act
         var response = await service.Enqueue(request, _mockContext.Object);
@@ -149,7 +149,7 @@ public class DaprMQGrpcServiceTests
         };
         request.Items.Add(new ApiServer.Grpc.EnqueueItem
         {
-            ItemJson = "{\"id\":1}",
+            Payload = "{\"id\":1}",
             Priority = -1
         });
 
@@ -227,7 +227,7 @@ public class DaprMQGrpcServiceTests
                 {
                     new ActorModels.DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":1}",
+                        Payload = "{\"id\":1}",
                         Priority = 1,
                         LockId = "test-lock-123",
                         LockExpiresAt = 1234567890.0
@@ -594,9 +594,9 @@ public class DaprMQGrpcServiceTests
             {
                 Items = new List<ActorModels.DequeueItem>
                 {
-                    new ActorModels.DequeueItem { ItemJson = "{\"id\":1}", Priority = 1 },
-                    new ActorModels.DequeueItem { ItemJson = "{\"id\":2}", Priority = 1 },
-                    new ActorModels.DequeueItem { ItemJson = "{\"id\":3}", Priority = 0 }
+                    new ActorModels.DequeueItem { Payload = "{\"id\":1}", Priority = 1 },
+                    new ActorModels.DequeueItem { Payload = "{\"id\":2}", Priority = 1 },
+                    new ActorModels.DequeueItem { Payload = "{\"id\":3}", Priority = 0 }
                 },
                 Locked = false,
                 IsEmpty = false
@@ -615,11 +615,11 @@ public class DaprMQGrpcServiceTests
         // Assert - Should return Success with repeated fields
         Assert.Equal(ApiServer.Grpc.DequeueResponse.ResultOneofCase.Success, response.ResultCase);
         Assert.NotNull(response.Success);
-        Assert.Equal(3, response.Success.ItemJson.Count);
+        Assert.Equal(3, response.Success.Payload.Count);
         Assert.Equal(3, response.Success.Priority.Count);
-        Assert.Equal("{\"id\":1}", response.Success.ItemJson[0]);
-        Assert.Equal("{\"id\":2}", response.Success.ItemJson[1]);
-        Assert.Equal("{\"id\":3}", response.Success.ItemJson[2]);
+        Assert.Equal("{\"id\":1}", response.Success.Payload[0].Payload);
+        Assert.Equal("{\"id\":2}", response.Success.Payload[1].Payload);
+        Assert.Equal("{\"id\":3}", response.Success.Payload[2].Payload);
         Assert.Equal(1, response.Success.Priority[0]);
         Assert.Equal(1, response.Success.Priority[1]);
         Assert.Equal(0, response.Success.Priority[2]);
@@ -649,21 +649,21 @@ public class DaprMQGrpcServiceTests
                 {
                     new ActorModels.DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":1}",
+                        Payload = "{\"id\":1}",
                         Priority = 1,
                         LockId = "lock-1",
                         LockExpiresAt = expiresAt
                     },
                     new ActorModels.DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":2}",
+                        Payload = "{\"id\":2}",
                         Priority = 1,
                         LockId = "lock-2",
                         LockExpiresAt = expiresAt + 1
                     },
                     new ActorModels.DequeueLockedItem
                     {
-                        ItemJson = "{\"id\":3}",
+                        Payload = "{\"id\":3}",
                         Priority = 0,
                         LockId = "lock-3",
                         LockExpiresAt = expiresAt + 2
@@ -687,13 +687,13 @@ public class DaprMQGrpcServiceTests
         // Assert - Should return Success with repeated fields including lock metadata
         Assert.Equal(ApiServer.Grpc.DequeueLockedResponse.ResultOneofCase.Success, response.ResultCase);
         Assert.NotNull(response.Success);
-        Assert.Equal(3, response.Success.ItemJson.Count);
+        Assert.Equal(3, response.Success.Payload.Count);
         Assert.Equal(3, response.Success.Priority.Count);
         Assert.Equal(3, response.Success.LockId.Count);
         Assert.Equal(3, response.Success.LockExpiresAt.Count);
-        Assert.Equal("{\"id\":1}", response.Success.ItemJson[0]);
-        Assert.Equal("{\"id\":2}", response.Success.ItemJson[1]);
-        Assert.Equal("{\"id\":3}", response.Success.ItemJson[2]);
+        Assert.Equal("{\"id\":1}", response.Success.Payload[0].Payload);
+        Assert.Equal("{\"id\":2}", response.Success.Payload[1].Payload);
+        Assert.Equal("{\"id\":3}", response.Success.Payload[2].Payload);
         Assert.Equal("lock-1", response.Success.LockId[0]);
         Assert.Equal("lock-2", response.Success.LockId[1]);
         Assert.Equal("lock-3", response.Success.LockId[2]);

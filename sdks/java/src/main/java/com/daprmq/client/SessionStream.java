@@ -235,13 +235,16 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
                     case DELIVERED -> {
                         SessionDelivered delivered = response.getDelivered();
                         String lockId = delivered.getLockId();
-                        String itemJson = delivered.getItemJson();
                         String token = delivered.getObjectClaimToken().isEmpty() ? null : delivered.getObjectClaimToken();
-                        JsonNode item = token == null ? Json.tryParse(itemJson) : null;
+                        String text = delivered.getBodyCase() == SessionDelivered.BodyCase.PAYLOAD ? delivered.getPayload() : null;
+                        byte[] bytes = delivered.getBodyCase() == SessionDelivered.BodyCase.PAYLOAD_RAW ? delivered.getPayloadRaw().toByteArray() : null;
+                        String contentType = delivered.getContentType();
+                        byte[] inline = text != null ? text.getBytes(java.nio.charset.StandardCharsets.UTF_8) : bytes != null ? bytes : new byte[0];
                         nextItem = new SessionDelivery(
                                 assignedSessionId,
                                 lockId,
-                                item,
+                                text,
+                                bytes,
                                 delivered.getPriority(),
                                 delivered.getLockExpiresAt(),
                                 () -> send(ConsumeSessionRequest.newBuilder()
@@ -259,8 +262,9 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
                                         delivered.hasOriginalExpiryTtlSeconds() ? delivered.getOriginalExpiryTtlSeconds() : null),
                                 token,
                                 token == null ? null : delivered.getPayloadSize(),
-                                delivered.getContentType().isEmpty() ? null : delivered.getContentType(),
-                                token == null ? () -> PayloadStream.fromJson(itemJson) : () -> openObject.apply(token),
+                                token == null ? null : delivered.getPayloadIsText(),
+                                contentType,
+                                token == null ? () -> PayloadStream.inline(inline, contentType) : () -> openObject.apply(token),
                                 delivered.getApplicationPropertiesMap());
                         fetched = true;
                         return;

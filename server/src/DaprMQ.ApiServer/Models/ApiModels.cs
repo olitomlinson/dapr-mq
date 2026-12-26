@@ -9,7 +9,8 @@ public record ApiEnqueueRequest(
 );
 
 public record ApiEnqueueItem(
-    JsonElement Item,
+    // The payload as text, as is. Exactly one of Payload and PayloadBase64 is set (typed-items.md).
+    string? Payload = null,
     int Priority = 1,
     string? IdempotencyKey = null,
     string? SessionId = null,
@@ -17,7 +18,11 @@ public record ApiEnqueueItem(
     // No sooner than this time. A future one sends the whole enqueue to the target's ScheduleActor.
     DateTimeOffset? DeliverAt = null,
     // The producer's string key/value pairs, stored and delivered with the item.
-    IReadOnlyDictionary<string, string>? ApplicationProperties = null
+    IReadOnlyDictionary<string, string>? ApplicationProperties = null,
+    // The payload's bytes, base64-encoded.
+    string? PayloadBase64 = null,
+    // A media type, at most 255 characters, parameters allowed. Defaults to application/json.
+    string? ContentType = null
 );
 
 public record ApiAcknowledgeRequest(
@@ -53,17 +58,22 @@ public record ApiDequeueResponse(
 );
 
 public record ApiDequeueItem(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Item,
+    // The payload in the form it was sent: text in Payload, bytes base64-encoded in PayloadBase64.
+    // Neither is set for a claim token.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Payload,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PayloadBase64,
     int Priority,
     double? ExpiryAt = null,
     int? ExpiryTtlSeconds = null,
     int? OriginalExpiryTtlSeconds = null,
-    // A payload too large to return inline (large-payload-offload.md): Item is omitted, and the
+    // A payload too large to return inline (large-payload-offload.md): neither payload field is set, and the
     // payload is fetched with GET /object/{ObjectClaimToken}.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties = null,
+    // With a claim token: whether the payload was sent as text (payload) rather than bytes.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PayloadIsText = null
 );
 
 public record ApiDequeueLockedResponse(
@@ -73,21 +83,26 @@ public record ApiDequeueLockedResponse(
 );
 
 public record ApiDequeueLockedItem(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Item,
+    // The payload in the form it was sent: text in Payload, bytes base64-encoded in PayloadBase64.
+    // Neither is set for a claim token.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Payload,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PayloadBase64,
     int Priority,
     string LockId,
     double LockExpiresAt,
     double? ExpiryAt = null,
     int? ExpiryTtlSeconds = null,
     int? OriginalExpiryTtlSeconds = null,
-    // A payload too large to return inline (large-payload-offload.md): Item is omitted, and the
+    // A payload too large to return inline (large-payload-offload.md): neither payload field is set, and the
     // payload is fetched with GET /object/{ObjectClaimToken}.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectClaimToken = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PayloadSize = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ContentType = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? ApplicationProperties = null,
     // How many times the item has been delivered, counting this delivery (1 on the first).
-    int DeliveryCount = 1
+    int DeliveryCount = 1,
+    // With a claim token: whether the payload was sent as text (payload) rather than bytes.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PayloadIsText = null
 );
 
 public record ApiAcknowledgeResponse(

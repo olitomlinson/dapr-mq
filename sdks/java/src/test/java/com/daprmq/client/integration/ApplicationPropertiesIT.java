@@ -57,8 +57,8 @@ class ApplicationPropertiesIT {
     void ap01_propertiesReachDequeueLockedAndConsume() {
         String queueId = newQueueId();
         client.enqueue(queueId, List.of(
-                new EnqueueItem(Map.of("seq", 1)).withApplicationProperties(PROPS),
-                new EnqueueItem(Map.of("seq", 2))));
+                EnqueueItem.json(Map.of("seq", 1)).withApplicationProperties(PROPS),
+                EnqueueItem.json(Map.of("seq", 2))));
 
         DequeueLockedResult locked = client.dequeueLocked(queueId, 2, 30, null, true);
         assertEquals(PROPS, locked.items().get(0).applicationProperties());
@@ -87,6 +87,6 @@ class ApplicationPropertiesIT {
     @Test
     void ap03_invalidPropertiesRaiseValidation() {
         assertThrows(ValidationException.class, () -> client.enqueue(newQueueId(),
-                List.of(new EnqueueItem(1).withApplicationProperties(Map.of("has space", "v")))));
+                List.of(EnqueueItem.json(1).withApplicationProperties(Map.of("has space", "v")))));
     }
 }
