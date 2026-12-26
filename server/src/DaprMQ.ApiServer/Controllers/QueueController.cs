@@ -304,11 +304,11 @@ public partial class QueueController : ControllerBase
     [HttpPost("{queueId}/dequeue")]
     public async Task<IActionResult> Dequeue(
         string queueId,
-        [FromHeader(Name = "require-ack")] bool require_ack = false,
-        [FromHeader(Name = "ttl-seconds")] int ttl_seconds = 30,
-        [FromHeader(Name = "allow-competing-consumers")] bool allow_competing_consumers = false,
-        [FromHeader(Name = "count")] int count = 1,
-        [FromHeader(Name = "lease-id")] string? lease_id = null,
+        [FromHeader(Name = HeaderNames.RequireAck)] bool require_ack = false,
+        [FromHeader(Name = HeaderNames.TtlSeconds)] int ttl_seconds = 30,
+        [FromHeader(Name = HeaderNames.AllowCompetingConsumers)] bool allow_competing_consumers = false,
+        [FromHeader(Name = HeaderNames.Count)] int count = 1,
+        [FromHeader(Name = HeaderNames.LeaseId)] string? lease_id = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -466,7 +466,7 @@ public partial class QueueController : ControllerBase
         // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
         DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.Message);
 
-        // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired lease-id).
+        // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired daprmq-lease-id).
         if (result.ErrorCode == "SESSION_LEASE_EXPIRED")
         {
             return (StatusCode(410, new ApiErrorResponse(result.Message ?? "Session lease expired")), result);
@@ -511,7 +511,7 @@ public partial class QueueController : ControllerBase
         // Expired items it reached couldn't be dead-lettered, so nothing was dequeued.
         DeliveryFailures.ThrowIfNotPerformed(result.ErrorCode, result.Message);
 
-        // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired lease-id).
+        // Session-lease guard rejection (session-scoped queue actor, missing/invalid/expired daprmq-lease-id).
         if (result.ErrorCode == "SESSION_LEASE_EXPIRED")
         {
             return (StatusCode(410, new ApiErrorResponse(result.Message ?? "Session lease expired")), result);
@@ -547,7 +547,7 @@ public partial class QueueController : ControllerBase
     public async Task<IActionResult> Acknowledge(
         string queueId,
         [FromBody] ApiAcknowledgeRequest request,
-        [FromHeader(Name = "lease-id")] string? lease_id = null)
+        [FromHeader(Name = HeaderNames.LeaseId)] string? lease_id = null)
     {
         try
         {
@@ -620,7 +620,7 @@ public partial class QueueController : ControllerBase
     public async Task<IActionResult> ExtendLock(
         string queueId,
         [FromBody] ApiExtendLockRequest request,
-        [FromHeader(Name = "lease-id")] string? lease_id = null)
+        [FromHeader(Name = HeaderNames.LeaseId)] string? lease_id = null)
     {
         try
         {
@@ -714,7 +714,7 @@ public partial class QueueController : ControllerBase
     public async Task<IActionResult> AcknowledgeBatch(
         string queueId,
         [FromBody] ApiAcknowledgeBatchRequest request,
-        [FromHeader(Name = "lease-id")] string? lease_id = null)
+        [FromHeader(Name = HeaderNames.LeaseId)] string? lease_id = null)
     {
         if (request.LockIds == null)
         {
@@ -774,7 +774,7 @@ public partial class QueueController : ControllerBase
     public async Task<IActionResult> Nack(
         string queueId,
         [FromBody] ApiNackRequest request,
-        [FromHeader(Name = "lease-id")] string? lease_id = null)
+        [FromHeader(Name = HeaderNames.LeaseId)] string? lease_id = null)
     {
         try
         {
@@ -829,7 +829,7 @@ public partial class QueueController : ControllerBase
     public async Task<IActionResult> DeadLetter(
         string queueId,
         [FromBody] ApiDeadLetterRequest request,
-        [FromHeader(Name = "lease-id")] string? lease_id = null)
+        [FromHeader(Name = HeaderNames.LeaseId)] string? lease_id = null)
     {
         try
         {
@@ -1083,7 +1083,7 @@ public partial class QueueController : ControllerBase
     /// <summary>
     /// Claim exclusive ownership of a session - "any available" (sessionId omitted) or targeted
     /// (sessionId provided, sticky routing). On success, dequeue/acknowledge/extend-lock/deadletter
-    /// are then called against "{queueId}-session-{sessionId}" with a lease-id header.
+    /// are then called against "{queueId}-session-{sessionId}" with a daprmq-lease-id header.
     /// </summary>
     [HttpPost("{queueId}/sessions/accept")]
     public async Task<IActionResult> AcceptSession(string queueId, [FromBody] ApiAcceptSessionRequest? request)

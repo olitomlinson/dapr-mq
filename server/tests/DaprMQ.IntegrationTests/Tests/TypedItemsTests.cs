@@ -92,7 +92,7 @@ public partial class TypedItemsTests(DaprTestFixture fixture)
     private async Task<JsonElement?> DequeueAsync(string queueId, bool locked = false)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        if (locked) request.Headers.Add("require-ack", "true");
+        if (locked) request.Headers.Add("daprmq-require-ack", "true");
         var response = await fixture.ApiClient.SendAsync(request);
         if (response.StatusCode == HttpStatusCode.NoContent) return null;
         var content = await response.Content.ReadAsStringAsync();

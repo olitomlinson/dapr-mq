@@ -116,7 +116,7 @@ def consumer(queue):
     abandon = setting("ABANDON_PERCENT", float)
     while not stop.is_set():
         status, body = post(f"/queue/{queue}/dequeue", headers={
-            "require-ack": "true", "ttl-seconds": str(ttl), "count": str(batch), "allow-competing-consumers": "true"})
+            "daprmq-require-ack": "true", "daprmq-ttl-seconds": str(ttl), "daprmq-count": str(batch), "daprmq-allow-competing-consumers": "true"})
         items = (body or {}).get("items") or [] if status == 200 else []
         if not items:
             stop.wait(1)  # empty (204) or locked (423): back off

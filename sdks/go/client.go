@@ -270,15 +270,15 @@ func (c *Client) DequeueLocked(ctx context.Context, queueID string, options *Deq
 		options = &DequeueLockedOptions{}
 	}
 	headers := map[string]string{
-		"require-ack": "true",
-		"count":       strconv.Itoa(max(options.Count, 1)),
-		"ttl-seconds": strconv.Itoa(wholeSeconds(options.LockTTL, 30)),
+		"daprmq-require-ack": "true",
+		"daprmq-count":       strconv.Itoa(max(options.Count, 1)),
+		"daprmq-ttl-seconds": strconv.Itoa(wholeSeconds(options.LockTTL, 30)),
 	}
 	if options.LeaseID != "" {
-		headers["lease-id"] = options.LeaseID
+		headers["daprmq-lease-id"] = options.LeaseID
 	}
 	if options.AllowCompetingConsumers {
-		headers["allow-competing-consumers"] = "true"
+		headers["daprmq-allow-competing-consumers"] = "true"
 	}
 
 	resp, err := c.send(ctx, request{operation: "DequeueLocked", queueID: queueID, path: queuePath(queueID, "dequeue"), headers: headers})
@@ -602,7 +602,7 @@ func topicPath(topicID, suffix string) string {
 func lockRequest(operation, queueID, suffix string, body any, options *LockOptions) request {
 	r := request{operation: operation, queueID: queueID, path: queuePath(queueID, suffix), body: body}
 	if options != nil && options.LeaseID != "" {
-		r.headers = map[string]string{"lease-id": options.LeaseID}
+		r.headers = map[string]string{"daprmq-lease-id": options.LeaseID}
 	}
 	return r
 }

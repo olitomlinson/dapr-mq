@@ -30,7 +30,7 @@ internal static class SizeRejection
     public static async Task<HttpStatusCode> DequeueAsync(HttpClient client, string queueId)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", "false");
+        request.Headers.Add("daprmq-require-ack", "false");
         using var response = await client.SendAsync(request);
         return response.StatusCode;
     }
@@ -146,12 +146,12 @@ public class OffloadOffSizeRejectionTests(OffloadOffTestFixture fixture)
     private async Task<List<int>> TakeAsync(string queueId, int count, int? lockSeconds = null, List<string>? lockIds = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", lockSeconds == null ? "false" : "true");
-        request.Headers.Add("count", count.ToString());
+        request.Headers.Add("daprmq-require-ack", lockSeconds == null ? "false" : "true");
+        request.Headers.Add("daprmq-count", count.ToString());
         if (lockSeconds is int seconds)
         {
-            request.Headers.Add("ttl-seconds", seconds.ToString());
-            request.Headers.Add("allow-competing-consumers", "true");
+            request.Headers.Add("daprmq-ttl-seconds", seconds.ToString());
+            request.Headers.Add("daprmq-allow-competing-consumers", "true");
         }
 
         using var response = await fixture.ApiClient.SendAsync(request);
@@ -189,8 +189,8 @@ public class OffloadOffSizeRejectionTests(OffloadOffTestFixture fixture)
         while (received.Count < 180 && DateTime.UtcNow < deadline)
         {
             var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{topicId}-sub-a/dequeue");
-            request.Headers.Add("require-ack", "false");
-            request.Headers.Add("count", "20");
+            request.Headers.Add("daprmq-require-ack", "false");
+            request.Headers.Add("daprmq-count", "20");
             using var response = await fixture.ApiClient.SendAsync(request);
             if (response.StatusCode != HttpStatusCode.OK)
             {
@@ -226,7 +226,7 @@ public class RaisedBodyLimitTests(RaisedBodyLimitTestFixture fixture)
         Assert.True(enqueued.StatusCode == HttpStatusCode.OK, $"enqueue returned {(int)enqueued.StatusCode}: {await enqueued.Content.ReadAsStringAsync()}");
 
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", locked ? "true" : "false");
+        request.Headers.Add("daprmq-require-ack", locked ? "true" : "false");
         using var dequeued = await fixture.ApiClient.SendAsync(request);
         var body = await dequeued.Content.ReadAsStringAsync();
 

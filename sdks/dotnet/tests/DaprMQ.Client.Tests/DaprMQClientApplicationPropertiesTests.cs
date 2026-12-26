@@ -73,10 +73,10 @@ public class DaprMQClientApplicationPropertiesTests
         var handler = new FakeHttpMessageHandler(_ =>
         {
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1]) };
-            response.Headers.Add("lock-id", "l1");
+            response.Headers.Add("daprmq-lock-id", "l1");
             response.Headers.Add("app-property-tenant", "acme");
             response.Headers.Add("app-property-greeting", "h%C3%A9llo%20%E2%9C%93");
-            response.Headers.Add("priority", "1");
+            response.Headers.Add("daprmq-priority", "1");
             return Task.FromResult(response);
         });
 

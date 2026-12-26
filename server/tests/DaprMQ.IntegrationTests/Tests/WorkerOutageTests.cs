@@ -42,7 +42,7 @@ public class WorkerOutageTests(SplitTopologyFixture fixture)
         var total = 0;
         while (true)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue") { Headers = { { "count", "1000" } } };
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue") { Headers = { { "daprmq-count", "1000" } } };
             using var response = await fixture.GatewayClient.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.NoContent)
             {

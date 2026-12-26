@@ -21,8 +21,8 @@ def post(path, body=None, headers=None):
         return e.code, e.read().decode(errors="replace")
 
 
-status, res = post("/dequeue", headers={"require-ack": "true", "ttl-seconds": str(TTL),
-                                        "allow-competing-consumers": "true", "count": "1"})
+status, res = post("/dequeue", headers={"daprmq-require-ack": "true", "daprmq-ttl-seconds": str(TTL),
+                                        "daprmq-allow-competing-consumers": "true", "daprmq-count": "1"})
 if status == 204 or not isinstance(res, dict) or not res.get("items"):
     log(f"EMPTY status={status}")
     sys.exit(0)

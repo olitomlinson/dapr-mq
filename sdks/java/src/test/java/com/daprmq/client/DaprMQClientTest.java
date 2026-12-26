@@ -172,10 +172,10 @@ class DaprMQClientTest {
 
         assertEquals(1, result.items().size());
         assertEquals("L1", result.items().get(0).lockId());
-        assertEquals("true", server.lastRequest().headers().get("require-ack"));
-        assertEquals("5", server.lastRequest().headers().get("count"));
-        assertEquals("60", server.lastRequest().headers().get("ttl-seconds"));
-        assertEquals("lease-1", server.lastRequest().headers().get("lease-id"));
+        assertEquals("true", server.lastRequest().headers().get("daprmq-require-ack"));
+        assertEquals("5", server.lastRequest().headers().get("daprmq-count"));
+        assertEquals("60", server.lastRequest().headers().get("daprmq-ttl-seconds"));
+        assertEquals("lease-1", server.lastRequest().headers().get("daprmq-lease-id"));
     }
 
     @Test
@@ -183,10 +183,10 @@ class DaprMQClientTest {
         server.respondWith(204, null);
 
         client.dequeueLocked("q", 1, 30, null);
-        assertNull(server.lastRequest().headers().get("allow-competing-consumers"));
+        assertNull(server.lastRequest().headers().get("daprmq-allow-competing-consumers"));
 
         client.dequeueLocked("q", 1, 30, null, true);
-        assertEquals("true", server.lastRequest().headers().get("allow-competing-consumers"));
+        assertEquals("true", server.lastRequest().headers().get("daprmq-allow-competing-consumers"));
     }
 
     @Test
@@ -259,7 +259,7 @@ class DaprMQClientTest {
                 new LockAcknowledgeResult("L1", AcknowledgeOutcome.ACKNOWLEDGED),
                 new LockAcknowledgeResult("L2", AcknowledgeOutcome.LOCK_EXPIRED))), result);
         assertEquals("/queue/q/acknowledge-batch", server.lastRequest().path());
-        assertEquals("lease-1", server.lastRequest().headers().get("lease-id"));
+        assertEquals("lease-1", server.lastRequest().headers().get("daprmq-lease-id"));
         assertEquals("{\"lockIds\":[\"L1\",\"L2\"]}", server.lastRequest().body());
     }
 
@@ -283,7 +283,7 @@ class DaprMQClientTest {
 
         assertEquals(new NackResult(false, 2, null), result);
         assertEquals("/queue/q/nack", server.lastRequest().path());
-        assertEquals("lease-1", server.lastRequest().headers().get("lease-id"));
+        assertEquals("lease-1", server.lastRequest().headers().get("daprmq-lease-id"));
     }
 
     @Test

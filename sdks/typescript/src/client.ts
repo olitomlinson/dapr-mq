@@ -313,18 +313,18 @@ export class DaprMQClient {
   ): Promise<EnqueueResult> {
     // Fixed before the first attempt, so a retry re-sends the same key.
     const key = options.idempotencyKey ?? (this.retry.autoIdempotencyKeys ? randomUUID().replaceAll("-", "") : undefined);
-    const headers: Record<string, string> = { priority: String(options.priority ?? 1) };
+    const headers: Record<string, string> = { "daprmq-priority": String(options.priority ?? 1) };
     if (key !== undefined) {
-      headers["idempotency-key"] = key;
+      headers["daprmq-idempotency-key"] = key;
     }
     if (options.sessionId !== undefined) {
-      headers["session-id"] = options.sessionId;
+      headers["daprmq-session-id"] = options.sessionId;
     }
     if (options.expiryTtlSeconds !== undefined) {
-      headers["expiry-ttl-seconds"] = String(options.expiryTtlSeconds);
+      headers["daprmq-expiry-ttl-seconds"] = String(options.expiryTtlSeconds);
     }
     if (options.deliverAt !== undefined) {
-      headers["deliver-at"] = options.deliverAt.toISOString();
+      headers["daprmq-deliver-at"] = options.deliverAt.toISOString();
     }
     for (const [name, value] of Object.entries(options.applicationProperties ?? {})) {
       headers[PROPERTY_HEADER_PREFIX + name] = encodeURIComponent(value);
@@ -367,12 +367,12 @@ export class DaprMQClient {
    * lockTtlSeconds: read the item, then settle by item.lockId.
    */
   async dequeueStream(queueId: string, options: DequeueStreamOptions = {}): Promise<DequeueStreamResult | null> {
-    const headers: Record<string, string> = { "require-ack": "true", "ttl-seconds": String(options.lockTtlSeconds ?? 30) };
+    const headers: Record<string, string> = { "daprmq-require-ack": "true", "daprmq-ttl-seconds": String(options.lockTtlSeconds ?? 30) };
     if (options.leaseId != null) {
-      headers["lease-id"] = options.leaseId;
+      headers["daprmq-lease-id"] = options.leaseId;
     }
     if (options.allowCompetingConsumers) {
-      headers["allow-competing-consumers"] = "true";
+      headers["daprmq-allow-competing-consumers"] = "true";
     }
 
     // The body is the payload: returned unread, as it arrives.
@@ -392,10 +392,10 @@ export class DaprMQClient {
     }
 
     const h = response.headers;
-    const lockId = h.get("lock-id");
+    const lockId = h.get("daprmq-lock-id");
     if (!lockId || !response.body) {
       await response.body?.cancel();
-      throw new DaprMQError("dequeue-stream returned no lock-id");
+      throw new DaprMQError("dequeue-stream returned no daprmq-lock-id");
     }
     return {
       locked: false,
@@ -404,10 +404,10 @@ export class DaprMQClient {
         h.get("content-type") ?? undefined,
         headerNumber(h, "content-length"),
         lockId,
-        headerNumber(h, "priority") ?? 0,
-        headerNumber(h, "lock-expires-at") ?? 0,
-        headerNumber(h, "delivery-count") ?? 1,
-        headerNumber(h, "expiry-at"),
+        headerNumber(h, "daprmq-priority") ?? 0,
+        headerNumber(h, "daprmq-lock-expires-at") ?? 0,
+        headerNumber(h, "daprmq-delivery-count") ?? 1,
+        headerNumber(h, "daprmq-expiry-at"),
         propertiesFromHeaders(h),
       ),
     };
@@ -471,15 +471,15 @@ export class DaprMQClient {
   ): Promise<DequeueLockedResult | null> {
     const { count = 1, lockTtlSeconds = 30, leaseId, allowCompetingConsumers = false, signal } = options;
     const headers: Record<string, string> = {
-      "require-ack": "true",
-      count: String(count),
-      "ttl-seconds": String(lockTtlSeconds),
+      "daprmq-require-ack": "true",
+      "daprmq-count": String(count),
+      "daprmq-ttl-seconds": String(lockTtlSeconds),
     };
     if (leaseId != null) {
-      headers["lease-id"] = leaseId;
+      headers["daprmq-lease-id"] = leaseId;
     }
     if (allowCompetingConsumers) {
-      headers["allow-competing-consumers"] = "true";
+      headers["daprmq-allow-competing-consumers"] = "true";
     }
 
     const response = await this.send("dequeueLocked", queueId, this.path(queueId, "dequeue"), { headers, signal });
@@ -499,7 +499,7 @@ export class DaprMQClient {
       const message = this.errorMessageFrom(text, response.status);
       // Dequeue's guard rejection carries no wire error code - 410 here is unambiguously the
       // session-lease guard (plain lock expiry doesn't apply to Dequeue), 400 covers both a
-      // bad/missing lease-id and ordinary request validation (e.g. bad count).
+      // bad/missing daprmq-lease-id and ordinary request validation (e.g. bad count).
       throw response.status === 410 ? new SessionLeaseExpiredError(message) : new ValidationError(message);
     }
 
@@ -551,7 +551,7 @@ export class DaprMQClient {
   ): Promise<AcknowledgeBatchResult> {
     const headers: Record<string, string> = {};
     if (options.leaseId != null) {
-      headers["lease-id"] = options.leaseId;
+      headers["daprmq-lease-id"] = options.leaseId;
     }
     const response = await this.send("acknowledgeBatch", queueId, this.path(queueId, "acknowledge-batch"), {
       body: { lockIds },
@@ -1007,7 +1007,7 @@ export class DaprMQClient {
   ): Promise<Response> {
     const headers: Record<string, string> = {};
     if (leaseId != null) {
-      headers["lease-id"] = leaseId;
+      headers["daprmq-lease-id"] = leaseId;
     }
     return this.send(operation, queueId, path, { body, headers, signal });
   }

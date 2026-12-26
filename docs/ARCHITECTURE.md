@@ -273,7 +273,7 @@ Actor "queue-3" → Enqueue()  ─┴─▶ [Processing independently]
 
 ### Locked dequeue
 
-`DequeueLocked` (`require-ack: true` over REST) takes items off the queue and parks each in its own lock, `{lockId}-lock`,
+`DequeueLocked` (`daprmq-require-ack: true` over REST) takes items off the queue and parks each in its own lock, `{lockId}-lock`,
 which holds the item itself (`LockState`, with its payload). A locked item no longer counts toward the queue's `Count`;
 `ActorMetadata.LockCount` tracks how many are in flight. `Acknowledge` deletes the lock, `ExtendLock` pushes its expiry
 out, and `DeadLetter` moves the item to `{queueId}-deadletter`.
@@ -398,7 +398,7 @@ See [design/scheduled-delivery.md](design/scheduled-delivery.md).
 
 ### Single-consumer vs. competing consumers
 
-| | Default (single consumer) | `allow-competing-consumers: true` |
+| | Default (single consumer) | `daprmq-allow-competing-consumers: true` |
 |---|---|---|
 | While any lock is outstanding | further locked dequeues get `423 Locked` | each caller gets its own locks |
 | Ordering | strict FIFO processing - one batch in flight at a time | FIFO hand-out, but processing order across consumers is best-effort |
@@ -549,7 +549,7 @@ The gRPC service exists for them: calling it directly isn't supported, and the p
 | Enqueue a streamed payload | `POST /queue/{id}/enqueue-stream` | – | All (HTTP) |
 | Cancel a scheduled queue item | `DELETE /queue/{id}/scheduled/{scheduleId}` | `CancelScheduled` | All (HTTP) |
 | Dequeue (no lock) | `POST /queue/{id}/dequeue` | `Dequeue` | – |
-| Dequeue under a lock | `POST /queue/{id}/dequeue` + `require-ack: true` | `DequeueLocked` | All (HTTP) |
+| Dequeue under a lock | `POST /queue/{id}/dequeue` + `daprmq-require-ack: true` | `DequeueLocked` | All (HTTP) |
 | Dequeue a streamed payload | `POST /queue/{id}/dequeue-stream` | – | All (HTTP) |
 | Redeem a claim token | `GET /object/{token}` | `GetObject` | All (HTTP) |
 | Acknowledge | `POST /queue/{id}/acknowledge` | `Acknowledge` | All (HTTP) |

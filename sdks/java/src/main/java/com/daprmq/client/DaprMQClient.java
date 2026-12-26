@@ -244,20 +244,20 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
         HttpRequest.Builder request = HttpRequest.newBuilder()
                 .uri(URI.create(path(queueId, "enqueue-stream")))
                 .header("content-type", contentType)
-                .header("priority", String.valueOf(o.priority()))
+                .header("daprmq-priority", String.valueOf(o.priority()))
                 // The publisher calls source once per attempt.
                 .POST(HttpRequest.BodyPublishers.ofInputStream(source));
         if (key != null) {
-            request.header("idempotency-key", key);
+            request.header("daprmq-idempotency-key", key);
         }
         if (o.sessionId() != null) {
-            request.header("session-id", o.sessionId());
+            request.header("daprmq-session-id", o.sessionId());
         }
         if (o.expiryTtlSeconds() != null) {
-            request.header("expiry-ttl-seconds", String.valueOf(o.expiryTtlSeconds()));
+            request.header("daprmq-expiry-ttl-seconds", String.valueOf(o.expiryTtlSeconds()));
         }
         if (o.deliverAt() != null) {
-            request.header("deliver-at", o.deliverAt().toString());
+            request.header("daprmq-deliver-at", o.deliverAt().toString());
         }
         if (o.applicationProperties() != null) {
             o.applicationProperties().forEach((k, v) -> request.header(APP_PROPERTY_PREFIX + k, percentEncode(v)));
@@ -296,14 +296,14 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
     public DequeueStreamResult dequeueStream(String queueId, int lockTtlSeconds, String leaseId, boolean allowCompetingConsumers) {
         HttpRequest.Builder request = HttpRequest.newBuilder()
                 .uri(URI.create(path(queueId, "dequeue-stream")))
-                .header("require-ack", "true")
-                .header("ttl-seconds", String.valueOf(lockTtlSeconds))
+                .header("daprmq-require-ack", "true")
+                .header("daprmq-ttl-seconds", String.valueOf(lockTtlSeconds))
                 .POST(HttpRequest.BodyPublishers.noBody());
         if (leaseId != null) {
-            request.header("lease-id", leaseId);
+            request.header("daprmq-lease-id", leaseId);
         }
         if (allowCompetingConsumers) {
-            request.header("allow-competing-consumers", "true");
+            request.header("daprmq-allow-competing-consumers", "true");
         }
 
         // ofInputStream returns once the headers arrive; the body is the payload, read by the caller.
@@ -324,20 +324,20 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
         }
 
         var headers = response.headers();
-        String lockId = headers.firstValue("lock-id").orElse(null);
+        String lockId = headers.firstValue("daprmq-lock-id").orElse(null);
         if (lockId == null) {
             bodyText(response.body());
-            throw new DaprMQException("dequeue-stream returned no lock-id");
+            throw new DaprMQException("dequeue-stream returned no daprmq-lock-id");
         }
         return new DequeueStreamResult(new StreamedItem(
                 response.body(),
                 headers.firstValue("content-type").orElse("application/octet-stream"),
                 headers.firstValueAsLong("content-length").isPresent() ? headers.firstValueAsLong("content-length").getAsLong() : null,
-                headers.firstValue("priority").map(Integer::parseInt).orElse(0),
+                headers.firstValue("daprmq-priority").map(Integer::parseInt).orElse(0),
                 lockId,
-                headers.firstValue("lock-expires-at").map(Double::parseDouble).orElse(0d),
-                headers.firstValue("delivery-count").map(Integer::parseInt).orElse(1),
-                headers.firstValue("expiry-at").map(Double::parseDouble).orElse(null),
+                headers.firstValue("daprmq-lock-expires-at").map(Double::parseDouble).orElse(0d),
+                headers.firstValue("daprmq-delivery-count").map(Integer::parseInt).orElse(1),
+                headers.firstValue("daprmq-expiry-at").map(Double::parseDouble).orElse(null),
                 propertiesFromHeaders(headers)), false, null);
     }
 
@@ -382,14 +382,14 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
      */
     public DequeueLockedResult dequeueLocked(String queueId, int count, int lockTtlSeconds, String leaseId, boolean allowCompetingConsumers) {
         Map<String, String> headers = new LinkedHashMap<>();
-        headers.put("require-ack", "true");
-        headers.put("count", String.valueOf(count));
-        headers.put("ttl-seconds", String.valueOf(lockTtlSeconds));
+        headers.put("daprmq-require-ack", "true");
+        headers.put("daprmq-count", String.valueOf(count));
+        headers.put("daprmq-ttl-seconds", String.valueOf(lockTtlSeconds));
         if (leaseId != null) {
-            headers.put("lease-id", leaseId);
+            headers.put("daprmq-lease-id", leaseId);
         }
         if (allowCompetingConsumers) {
-            headers.put("allow-competing-consumers", "true");
+            headers.put("daprmq-allow-competing-consumers", "true");
         }
 
         HttpRequest.Builder request = HttpRequest.newBuilder().uri(URI.create(path(queueId, "dequeue"))).POST(HttpRequest.BodyPublishers.noBody());
@@ -410,7 +410,7 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
             String message = Json.errorMessageFrom(response.body(), response.statusCode());
             // Dequeue's guard rejection carries no wire error code - 410 here is unambiguously the
             // session-lease guard (plain lock expiry doesn't apply to Dequeue), 400 covers both a
-            // bad/missing lease-id and ordinary request validation (e.g. bad count).
+            // bad/missing daprmq-lease-id and ordinary request validation (e.g. bad count).
             throw response.statusCode() == 410 ? new SessionLeaseExpiredException(message) : new ValidationException(message);
         }
 
@@ -745,7 +745,7 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
                 .header("content-type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(Json.write(body)));
         if (leaseId != null) {
-            builder.header("lease-id", leaseId);
+            builder.header("daprmq-lease-id", leaseId);
         }
         return builder;
     }

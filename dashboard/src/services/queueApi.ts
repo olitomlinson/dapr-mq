@@ -44,7 +44,7 @@ export const queueApi = {
     const response = await fetch(`${API_BASE}/queue/${queueId}/dequeue`, {
       method: 'POST',
       headers: {
-        'count': count.toString(),
+        'daprmq-count': count.toString(),
       },
     });
 
@@ -64,10 +64,10 @@ export const queueApi = {
     const response = await fetch(`${API_BASE}/queue/${queueId}/dequeue`, {
       method: 'POST',
       headers: {
-        'require-ack': 'true',
-        'ttl-seconds': ttlSeconds.toString(),
-        'allow-competing-consumers': allowCompeting.toString(),
-        'count': count.toString(),
+        'daprmq-require-ack': 'true',
+        'daprmq-ttl-seconds': ttlSeconds.toString(),
+        'daprmq-allow-competing-consumers': allowCompeting.toString(),
+        'daprmq-count': count.toString(),
       },
     });
 

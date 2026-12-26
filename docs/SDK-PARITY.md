@@ -41,7 +41,7 @@ Go's `CancelScheduled` covers queues only.
 
 | Feature | Server route | Why |
 |---|---|---|
-| Dequeue without a lock | `POST /queue/{id}/dequeue` with `require-ack: false` | Every SDK dequeues under a lock, `dequeueStream` included. An unlocked dequeue loses the item if the consumer fails. |
+| Dequeue without a lock | `POST /queue/{id}/dequeue` with `daprmq-require-ack: false` | Every SDK dequeues under a lock, `dequeueStream` included. An unlocked dequeue loses the item if the consumer fails. |
 | HTTP sink register and unregister | `POST /queue/{id}/sink/http/register`, `.../unregister` | Push delivery is set up by operators, not by application code. |
 | Admin and console reads, queue depth, scaling registry | `/internal/admin/...`, `/internal/queue-depth`, `/internal/scaling/registrations` | For the console and the operator, not applications. |
 | Health, test unload | `/health`, `POST /queue/{id}/test-unsafe-unload` | Infrastructure and tests only. |

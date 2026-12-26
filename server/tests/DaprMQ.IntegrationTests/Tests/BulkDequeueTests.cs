@@ -34,7 +34,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Act - Bulk dequeue all 10 items
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("count", "10");
+        dequeueRequest.Headers.Add("daprmq-count", "10");
         var response = await fixture.ApiClient.SendAsync(dequeueRequest);
 
         // Assert
@@ -78,7 +78,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Act - Bulk dequeue all items
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("count", "10");
+        dequeueRequest.Headers.Add("daprmq-count", "10");
         var response = await fixture.ApiClient.SendAsync(dequeueRequest);
 
         // Assert - Priority 0 first, then 1, then 2
@@ -107,9 +107,9 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Act - Bulk dequeue with acknowledgement
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("count", "5");
-        dequeueRequest.Headers.Add("require-ack", "true");
-        dequeueRequest.Headers.Add("ttl-seconds", "30");
+        dequeueRequest.Headers.Add("daprmq-count", "5");
+        dequeueRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueRequest.Headers.Add("daprmq-ttl-seconds", "30");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
 
         // Assert
@@ -144,9 +144,9 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         }
 
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("count", "3");
-        dequeueRequest.Headers.Add("require-ack", "true");
-        dequeueRequest.Headers.Add("ttl-seconds", "30");
+        dequeueRequest.Headers.Add("daprmq-count", "3");
+        dequeueRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueRequest.Headers.Add("daprmq-ttl-seconds", "30");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
         var dequeueResult = await dequeueResponse.Content.ReadFromJsonAsync<ApiDequeueLockedResponse>();
 
@@ -164,7 +164,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Assert - Queue should be empty
         var finalDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        finalDequeueRequest.Headers.Add("count", "10");
+        finalDequeueRequest.Headers.Add("daprmq-count", "10");
         var finalDequeueResponse = await fixture.ApiClient.SendAsync(finalDequeueRequest);
         Assert.Equal(HttpStatusCode.NoContent, finalDequeueResponse.StatusCode);
     }
@@ -185,7 +185,7 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Act - Request 10 items but only 3 exist
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("count", "10");
+        dequeueRequest.Headers.Add("daprmq-count", "10");
         var response = await fixture.ApiClient.SendAsync(dequeueRequest);
 
         // Assert - Should return 3 items with 200 OK
@@ -327,10 +327,10 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         for (int batch = 0; batch < 10; batch++)
         {
             var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-            dequeueRequest.Headers.Add("count", "100");
-            dequeueRequest.Headers.Add("require-ack", "true");
-            dequeueRequest.Headers.Add("ttl-seconds", "300");
-            dequeueRequest.Headers.Add("allow-competing-consumers", "true");
+            dequeueRequest.Headers.Add("daprmq-count", "100");
+            dequeueRequest.Headers.Add("daprmq-require-ack", "true");
+            dequeueRequest.Headers.Add("daprmq-ttl-seconds", "300");
+            dequeueRequest.Headers.Add("daprmq-allow-competing-consumers", "true");
 
             var response = await fixture.ApiClient.SendAsync(dequeueRequest);
 
@@ -401,10 +401,10 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         var dequeueTasks = Enumerable.Range(0, 10).Select(async batch =>
         {
             var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-            dequeueRequest.Headers.Add("count", "100");
-            dequeueRequest.Headers.Add("require-ack", "true");
-            dequeueRequest.Headers.Add("ttl-seconds", "300");
-            dequeueRequest.Headers.Add("allow-competing-consumers", "true");
+            dequeueRequest.Headers.Add("daprmq-count", "100");
+            dequeueRequest.Headers.Add("daprmq-require-ack", "true");
+            dequeueRequest.Headers.Add("daprmq-ttl-seconds", "300");
+            dequeueRequest.Headers.Add("daprmq-allow-competing-consumers", "true");
 
             var response = await fixture.ApiClient.SendAsync(dequeueRequest);
 
@@ -487,10 +487,10 @@ public class BulkDequeueTests(DaprTestFixture fixture)
         var dequeueTasks = Enumerable.Range(0, 10).Select(async batch =>
         {
             var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-            dequeueRequest.Headers.Add("count", "1000");
-            dequeueRequest.Headers.Add("require-ack", "true");
-            dequeueRequest.Headers.Add("ttl-seconds", "300");
-            dequeueRequest.Headers.Add("allow-competing-consumers", "true");
+            dequeueRequest.Headers.Add("daprmq-count", "1000");
+            dequeueRequest.Headers.Add("daprmq-require-ack", "true");
+            dequeueRequest.Headers.Add("daprmq-ttl-seconds", "300");
+            dequeueRequest.Headers.Add("daprmq-allow-competing-consumers", "true");
 
             var response = await fixture.ApiClient.SendAsync(dequeueRequest);
 
@@ -604,10 +604,10 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Act - Dequeue first batch of 100 with acknowledgement
         var dequeueRequest1 = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest1.Headers.Add("count", "100");
-        dequeueRequest1.Headers.Add("require-ack", "true");
-        dequeueRequest1.Headers.Add("ttl-seconds", "300");
-        dequeueRequest1.Headers.Add("allow-competing-consumers", "true");
+        dequeueRequest1.Headers.Add("daprmq-count", "100");
+        dequeueRequest1.Headers.Add("daprmq-require-ack", "true");
+        dequeueRequest1.Headers.Add("daprmq-ttl-seconds", "300");
+        dequeueRequest1.Headers.Add("daprmq-allow-competing-consumers", "true");
 
         var dequeueResponse1 = await fixture.ApiClient.SendAsync(dequeueRequest1);
         Assert.Equal(HttpStatusCode.OK, dequeueResponse1.StatusCode);
@@ -619,10 +619,10 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Dequeue second batch - should get 1 remaining item
         var dequeueRequest2 = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest2.Headers.Add("count", "100");
-        dequeueRequest2.Headers.Add("require-ack", "true");
-        dequeueRequest2.Headers.Add("ttl-seconds", "300");
-        dequeueRequest2.Headers.Add("allow-competing-consumers", "true");
+        dequeueRequest2.Headers.Add("daprmq-count", "100");
+        dequeueRequest2.Headers.Add("daprmq-require-ack", "true");
+        dequeueRequest2.Headers.Add("daprmq-ttl-seconds", "300");
+        dequeueRequest2.Headers.Add("daprmq-allow-competing-consumers", "true");
 
         var dequeueResponse2 = await fixture.ApiClient.SendAsync(dequeueRequest2);
 
@@ -693,10 +693,10 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Act - Dequeue first batch of 50 with acknowledgement
         var dequeueRequest1 = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest1.Headers.Add("count", "50");
-        dequeueRequest1.Headers.Add("require-ack", "true");
-        dequeueRequest1.Headers.Add("ttl-seconds", "300");
-        dequeueRequest1.Headers.Add("allow-competing-consumers", "true");
+        dequeueRequest1.Headers.Add("daprmq-count", "50");
+        dequeueRequest1.Headers.Add("daprmq-require-ack", "true");
+        dequeueRequest1.Headers.Add("daprmq-ttl-seconds", "300");
+        dequeueRequest1.Headers.Add("daprmq-allow-competing-consumers", "true");
 
         var dequeueResponse1 = await fixture.ApiClient.SendAsync(dequeueRequest1);
         Assert.Equal(HttpStatusCode.OK, dequeueResponse1.StatusCode);
@@ -708,10 +708,10 @@ public class BulkDequeueTests(DaprTestFixture fixture)
 
         // Dequeue second batch of 50 remaining items
         var dequeueRequest2 = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest2.Headers.Add("count", "50");
-        dequeueRequest2.Headers.Add("require-ack", "true");
-        dequeueRequest2.Headers.Add("ttl-seconds", "300");
-        dequeueRequest2.Headers.Add("allow-competing-consumers", "true");
+        dequeueRequest2.Headers.Add("daprmq-count", "50");
+        dequeueRequest2.Headers.Add("daprmq-require-ack", "true");
+        dequeueRequest2.Headers.Add("daprmq-ttl-seconds", "300");
+        dequeueRequest2.Headers.Add("daprmq-allow-competing-consumers", "true");
 
         var dequeueResponse2 = await fixture.ApiClient.SendAsync(dequeueRequest2);
         Assert.Equal(HttpStatusCode.OK, dequeueResponse2.StatusCode);

@@ -28,8 +28,8 @@ public class DeadLetterTests(DaprTestFixture fixture)
 
         // Dequeue with acknowledgement (creates lock)
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "30");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "30");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         dequeueLockedResponse.EnsureSuccessStatusCode();
 
@@ -53,13 +53,13 @@ public class DeadLetterTests(DaprTestFixture fixture)
 
         // Verify original queue is now unlocked and empty
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("require-ack", "false");
+        dequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
         Assert.Equal(HttpStatusCode.NoContent, dequeueResponse.StatusCode);
 
         // Verify item is in DLQ
         var dlqDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}-deadletter/dequeue");
-        dlqDequeueRequest.Headers.Add("require-ack", "false");
+        dlqDequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var dlqDequeueResponse = await fixture.ApiClient.SendAsync(dlqDequeueRequest);
         Assert.Equal(HttpStatusCode.OK, dlqDequeueResponse.StatusCode);
 
@@ -101,8 +101,8 @@ public class DeadLetterTests(DaprTestFixture fixture)
         await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1) }));
 
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "30");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "30");
         await fixture.ApiClient.SendAsync(dequeueLockedRequest);
 
         // Act - Try to deadletter with wrong lock ID
@@ -127,8 +127,8 @@ public class DeadLetterTests(DaprTestFixture fixture)
         await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", new ApiEnqueueRequest(new List<ApiEnqueueItem> { new ApiEnqueueItem(itemElement.GetRawText(), Priority: 1) }));
 
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "2");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "2");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         dequeueLockedResponse.EnsureSuccessStatusCode();
 
@@ -166,8 +166,8 @@ public class DeadLetterTests(DaprTestFixture fixture)
         await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/enqueue", enqueueRequest);
 
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "30");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "30");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         var dequeueLockedResult = await dequeueLockedResponse.Content.ReadFromJsonAsync<ApiDequeueLockedResponse>();
         Assert.NotNull(dequeueLockedResult?.Items);
@@ -183,7 +183,7 @@ public class DeadLetterTests(DaprTestFixture fixture)
 
         // Assert - Dequeue from DLQ should return priority 0 item first
         var dlqDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}-deadletter/dequeue");
-        dlqDequeueRequest.Headers.Add("require-ack", "false");
+        dlqDequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var dlqDequeueResponse = await fixture.ApiClient.SendAsync(dlqDequeueRequest);
         var dlqDequeueResult = await dlqDequeueResponse.Content.ReadFromJsonAsync<ApiDequeueResponse>();
 

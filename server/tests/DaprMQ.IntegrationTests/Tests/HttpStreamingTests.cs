@@ -45,7 +45,7 @@ public class HttpStreamingTests(DaprTestFixture fixture)
     private Task<HttpResponseMessage> DequeueStreamAsync(string queueId, bool requireAck)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue-stream");
-        request.Headers.Add("require-ack", requireAck ? "true" : "false");
+        request.Headers.Add("daprmq-require-ack", requireAck ? "true" : "false");
         return fixture.ApiClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
     }
 
@@ -59,7 +59,7 @@ public class HttpStreamingTests(DaprTestFixture fixture)
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         content.Headers.ContentLength = OneGiB;
 
-        var enqueue = await EnqueueStreamAsync(queueId, content, ("priority", "2"));
+        var enqueue = await EnqueueStreamAsync(queueId, content, ("daprmq-priority", "2"));
         Assert.True(enqueue.StatusCode == HttpStatusCode.OK,
             $"enqueue-stream returned {(int)enqueue.StatusCode}: {await enqueue.Content.ReadAsStringAsync()}");
 
@@ -67,9 +67,9 @@ public class HttpStreamingTests(DaprTestFixture fixture)
         Assert.Equal(HttpStatusCode.OK, dequeue.StatusCode);
         Assert.Equal(OneGiB, dequeue.Content.Headers.ContentLength);
         Assert.Equal("application/octet-stream", dequeue.Content.Headers.ContentType?.MediaType);
-        Assert.Equal("2", Header(dequeue, "priority"));
-        Assert.Equal("1", Header(dequeue, "delivery-count"));
-        var lockId = Header(dequeue, "lock-id");
+        Assert.Equal("2", Header(dequeue, "daprmq-priority"));
+        Assert.Equal("1", Header(dequeue, "daprmq-delivery-count"));
+        var lockId = Header(dequeue, "daprmq-lock-id");
 
         using var sha = SHA256.Create();
         await using (var body = await dequeue.Content.ReadAsStreamAsync())
@@ -128,7 +128,7 @@ public class HttpStreamingTests(DaprTestFixture fixture)
         Assert.Equal(HttpStatusCode.OK, dequeue.StatusCode);
         Assert.Equal("application/json", dequeue.Content.Headers.ContentType?.MediaType);
         Assert.Equal("{\"n\":7}", await dequeue.Content.ReadAsStringAsync());
-        Assert.False(dequeue.Headers.Contains("lock-id"));
+        Assert.False(dequeue.Headers.Contains("daprmq-lock-id"));
     }
 
     [Fact]

@@ -190,7 +190,7 @@ echo "Enqueue:"
   -d '{"items":[{"payload":"{\"hello\":\"daprMQ\"}"}]}'
 
 echo "Dequeue:"
-RESPONSE=$(<strong class="code-cmd">curl</strong> -s -X POST localhost:8080/queue/hello/dequeue -H 'require-ack: false')
+RESPONSE=$(<strong class="code-cmd">curl</strong> -s -X POST localhost:8080/queue/hello/dequeue -H 'daprmq-require-ack: false')
 echo "$RESPONSE"
 
 echo "$RESPONSE" | grep -q '"hello":"daprMQ"' \
@@ -287,7 +287,7 @@ kill %1</pre>
           <p>Optional at-least-once delivery — Ack, Nack, Extend Lock, or Ack up to 1000 at once. An unacknowledged
             message goes back to the position it was taken from, not the tail.</p>
           <div class="feature-more">
-            <p>Dequeue with <code>require-ack: true</code> and the message is locked rather than removed, for a
+            <p>Dequeue with <code>daprmq-require-ack: true</code> and the message is locked rather than removed, for a
             TTL you choose (1&ndash;300 seconds). Then Acknowledge to finish it, Nack to hand it straight back, or Extend
             Lock to keep working. Acknowledge Batch settles up to 1,000 locks in one call. A lock that lapses returns its
             message to its original position, and every redelivery counts toward the max delivery count.</p>
@@ -348,7 +348,7 @@ kill %1</pre>
           <p>Run many concurrent Dequeue operations in a traditional competing-consumer pattern.</p>
           <div class="feature-more">
             <p>By default, while any message on a queue is locked, further locked
-            dequeues are refused, so one consumer at a time works through it in order. Set <code>allow-competing-consumers</code> and many consumers can each hold their own
+            dequeues are refused, so one consumer at a time works through it in order. Set <code>daprmq-allow-competing-consumers</code> and many consumers can each hold their own
             locks at once, trading strict ordering for throughput.</p>
             <a href="https://github.com/olitomlinson/dapr-mq/blob/main/docs/ARCHITECTURE.md#locks-and-competing-consumers" target="_blank" rel="noopener">Locks and competing consumers &rarr;</a>
           </div>

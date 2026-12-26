@@ -1,5 +1,6 @@
 using System.Globalization;
 using Dapr.Actors;
+using DaprMQ.ApiServer.Constants;
 using DaprMQ.ApiServer.Filters;
 using DaprMQ.ApiServer.Models;
 using DaprMQ.ApiServer.Services;
@@ -23,11 +24,11 @@ public partial class QueueController
     [DisableFormValueBinding]
     public async Task<IActionResult> EnqueueStream(
         string queueId,
-        [FromHeader(Name = "priority")] int priority = 1,
-        [FromHeader(Name = "idempotency-key")] string? idempotency_key = null,
-        [FromHeader(Name = "session-id")] string? session_id = null,
-        [FromHeader(Name = "deliver-at")] DateTimeOffset? deliver_at = null,
-        [FromHeader(Name = "expiry-ttl-seconds")] int? expiry_ttl_seconds = null,
+        [FromHeader(Name = HeaderNames.Priority)] int priority = 1,
+        [FromHeader(Name = HeaderNames.IdempotencyKey)] string? idempotency_key = null,
+        [FromHeader(Name = HeaderNames.SessionId)] string? session_id = null,
+        [FromHeader(Name = HeaderNames.DeliverAt)] DateTimeOffset? deliver_at = null,
+        [FromHeader(Name = HeaderNames.ExpiryTtlSeconds)] int? expiry_ttl_seconds = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -124,16 +125,16 @@ public partial class QueueController
 
     /// <summary>
     /// Dequeue one item and return its payload as the response body, however large, with its content
-    /// type. The item's other fields are response headers: priority, and when locked lock-id,
-    /// lock-expires-at and delivery-count (1 on a first delivery).
+    /// type. The item's other fields are response headers: daprmq-priority, and when locked daprmq-lock-id,
+    /// daprmq-lock-expires-at and daprmq-delivery-count (1 on a first delivery).
     /// </summary>
     [HttpPost("{queueId}/dequeue-stream")]
     public async Task<IActionResult> DequeueStream(
         string queueId,
-        [FromHeader(Name = "require-ack")] bool require_ack = false,
-        [FromHeader(Name = "ttl-seconds")] int ttl_seconds = 30,
-        [FromHeader(Name = "allow-competing-consumers")] bool allow_competing_consumers = false,
-        [FromHeader(Name = "lease-id")] string? lease_id = null,
+        [FromHeader(Name = HeaderNames.RequireAck)] bool require_ack = false,
+        [FromHeader(Name = HeaderNames.TtlSeconds)] int ttl_seconds = 30,
+        [FromHeader(Name = HeaderNames.AllowCompetingConsumers)] bool allow_competing_consumers = false,
+        [FromHeader(Name = HeaderNames.LeaseId)] string? lease_id = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -150,9 +151,9 @@ public partial class QueueController
                 var item = result.Items[0];
                 delivered = item;
                 SetItemHeaders(item.Priority, item.ExpiryAt, item.ApplicationProperties);
-                Response.Headers["lock-id"] = item.LockId;
-                Response.Headers["lock-expires-at"] = item.LockExpiresAt.ToString(CultureInfo.InvariantCulture);
-                Response.Headers["delivery-count"] = (item.DeliveryCount + 1).ToString(CultureInfo.InvariantCulture);
+                Response.Headers[HeaderNames.LockId] = item.LockId;
+                Response.Headers[HeaderNames.LockExpiresAt] = item.LockExpiresAt.ToString(CultureInfo.InvariantCulture);
+                Response.Headers[HeaderNames.DeliveryCount] = (item.DeliveryCount + 1).ToString(CultureInfo.InvariantCulture);
             }
             else
             {
@@ -190,10 +191,10 @@ public partial class QueueController
     private void SetItemHeaders(int priority, double? expiryAt, IReadOnlyDictionary<string, string>? properties)
     {
         ApplicationPropertyHeaders.Write(Response.Headers, properties);
-        Response.Headers["priority"] = priority.ToString(CultureInfo.InvariantCulture);
+        Response.Headers[HeaderNames.Priority] = priority.ToString(CultureInfo.InvariantCulture);
         if (expiryAt is double at)
         {
-            Response.Headers["expiry-at"] = at.ToString(CultureInfo.InvariantCulture);
+            Response.Headers[HeaderNames.ExpiryAt] = at.ToString(CultureInfo.InvariantCulture);
         }
     }
 }

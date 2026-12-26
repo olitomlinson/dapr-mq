@@ -266,15 +266,15 @@ class DaprMQClient:
         is sent once and never retried."""
         # Fixed before the first attempt, so a retry re-sends the same key.
         key = idempotency_key or (uuid.uuid4().hex if self._retry.auto_idempotency_keys else None)
-        headers = {"priority": str(priority)}
+        headers = {"daprmq-priority": str(priority)}
         if key is not None:
-            headers["idempotency-key"] = key
+            headers["daprmq-idempotency-key"] = key
         if session_id is not None:
-            headers["session-id"] = session_id
+            headers["daprmq-session-id"] = session_id
         if expiry_ttl_seconds is not None:
-            headers["expiry-ttl-seconds"] = str(expiry_ttl_seconds)
+            headers["daprmq-expiry-ttl-seconds"] = str(expiry_ttl_seconds)
         if deliver_at is not None:
-            headers["deliver-at"] = _utc_iso(deliver_at)
+            headers["daprmq-deliver-at"] = _utc_iso(deliver_at)
         for name, value in (application_properties or {}).items():
             headers[_PROPERTY_HEADER_PREFIX + name] = quote(value, safe="")
 
@@ -303,11 +303,11 @@ class DaprMQClient:
         """Locks one item and returns its payload unread, however large: it returns once the headers
         arrive. None when the queue is empty. The lock starts now, so reading counts against
         ``lock_ttl_seconds``: read the item, close it, then settle by ``item.lock_id``."""
-        headers = {"require-ack": "true", "ttl-seconds": str(lock_ttl_seconds)}
+        headers = {"daprmq-require-ack": "true", "daprmq-ttl-seconds": str(lock_ttl_seconds)}
         if lease_id is not None:
-            headers["lease-id"] = lease_id
+            headers["daprmq-lease-id"] = lease_id
         if allow_competing_consumers:
-            headers["allow-competing-consumers"] = "true"
+            headers["daprmq-allow-competing-consumers"] = "true"
 
         # The body is the payload: returned unread, as it arrives.
         response = await self._send(
@@ -324,20 +324,20 @@ class DaprMQClient:
             raise SessionLeaseExpiredError(message) if response.status_code == 410 else ValidationError(message)
 
         h = response.headers
-        lock_id = h.get("lock-id")
+        lock_id = h.get("daprmq-lock-id")
         if not lock_id:
             await response.aclose()
-            raise DaprMQError("dequeue-stream returned no lock-id")
+            raise DaprMQError("dequeue-stream returned no daprmq-lock-id")
         return DequeueStreamResult(
             item=StreamedItem(
                 response,
                 content_type=h.get("content-type"),
                 length=_header_int(h, "content-length"),
                 lock_id=lock_id,
-                priority=_header_int(h, "priority") or 0,
-                lock_expires_at=float(h.get("lock-expires-at") or 0),
-                delivery_count=_header_int(h, "delivery-count") or 1,
-                expiry_at=float(h["expiry-at"]) if h.get("expiry-at") else None,
+                priority=_header_int(h, "daprmq-priority") or 0,
+                lock_expires_at=float(h.get("daprmq-lock-expires-at") or 0),
+                delivery_count=_header_int(h, "daprmq-delivery-count") or 1,
+                expiry_at=float(h["daprmq-expiry-at"]) if h.get("daprmq-expiry-at") else None,
                 application_properties=_properties_from_headers(h),
             )
         )
@@ -384,11 +384,11 @@ class DaprMQClient:
         lease_id: str | None = None,
         allow_competing_consumers: bool = False,
     ) -> DequeueLockedResult | None:
-        headers = {"require-ack": "true", "count": str(count), "ttl-seconds": str(lock_ttl_seconds)}
+        headers = {"daprmq-require-ack": "true", "daprmq-count": str(count), "daprmq-ttl-seconds": str(lock_ttl_seconds)}
         if lease_id is not None:
-            headers["lease-id"] = lease_id
+            headers["daprmq-lease-id"] = lease_id
         if allow_competing_consumers:
-            headers["allow-competing-consumers"] = "true"
+            headers["daprmq-allow-competing-consumers"] = "true"
 
         response = await self._send("dequeue_locked", queue_id, "POST", self._path(queue_id, "dequeue"), headers=headers)
 
@@ -403,7 +403,7 @@ class DaprMQClient:
             message = self._error_message_from(response)
             # Dequeue's guard rejection carries no wire error code - 410 here is unambiguously the
             # session-lease guard (plain lock expiry doesn't apply to Dequeue), 400 covers both a
-            # bad/missing lease-id and ordinary request validation (e.g. bad count).
+            # bad/missing daprmq-lease-id and ordinary request validation (e.g. bad count).
             raise SessionLeaseExpiredError(message) if response.status_code == 410 else ValidationError(message)
 
         result = self._require_parsed(response)
@@ -451,7 +451,7 @@ class DaprMQClient:
         response = await self._send(
             "acknowledge_batch", queue_id, "POST", self._path(queue_id, "acknowledge-batch"),
             json_body={"lockIds": list(lock_ids)},
-            headers={"lease-id": lease_id} if lease_id is not None else None,
+            headers={"daprmq-lease-id": lease_id} if lease_id is not None else None,
             unknown_is_retryable=True,
         )
         body = self._try_parse_json(response) or {}
@@ -895,7 +895,7 @@ class DaprMQClient:
     async def _post_json(
         self, operation: str, queue_id: str, path: str, body: dict[str, Any], lease_id: str | None
     ) -> httpx.Response:
-        headers = {"lease-id": lease_id} if lease_id is not None else None
+        headers = {"daprmq-lease-id": lease_id} if lease_id is not None else None
         return await self._send(operation, queue_id, "POST", path, json_body=body, headers=headers)
 
     async def _send(

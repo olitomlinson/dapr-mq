@@ -40,9 +40,9 @@ async def test_enqueue_stream_sends_the_body_and_options_as_headers() -> None:
     [request] = transport.requests
     assert request.url.raw_path == b"/queue/my%20queue/enqueue-stream"
     assert request.content == b"abcd"
-    assert {h: request.headers[h] for h in ("content-type", "priority", "idempotency-key", "session-id", "expiry-ttl-seconds", "deliver-at")} == {
-        "content-type": "image/png", "priority": "0", "idempotency-key": "k1", "session-id": "s1",
-        "expiry-ttl-seconds": "600", "deliver-at": at.isoformat(),
+    assert {h: request.headers[h] for h in ("content-type", "daprmq-priority", "daprmq-idempotency-key", "daprmq-session-id", "daprmq-expiry-ttl-seconds", "daprmq-deliver-at")} == {
+        "content-type": "image/png", "daprmq-priority": "0", "daprmq-idempotency-key": "k1", "daprmq-session-id": "s1",
+        "daprmq-expiry-ttl-seconds": "600", "daprmq-deliver-at": at.isoformat(),
     }  # fmt: skip
 
 
@@ -95,8 +95,8 @@ class HeadersFirstTransport(httpx.AsyncBaseTransport):
                 yield bytes([9, 8, 7, 6])
 
         headers = {
-            "content-type": "video/mp4", "content-length": "4", "lock-id": "l1", "lock-expires-at": "1234.5",
-            "priority": "2", "delivery-count": "3", "expiry-at": "9999.25",
+            "content-type": "video/mp4", "content-length": "4", "daprmq-lock-id": "l1", "daprmq-lock-expires-at": "1234.5",
+            "daprmq-priority": "2", "daprmq-delivery-count": "3", "daprmq-expiry-at": "9999.25",
         }  # fmt: skip
         return httpx.Response(200, headers=headers, stream=Body(), request=request)
 
@@ -118,8 +118,8 @@ async def test_dequeue_stream_returns_on_the_headers_before_the_body_is_sent() -
     async with item:
         assert await item.read() == bytes([9, 8, 7, 6])
     assert transport.request is not None
-    assert {h: transport.request.headers[h] for h in ("require-ack", "ttl-seconds", "lease-id", "allow-competing-consumers")} == {
-        "require-ack": "true", "ttl-seconds": "90", "lease-id": "lease-1", "allow-competing-consumers": "true",
+    assert {h: transport.request.headers[h] for h in ("daprmq-require-ack", "daprmq-ttl-seconds", "daprmq-lease-id", "daprmq-allow-competing-consumers")} == {
+        "daprmq-require-ack": "true", "daprmq-ttl-seconds": "90", "daprmq-lease-id": "lease-1", "daprmq-allow-competing-consumers": "true",
     }  # fmt: skip
 
 

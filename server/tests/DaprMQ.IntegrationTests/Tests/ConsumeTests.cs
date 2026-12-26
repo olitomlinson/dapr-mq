@@ -117,7 +117,7 @@ public class ConsumeTests(DaprTestFixture fixture)
         // Still locked by this stream: no other consumer can take it.
         var competing = await fixture.ApiClient.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue")
         {
-            Headers = { { "require-ack", "true" }, { "allow-competing-consumers", "true" } }
+            Headers = { { "daprmq-require-ack", "true" }, { "daprmq-allow-competing-consumers", "true" } }
         });
         Assert.Equal(HttpStatusCode.NoContent, competing.StatusCode);
 

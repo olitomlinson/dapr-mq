@@ -82,8 +82,8 @@ func TestDequeueLockedSendsOptionsAsHeadersAndReturnsItems(t *testing.T) {
 	}
 
 	h := transport.requests[0].Header
-	if h.Get("require-ack") != "true" || h.Get("count") != "5" || h.Get("ttl-seconds") != "60" ||
-		h.Get("lease-id") != "lease" || h.Get("allow-competing-consumers") != "true" {
+	if h.Get("daprmq-require-ack") != "true" || h.Get("daprmq-count") != "5" || h.Get("daprmq-ttl-seconds") != "60" ||
+		h.Get("daprmq-lease-id") != "lease" || h.Get("daprmq-allow-competing-consumers") != "true" {
 		t.Fatalf("headers = %v", h)
 	}
 	if transport.requests[0].URL.Path != "/queue/q/dequeue" {
@@ -107,7 +107,7 @@ func TestDequeueLockedDefaultsSendOneItemAndThirtySeconds(t *testing.T) {
 	}
 
 	h := transport.requests[0].Header
-	if h.Get("count") != "1" || h.Get("ttl-seconds") != "30" || h.Get("lease-id") != "" || h.Get("allow-competing-consumers") != "" {
+	if h.Get("daprmq-count") != "1" || h.Get("daprmq-ttl-seconds") != "30" || h.Get("daprmq-lease-id") != "" || h.Get("daprmq-allow-competing-consumers") != "" {
 		t.Fatalf("headers = %v", h)
 	}
 }
@@ -145,7 +145,7 @@ func TestAcknowledgeSendsTheLockAndLease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if transport.requests[0].URL.Path != "/queue/q/acknowledge" || transport.requests[0].Header.Get("lease-id") != "lease" ||
+	if transport.requests[0].URL.Path != "/queue/q/acknowledge" || transport.requests[0].Header.Get("daprmq-lease-id") != "lease" ||
 		transport.bodies[0] != `{"lockId":"L1"}` {
 		t.Fatalf("%s %v %s", transport.requests[0].URL.Path, transport.requests[0].Header, transport.bodies[0])
 	}
@@ -194,7 +194,7 @@ func TestAcknowledgeBatchReturnsOneOutcomePerLock(t *testing.T) {
 	}
 
 	if transport.requests[0].URL.Path != "/queue/q/acknowledge-batch" || transport.bodies[0] != `{"lockIds":["L1","L2"]}` ||
-		transport.requests[0].Header.Get("lease-id") != "lease" {
+		transport.requests[0].Header.Get("daprmq-lease-id") != "lease" {
 		t.Fatalf("%s %s", transport.requests[0].URL.Path, transport.bodies[0])
 	}
 	if result.ItemsAcknowledged != 1 || len(result.Results) != 2 ||

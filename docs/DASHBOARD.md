@@ -111,7 +111,7 @@ TypeScript interfaces for API contracts. Must match backend models.
 **Endpoints:**
 - `POST /queue/{id}/enqueue` - Enqueue message
 - `POST /queue/{id}/dequeue` - Dequeue (immediate removal)
-- `POST /queue/{id}/dequeue` (header: `require-ack: true`) - Dequeue with lock
+- `POST /queue/{id}/dequeue` (header: `daprmq-require-ack: true`) - Dequeue with lock
 - `POST /queue/{id}/acknowledge` - Acknowledge locked message
 - `POST /queue/{id}/deadletter` - Route to DLQ
 

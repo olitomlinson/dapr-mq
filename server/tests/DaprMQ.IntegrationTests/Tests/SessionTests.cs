@@ -74,11 +74,11 @@ public class SessionTests(DaprTestFixture fixture)
     {
         var sessionActorId = $"{queueId}-session-{sessionId}";
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{sessionActorId}/dequeue");
-        request.Headers.Add("require-ack", requireAck ? "true" : "false");
-        request.Headers.Add("ttl-seconds", ttlSeconds.ToString());
+        request.Headers.Add("daprmq-require-ack", requireAck ? "true" : "false");
+        request.Headers.Add("daprmq-ttl-seconds", ttlSeconds.ToString());
         if (leaseId != null)
         {
-            request.Headers.Add("lease-id", leaseId);
+            request.Headers.Add("daprmq-lease-id", leaseId);
         }
 
         return await fixture.ApiClient.SendAsync(request);

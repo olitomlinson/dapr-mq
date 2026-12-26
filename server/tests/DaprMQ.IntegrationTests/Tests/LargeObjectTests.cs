@@ -26,7 +26,7 @@ public class LargeObjectTests(DaprTestFixture fixture)
     private async Task<JsonElement> DequeueAsync(string queueId, bool requireAck)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", requireAck ? "true" : "false");
+        request.Headers.Add("daprmq-require-ack", requireAck ? "true" : "false");
         var response = await fixture.ApiClient.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
