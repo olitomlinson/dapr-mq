@@ -86,10 +86,10 @@ describe("DaprMQClient.dequeueLocked", () => {
 
     expect(result?.items).toHaveLength(1);
     expect(result?.items[0].lockId).toBe("L1");
-    expect(fake.lastRequest!.headers["require-ack"]).toBe("true");
-    expect(fake.lastRequest!.headers["count"]).toBe("5");
-    expect(fake.lastRequest!.headers["ttl-seconds"]).toBe("60");
-    expect(fake.lastRequest!.headers["lease-id"]).toBe("lease-1");
+    expect(fake.lastRequest!.headers["daprmq-require-ack"]).toBe("true");
+    expect(fake.lastRequest!.headers["daprmq-count"]).toBe("5");
+    expect(fake.lastRequest!.headers["daprmq-ttl-seconds"]).toBe("60");
+    expect(fake.lastRequest!.headers["daprmq-lease-id"]).toBe("lease-1");
   });
 
   it("sends the competing-consumers header only when enabled", async () => {
@@ -97,10 +97,10 @@ describe("DaprMQClient.dequeueLocked", () => {
     const client = createClient(fake.fetch);
 
     await client.dequeueLocked("q");
-    expect(fake.lastRequest!.headers["allow-competing-consumers"]).toBeUndefined();
+    expect(fake.lastRequest!.headers["daprmq-allow-competing-consumers"]).toBeUndefined();
 
     await client.dequeueLocked("q", { allowCompetingConsumers: true });
-    expect(fake.lastRequest!.headers["allow-competing-consumers"]).toBe("true");
+    expect(fake.lastRequest!.headers["daprmq-allow-competing-consumers"]).toBe("true");
   });
 
   it("returns null on 204", async () => {
@@ -129,13 +129,13 @@ describe("DaprMQClient.dequeueLocked", () => {
 });
 
 describe("DaprMQClient.acknowledge", () => {
-  it("sends the lease-id header on success", async () => {
+  it("sends the daprmq-lease-id header on success", async () => {
     const fake = fakeFetch(200, { success: true, message: "ok", itemsAcknowledged: 1 });
     const client = createClient(fake.fetch);
 
     await client.acknowledge("q", "L1", { leaseId: "lease-1" });
 
-    expect(fake.lastRequest!.headers["lease-id"]).toBe("lease-1");
+    expect(fake.lastRequest!.headers["daprmq-lease-id"]).toBe("lease-1");
     expect(fake.lastRequest!.body).toContain('"lockId":"L1"');
   });
 
@@ -209,7 +209,7 @@ describe("DaprMQClient.acknowledgeBatch", () => {
       ],
     });
     expect(fake.lastRequest!.url).toBe("http://localhost:5000/queue/q/acknowledge-batch");
-    expect(fake.lastRequest!.headers["lease-id"]).toBe("lease-1");
+    expect(fake.lastRequest!.headers["daprmq-lease-id"]).toBe("lease-1");
     expect(fake.lastRequest!.body).toBe('{"lockIds":["L1","L2"]}');
   });
 
@@ -234,7 +234,7 @@ describe("DaprMQClient.nack", () => {
 
     expect(result).toEqual({ deadLettered: false, deliveryCount: 2, dlqId: undefined });
     expect(fake.lastRequest!.url).toBe("http://localhost:5000/queue/q/nack");
-    expect(fake.lastRequest!.headers["lease-id"]).toBe("lease-1");
+    expect(fake.lastRequest!.headers["daprmq-lease-id"]).toBe("lease-1");
   });
 
   it("reports dead-lettering past the max delivery count", async () => {

@@ -79,8 +79,8 @@ public class CatalogTests(DaprTestFixture fixture)
     private async Task DeadLetterOneAsync(string queueId)
     {
         var dequeue = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeue.Headers.Add("require-ack", "true");
-        dequeue.Headers.Add("ttl-seconds", "30");
+        dequeue.Headers.Add("daprmq-require-ack", "true");
+        dequeue.Headers.Add("daprmq-ttl-seconds", "30");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeue);
         dequeueResponse.EnsureSuccessStatusCode();
         var locked = await dequeueResponse.Content.ReadFromJsonAsync<ApiDequeueLockedResponse>();

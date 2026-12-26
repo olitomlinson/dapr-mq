@@ -116,10 +116,10 @@ public partial class QueueControllerOffloadTests
 
         Assert.Equal("image/png", result.ContentType);
         Assert.Equal(3, controller.Response.ContentLength);
-        Assert.Equal("l1", controller.Response.Headers["lock-id"]);
-        Assert.Equal("1234.5", controller.Response.Headers["lock-expires-at"]);
-        Assert.Equal("2", controller.Response.Headers["priority"]);
-        Assert.Equal("2", controller.Response.Headers["delivery-count"]);
+        Assert.Equal("l1", controller.Response.Headers["daprmq-lock-id"]);
+        Assert.Equal("1234.5", controller.Response.Headers["daprmq-lock-expires-at"]);
+        Assert.Equal("2", controller.Response.Headers["daprmq-priority"]);
+        Assert.Equal("2", controller.Response.Headers["daprmq-delivery-count"]);
     }
 
     [Fact]
@@ -134,7 +134,7 @@ public partial class QueueControllerOffloadTests
 
         Assert.Equal("{\"n\":7}"u8.ToArray(), result.FileContents);
         Assert.Equal("application/json", result.ContentType);
-        Assert.False(controller.Response.Headers.ContainsKey("lock-id"));
+        Assert.False(controller.Response.Headers.ContainsKey("daprmq-lock-id"));
     }
 
     [Fact]

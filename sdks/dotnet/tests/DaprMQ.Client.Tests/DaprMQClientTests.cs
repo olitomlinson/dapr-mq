@@ -212,10 +212,10 @@ public class DaprMQClientTests
         Assert.NotNull(result);
         Assert.Single(result!.Items);
         Assert.Equal("L1", result.Items[0].LockId);
-        Assert.Equal("true", handler.LastRequest!.Headers.GetValues("require-ack").First());
-        Assert.Equal("5", handler.LastRequest.Headers.GetValues("count").First());
-        Assert.Equal("60", handler.LastRequest.Headers.GetValues("ttl-seconds").First());
-        Assert.Equal("lease-1", handler.LastRequest.Headers.GetValues("lease-id").First());
+        Assert.Equal("true", handler.LastRequest!.Headers.GetValues("daprmq-require-ack").First());
+        Assert.Equal("5", handler.LastRequest.Headers.GetValues("daprmq-count").First());
+        Assert.Equal("60", handler.LastRequest.Headers.GetValues("daprmq-ttl-seconds").First());
+        Assert.Equal("lease-1", handler.LastRequest.Headers.GetValues("daprmq-lease-id").First());
     }
 
     [Fact]
@@ -225,10 +225,10 @@ public class DaprMQClientTests
         var client = CreateClient(handler);
 
         await client.DequeueLockedAsync("q");
-        Assert.False(handler.LastRequest!.Headers.Contains("allow-competing-consumers"));
+        Assert.False(handler.LastRequest!.Headers.Contains("daprmq-allow-competing-consumers"));
 
         await client.DequeueLockedAsync("q", allowCompetingConsumers: true);
-        Assert.Equal("true", handler.LastRequest!.Headers.GetValues("allow-competing-consumers").First());
+        Assert.Equal("true", handler.LastRequest!.Headers.GetValues("daprmq-allow-competing-consumers").First());
     }
 
     [Fact]
@@ -274,7 +274,7 @@ public class DaprMQClientTests
 
         await client.AcknowledgeAsync("q", "L1", leaseId: "lease-1");
 
-        Assert.Equal("lease-1", handler.LastRequest!.Headers.GetValues("lease-id").First());
+        Assert.Equal("lease-1", handler.LastRequest!.Headers.GetValues("daprmq-lease-id").First());
         Assert.Contains("\"lockId\":\"L1\"", handler.LastRequestBody);
     }
 
@@ -349,7 +349,7 @@ public class DaprMQClientTests
         Assert.Equal(1, result.ItemsAcknowledged);
         Assert.Equal([new LockAcknowledgeResult("L1", AcknowledgeOutcomes.Acknowledged), new LockAcknowledgeResult("L2", AcknowledgeOutcomes.LockExpired)], result.Results);
         Assert.EndsWith("/queue/q/acknowledge-batch", handler.LastRequest!.RequestUri!.AbsolutePath);
-        Assert.Equal("lease-1", handler.LastRequest.Headers.GetValues("lease-id").Single());
+        Assert.Equal("lease-1", handler.LastRequest.Headers.GetValues("daprmq-lease-id").Single());
         Assert.Equal("""{"lockIds":["L1","L2"]}""", handler.LastRequestBody);
     }
 
@@ -383,7 +383,7 @@ public class DaprMQClientTests
         Assert.Equal(2, result.DeliveryCount);
         Assert.Null(result.DlqId);
         Assert.EndsWith("/queue/q/nack", handler.LastRequest!.RequestUri!.AbsolutePath);
-        Assert.Equal("lease-1", handler.LastRequest.Headers.GetValues("lease-id").Single());
+        Assert.Equal("lease-1", handler.LastRequest.Headers.GetValues("daprmq-lease-id").Single());
     }
 
     [Fact]

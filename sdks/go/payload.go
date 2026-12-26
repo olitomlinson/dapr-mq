@@ -96,7 +96,7 @@ func (c *Client) EnqueueStream(ctx context.Context, queueID string, content io.R
 	}
 	headers := streamItemHeaders(options.Priority, key, options.ExpiryTTL, options.DeliverAt, options.ApplicationProperties)
 	if options.SessionID != "" {
-		headers["session-id"] = options.SessionID
+		headers["daprmq-session-id"] = options.SessionID
 	}
 	var keys []string
 	if key != "" {
@@ -158,15 +158,15 @@ func streamItemHeaders(priority *int, idempotencyKey string, expiryTTL time.Dura
 	if priority != nil {
 		p = *priority
 	}
-	headers := map[string]string{"priority": strconv.Itoa(p)}
+	headers := map[string]string{"daprmq-priority": strconv.Itoa(p)}
 	if idempotencyKey != "" {
-		headers["idempotency-key"] = idempotencyKey
+		headers["daprmq-idempotency-key"] = idempotencyKey
 	}
 	if ttl := expiryTTLSeconds(expiryTTL); ttl != nil {
-		headers["expiry-ttl-seconds"] = strconv.Itoa(*ttl)
+		headers["daprmq-expiry-ttl-seconds"] = strconv.Itoa(*ttl)
 	}
 	if v := deliverAt(at); v != "" {
-		headers["deliver-at"] = v
+		headers["daprmq-deliver-at"] = v
 	}
 	for name, value := range properties {
 		headers[propertyHeaderPrefix+name] = percentEncode(value)
@@ -180,12 +180,12 @@ func (c *Client) DequeueStream(ctx context.Context, queueID string, options *Deq
 	if options == nil {
 		options = &DequeueStreamOptions{}
 	}
-	headers := map[string]string{"require-ack": "true", "ttl-seconds": strconv.Itoa(wholeSeconds(options.LockTTL, 30))}
+	headers := map[string]string{"daprmq-require-ack": "true", "daprmq-ttl-seconds": strconv.Itoa(wholeSeconds(options.LockTTL, 30))}
 	if options.LeaseID != "" {
-		headers["lease-id"] = options.LeaseID
+		headers["daprmq-lease-id"] = options.LeaseID
 	}
 	if options.AllowCompetingConsumers {
-		headers["allow-competing-consumers"] = "true"
+		headers["daprmq-allow-competing-consumers"] = "true"
 	}
 
 	// The body is the payload: returned unread, as it arrives.
@@ -208,19 +208,19 @@ func (c *Client) DequeueStream(ctx context.Context, queueID string, options *Deq
 	}
 
 	h := resp.header
-	lockID := h.Get("lock-id")
+	lockID := h.Get("daprmq-lock-id")
 	if lockID == "" {
 		resp.stream.Close()
-		return DequeueStreamResult{}, errors.New("daprmq: dequeue-stream returned no lock-id")
+		return DequeueStreamResult{}, errors.New("daprmq: dequeue-stream returned no daprmq-lock-id")
 	}
 	item := &StreamedItem{
 		PayloadStream: PayloadStream{Body: resp.stream, ContentType: h.Get("Content-Type"), Length: resp.length},
-		Priority:      headerInt(h, "priority", 0),
+		Priority:      headerInt(h, "daprmq-priority", 0),
 		LockID:        lockID,
-		LockExpiresAt: unixSeconds(headerFloat(h, "lock-expires-at")),
-		DeliveryCount: headerInt(h, "delivery-count", 1),
+		LockExpiresAt: unixSeconds(headerFloat(h, "daprmq-lock-expires-at")),
+		DeliveryCount: headerInt(h, "daprmq-delivery-count", 1),
 	}
-	if at := headerFloat(h, "expiry-at"); at != 0 {
+	if at := headerFloat(h, "daprmq-expiry-at"); at != 0 {
 		item.ExpiryAt = unixSeconds(at)
 	}
 	item.ApplicationProperties = propertiesFromHeaders(h)

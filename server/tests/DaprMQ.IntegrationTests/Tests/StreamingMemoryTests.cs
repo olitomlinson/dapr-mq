@@ -65,7 +65,7 @@ public class StreamingMemoryTests(DaprTestFixture fixture, ITestOutputHelper out
         await using var probe = await ContainerMemoryProbe.StartAsync(fixture.Environment.ApiServerAndSidecarContainers);
 
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue-stream");
-        request.Headers.Add("require-ack", "true");
+        request.Headers.Add("daprmq-require-ack", "true");
         using var response = await fixture.ApiClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         long received = 0;

@@ -65,10 +65,10 @@ public class DaprMQClientStreamingTests
         Assert.Equal("image/png", request.Content!.Headers.ContentType!.MediaType);
         Assert.Equal(3, request.Content.Headers.ContentLength);
         Assert.Equal("abc", handler.LastRequestBody);
-        Assert.Equal("2", request.Headers.GetValues("priority").Single());
-        Assert.Equal("k", request.Headers.GetValues("idempotency-key").Single());
-        Assert.Equal("s", request.Headers.GetValues("session-id").Single());
-        Assert.Equal("600", request.Headers.GetValues("expiry-ttl-seconds").Single());
+        Assert.Equal("2", request.Headers.GetValues("daprmq-priority").Single());
+        Assert.Equal("k", request.Headers.GetValues("daprmq-idempotency-key").Single());
+        Assert.Equal("s", request.Headers.GetValues("daprmq-session-id").Single());
+        Assert.Equal("600", request.Headers.GetValues("daprmq-expiry-ttl-seconds").Single());
         Assert.True(content.CanRead, "the caller's stream must be left open");
     }
 
@@ -122,11 +122,11 @@ public class DaprMQClientStreamingTests
         {
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new EndlessStream()) };
             response.Content.Headers.ContentType = new("video/mp4");
-            response.Headers.Add("lock-id", "l1");
-            response.Headers.Add("lock-expires-at", "1234.5");
-            response.Headers.Add("priority", "2");
-            response.Headers.Add("delivery-count", "3");
-            response.Headers.Add("expiry-at", "9999.25");
+            response.Headers.Add("daprmq-lock-id", "l1");
+            response.Headers.Add("daprmq-lock-expires-at", "1234.5");
+            response.Headers.Add("daprmq-priority", "2");
+            response.Headers.Add("daprmq-delivery-count", "3");
+            response.Headers.Add("daprmq-expiry-at", "9999.25");
             return Task.FromResult(response);
         });
 
@@ -140,8 +140,8 @@ public class DaprMQClientStreamingTests
         Assert.Equal(3, item.DeliveryCount);
         Assert.Equal(9999.25, item.ExpiryAt);
         Assert.Equal(16, await item.Content.ReadAsync(new byte[16]));
-        Assert.Equal("true", handler.LastRequest!.Headers.GetValues("require-ack").Single());
-        Assert.Equal("90", handler.LastRequest!.Headers.GetValues("ttl-seconds").Single());
+        Assert.Equal("true", handler.LastRequest!.Headers.GetValues("daprmq-require-ack").Single());
+        Assert.Equal("90", handler.LastRequest!.Headers.GetValues("daprmq-ttl-seconds").Single());
     }
 
     [Fact]

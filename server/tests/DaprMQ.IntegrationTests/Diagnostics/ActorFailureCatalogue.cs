@@ -127,7 +127,7 @@ public class ActorFailureCatalogue(SplitTopologyFixture fixture)
         while (true)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-            request.Headers.Add("count", "1000");
+            request.Headers.Add("daprmq-count", "1000");
             using var response = await fixture.GatewayClient.SendAsync(request);
             if (response.StatusCode == System.Net.HttpStatusCode.NoContent)
             {

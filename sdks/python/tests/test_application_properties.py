@@ -62,7 +62,7 @@ async def test_enqueue_stream_sends_a_percent_encoded_header_per_property() -> N
 
 
 async def test_dequeue_stream_reads_the_property_headers() -> None:
-    headers = {"lock-id": "l1", "app-property-tenant": "acme", "app-property-greeting": "h%C3%A9llo%20%E2%9C%93"}
+    headers = {"daprmq-lock-id": "l1", "app-property-tenant": "acme", "app-property-greeting": "h%C3%A9llo%20%E2%9C%93"}
     transport = SequenceTransport(lambda request: httpx.Response(200, headers=headers, content=b"x", request=request))
 
     result = await make_http_client(transport).dequeue_stream("q")

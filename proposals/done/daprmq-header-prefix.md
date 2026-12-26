@@ -1,6 +1,6 @@
 # A `daprmq-` prefix on DaprMQ's own headers
 
-**Status:** proposed. Split out of [pubsub-application-properties.md](../done/pubsub-application-properties.md),
+**Status:** done. Split out of [pubsub-application-properties.md](../done/pubsub-application-properties.md),
 where it was Phase 3.
 
 ## Context

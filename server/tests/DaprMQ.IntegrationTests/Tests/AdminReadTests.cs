@@ -39,8 +39,8 @@ public class AdminReadTests(DaprTestFixture fixture)
     private async Task<string> LockOneAsync(string queueId)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", "true");
-        request.Headers.Add("ttl-seconds", "60");
+        request.Headers.Add("daprmq-require-ack", "true");
+        request.Headers.Add("daprmq-ttl-seconds", "60");
         var response = await fixture.ApiClient.SendAsync(request);
         response.EnsureSuccessStatusCode();
         var locked = await response.Content.ReadFromJsonAsync<ApiDequeueLockedResponse>();

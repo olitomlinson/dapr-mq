@@ -35,8 +35,8 @@ public partial class ClaimTokenDeliveryTests(DaprTestFixture fixture)
     private async Task<JsonElement[]> DequeueAsync(string queueId, bool requireAck, int count = 1)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", requireAck ? "true" : "false");
-        request.Headers.Add("count", count.ToString());
+        request.Headers.Add("daprmq-require-ack", requireAck ? "true" : "false");
+        request.Headers.Add("daprmq-count", count.ToString());
         var response = await fixture.ApiClient.SendAsync(request);
         Assert.True(response.StatusCode == HttpStatusCode.OK,
             $"dequeue returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");

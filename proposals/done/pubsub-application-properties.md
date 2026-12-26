@@ -13,7 +13,7 @@
 
 Two phases were split out into their own proposals:
 
-- [daprmq-header-prefix.md](../open/daprmq-header-prefix.md): a `daprmq-` prefix on DaprMQ's own headers (was
+- [daprmq-header-prefix.md](../done/daprmq-header-prefix.md): a `daprmq-` prefix on DaprMQ's own headers (was
   Phase 3).
 - [messaging-trace-propagation.md](../open/messaging-trace-propagation.md): SDK and HTTP-sink spans following the
   OpenTelemetry messaging conventions, carrying trace context in the properties (was Phase 4).

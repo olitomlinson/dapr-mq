@@ -51,8 +51,8 @@ public class OperatorScalerTests(OperatorTestFixture fixture)
 
         // Lock every item: the queue's own Count drops to 0, but the work is still outstanding.
         using var dequeue = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeue.Headers.Add("require-ack", "true");
-        dequeue.Headers.Add("count", "5");
+        dequeue.Headers.Add("daprmq-require-ack", "true");
+        dequeue.Headers.Add("daprmq-count", "5");
         (await fixture.ApiClient.SendAsync(dequeue)).EnsureSuccessStatusCode();
 
         Assert.Equal(5, await GetMetricAsync(Ref(queueId)));
@@ -110,8 +110,8 @@ public class OperatorScalerTests(OperatorTestFixture fixture)
         accept.EnsureSuccessStatusCode();
         var leaseId = (await accept.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("leaseId").GetString()!;
         using var dequeue = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}-session-a/dequeue");
-        dequeue.Headers.Add("lease-id", leaseId);
-        dequeue.Headers.Add("require-ack", "false");
+        dequeue.Headers.Add("daprmq-lease-id", leaseId);
+        dequeue.Headers.Add("daprmq-require-ack", "false");
         (await fixture.ApiClient.SendAsync(dequeue)).EnsureSuccessStatusCode();
         (await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/sessions/a/release", new { leaseId })).EnsureSuccessStatusCode();
 

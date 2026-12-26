@@ -66,7 +66,7 @@ public class TopicOffloadTests(DaprTestFixture fixture)
     private async Task<JsonElement> DequeueItemAsync(string queueId)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", "false");
+        request.Headers.Add("daprmq-require-ack", "false");
         var response = await fixture.ApiClient.SendAsync(request);
         Assert.True(response.StatusCode == HttpStatusCode.OK,
             $"dequeue from {queueId} returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");

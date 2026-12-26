@@ -24,8 +24,8 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Act - Dequeue with acknowledgement (creates lock)
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "30");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "30");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         dequeueLockedResponse.EnsureSuccessStatusCode();
 
@@ -39,7 +39,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Attempt regular Dequeue - should be blocked with HTTP 423
         var blockedDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        blockedDequeueRequest.Headers.Add("require-ack", "false");
+        blockedDequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var blockedDequeueResponse = await fixture.ApiClient.SendAsync(blockedDequeueRequest);
 
         // Assert - Should return 423 Locked
@@ -65,8 +65,8 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Act - Dequeue with acknowledgement
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "30");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "30");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         dequeueLockedResponse.EnsureSuccessStatusCode();
 
@@ -87,7 +87,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Now regular Dequeue should work
         var regularDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        regularDequeueRequest.Headers.Add("require-ack", "false");
+        regularDequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var regularDequeueResponse = await fixture.ApiClient.SendAsync(regularDequeueRequest);
 
         // Assert - Should return 200 OK with second item
@@ -117,8 +117,8 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Act - Dequeue with acknowledgement (creates lock)
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "30");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "30");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         dequeueLockedResponse.EnsureSuccessStatusCode();
 
@@ -126,7 +126,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
         for (int i = 0; i < 3; i++)
         {
             var blockedDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-            blockedDequeueRequest.Headers.Add("require-ack", "false");
+            blockedDequeueRequest.Headers.Add("daprmq-require-ack", "false");
             var blockedDequeueResponse = await fixture.ApiClient.SendAsync(blockedDequeueRequest);
 
             // Assert - Each should return 423 Locked
@@ -139,7 +139,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Attempt another DequeueLocked - should also be blocked
         var blockedDequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        blockedDequeueLockedRequest.Headers.Add("require-ack", "true");
+        blockedDequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
         var blockedDequeueLockedResponse = await fixture.ApiClient.SendAsync(blockedDequeueLockedRequest);
 
         Assert.Equal(HttpStatusCode.Locked, blockedDequeueLockedResponse.StatusCode);
@@ -160,8 +160,8 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Act - Dequeue with acknowledgement with short TTL (2 seconds)
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "2");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "2");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         dequeueLockedResponse.EnsureSuccessStatusCode();
 
@@ -175,7 +175,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Now regular Dequeue should work (lock expired)
         var regularDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        regularDequeueRequest.Headers.Add("require-ack", "false");
+        regularDequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var regularDequeueResponse = await fixture.ApiClient.SendAsync(regularDequeueRequest);
 
         // Assert - Should return 200 OK with the item (restored after lock expiry)
@@ -198,7 +198,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Act - Try to dequeue from empty queue
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("require-ack", "false");
+        dequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
 
         // Assert - Should return 204 No Content (not 423) for empty queue
@@ -223,16 +223,16 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Act - Dequeue with acknowledgement (creates lock) - explicitly disable competing consumers
         var dequeueLockedRequest1 = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest1.Headers.Add("require-ack", "true");
-        dequeueLockedRequest1.Headers.Add("ttl-seconds", "30");
-        dequeueLockedRequest1.Headers.Add("allow-competing-consumers", "false");
+        dequeueLockedRequest1.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest1.Headers.Add("daprmq-ttl-seconds", "30");
+        dequeueLockedRequest1.Headers.Add("daprmq-allow-competing-consumers", "false");
         var dequeueLockedResponse1 = await fixture.ApiClient.SendAsync(dequeueLockedRequest1);
         dequeueLockedResponse1.EnsureSuccessStatusCode();
 
         // Attempt regular Dequeue - blocked in legacy mode
         var blockedDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        blockedDequeueRequest.Headers.Add("require-ack", "false");
-        blockedDequeueRequest.Headers.Add("allow-competing-consumers", "false");
+        blockedDequeueRequest.Headers.Add("daprmq-require-ack", "false");
+        blockedDequeueRequest.Headers.Add("daprmq-allow-competing-consumers", "false");
         var blockedDequeueResponse = await fixture.ApiClient.SendAsync(blockedDequeueRequest);
 
         Assert.Equal(HttpStatusCode.Locked, blockedDequeueResponse.StatusCode);
@@ -240,8 +240,8 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Attempt DequeueLocked - also blocked in legacy mode
         var blockedDequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        blockedDequeueLockedRequest.Headers.Add("require-ack", "true");
-        blockedDequeueLockedRequest.Headers.Add("allow-competing-consumers", "false");
+        blockedDequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        blockedDequeueLockedRequest.Headers.Add("daprmq-allow-competing-consumers", "false");
         var blockedDequeueLockedResponse = await fixture.ApiClient.SendAsync(blockedDequeueLockedRequest);
 
         Assert.Equal(HttpStatusCode.Locked, blockedDequeueLockedResponse.StatusCode);
@@ -277,8 +277,8 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Dequeue with acknowledgement (creates lock with 10s TTL)
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "10");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "10");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         dequeueLockedResponse.EnsureSuccessStatusCode();
 
@@ -307,7 +307,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Verify queue is still locked
         var blockedDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        blockedDequeueRequest.Headers.Add("require-ack", "false");
+        blockedDequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var blockedDequeueResponse = await fixture.ApiClient.SendAsync(blockedDequeueRequest);
         Assert.Equal(HttpStatusCode.Locked, blockedDequeueResponse.StatusCode);
     }
@@ -330,8 +330,8 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Dequeue with acknowledgement (creates lock with 6s TTL)
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "6");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "6");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         dequeueLockedResponse.EnsureSuccessStatusCode();
 
@@ -369,7 +369,7 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Queue should now be empty
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("require-ack", "false");
+        dequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
         Assert.Equal(HttpStatusCode.NoContent, dequeueResponse.StatusCode);
     }
@@ -389,8 +389,8 @@ public class LockAndAcknowledgementTests(DaprTestFixture fixture)
 
         // Dequeue with acknowledgement (creates lock)
         var dequeueLockedRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueLockedRequest.Headers.Add("require-ack", "true");
-        dequeueLockedRequest.Headers.Add("ttl-seconds", "10");
+        dequeueLockedRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueLockedRequest.Headers.Add("daprmq-ttl-seconds", "10");
         var dequeueLockedResponse = await fixture.ApiClient.SendAsync(dequeueLockedRequest);
         dequeueLockedResponse.EnsureSuccessStatusCode();
 

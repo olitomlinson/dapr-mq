@@ -32,7 +32,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
 
         // Act - Bulk dequeue all 10 items
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{fixture.QueueId}/dequeue");
-        dequeueRequest.Headers.Add("count", "10");
+        dequeueRequest.Headers.Add("daprmq-count", "10");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
         dequeueResponse.EnsureSuccessStatusCode();
 
@@ -69,7 +69,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
 
         // Act - Bulk dequeue all 100 items (test max count)
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{fixture.QueueId}/dequeue");
-        dequeueRequest.Headers.Add("count", "100");
+        dequeueRequest.Headers.Add("daprmq-count", "100");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
         dequeueResponse.EnsureSuccessStatusCode();
 
@@ -92,7 +92,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
 
         // Act - Try to dequeue from empty queue
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{fixture.QueueId}/dequeue");
-        request.Headers.Add("require-ack", "false");
+        request.Headers.Add("daprmq-require-ack", "false");
         var response = await fixture.ApiClient.SendAsync(request);
 
         // Assert - Should return 204 No Content for empty queue
@@ -114,13 +114,13 @@ public class FifoOrderingTests(DaprTestFixture fixture)
 
         // Act - Dequeue twice
         var firstDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{fixture.QueueId}-{unique}/dequeue");
-        firstDequeueRequest.Headers.Add("require-ack", "false");
+        firstDequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var firstDequeue = await fixture.ApiClient.SendAsync(firstDequeueRequest);
         firstDequeue.EnsureSuccessStatusCode();
         var firstResult = await firstDequeue.Content.ReadFromJsonAsync<ApiDequeueResponse>();
 
         var secondDequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{fixture.QueueId}-{unique}/dequeue");
-        secondDequeueRequest.Headers.Add("require-ack", "false");
+        secondDequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var secondDequeue = await fixture.ApiClient.SendAsync(secondDequeueRequest);
 
         // Assert
@@ -161,7 +161,7 @@ public class FifoOrderingTests(DaprTestFixture fixture)
         for (int batch = 0; batch < 3; batch++)
         {
             var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{fixture.QueueId}/dequeue");
-            dequeueRequest.Headers.Add("count", "100");
+            dequeueRequest.Headers.Add("daprmq-count", "100");
             var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
             dequeueResponse.EnsureSuccessStatusCode();
 

@@ -87,7 +87,7 @@ public partial class TopicControllerOffloadTests
     [Fact]
     public async Task PublishStream_WithASessionId_Is400()
     {
-        var result = await StreamingController([1], "application/pdf", headers: ("session-id", "s1")).PublishStream("t");
+        var result = await StreamingController([1], "application/pdf", headers: ("daprmq-session-id", "s1")).PublishStream("t");
 
         Assert.Equal(400, StatusOf(result));
         _payloads.Verify(p => p.StoreSharedStreamAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()), Times.Never);

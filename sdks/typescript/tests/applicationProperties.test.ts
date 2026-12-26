@@ -77,7 +77,7 @@ describe("application properties", () => {
   it("dequeueStream reads the property headers", async () => {
     const { fetchImpl } = fakeFetch(() => new Response("x", {
       status: 200,
-      headers: { "lock-id": "l1", "app-property-tenant": "acme", "app-property-greeting": "h%C3%A9llo%20%E2%9C%93" },
+      headers: { "daprmq-lock-id": "l1", "app-property-tenant": "acme", "app-property-greeting": "h%C3%A9llo%20%E2%9C%93" },
     }));
 
     const result = await httpClient(fetchImpl).dequeueStream("q");

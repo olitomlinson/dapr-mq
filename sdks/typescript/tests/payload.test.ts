@@ -59,11 +59,11 @@ describe("enqueueStream", () => {
     expect(request.body).toBe("abcd");
     expect(request.headers).toMatchObject({
       "content-type": "image/png",
-      priority: "0",
-      "idempotency-key": "k1",
-      "session-id": "s1",
-      "expiry-ttl-seconds": "600",
-      "deliver-at": at.toISOString(),
+      "daprmq-priority": "0",
+      "daprmq-idempotency-key": "k1",
+      "daprmq-session-id": "s1",
+      "daprmq-expiry-ttl-seconds": "600",
+      "daprmq-deliver-at": at.toISOString(),
     });
   });
 
@@ -119,11 +119,11 @@ describe("dequeueStream", () => {
     const headers = {
       "content-type": "video/mp4",
       "content-length": "4",
-      "lock-id": "l1",
-      "lock-expires-at": "1234.5",
-      priority: "2",
-      "delivery-count": "3",
-      "expiry-at": "9999.25",
+      "daprmq-lock-id": "l1",
+      "daprmq-lock-expires-at": "1234.5",
+      "daprmq-priority": "2",
+      "daprmq-delivery-count": "3",
+      "daprmq-expiry-at": "9999.25",
     };
     const { fetchImpl, requests } = sequence(() => new Response(body, { status: 200, headers }));
 
@@ -146,10 +146,10 @@ describe("dequeueStream", () => {
     release();
     expect(Array.from(await item.bytes())).toEqual([9, 8, 7, 6]);
     expect(requests[0].headers).toMatchObject({
-      "require-ack": "true",
-      "ttl-seconds": "90",
-      "lease-id": "lease-1",
-      "allow-competing-consumers": "true",
+      "daprmq-require-ack": "true",
+      "daprmq-ttl-seconds": "90",
+      "daprmq-lease-id": "lease-1",
+      "daprmq-allow-competing-consumers": "true",
     });
   });
 

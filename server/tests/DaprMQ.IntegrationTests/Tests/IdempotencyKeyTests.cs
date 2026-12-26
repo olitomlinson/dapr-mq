@@ -31,7 +31,7 @@ public class IdempotencyKeyTests(DaprTestFixture fixture)
     private async Task<ApiDequeueResponse?> DequeueAsync(string queueId, int count = 10)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("count", count.ToString());
+        request.Headers.Add("daprmq-count", count.ToString());
         var response = await fixture.ApiClient.SendAsync(request);
 
         if (response.StatusCode == HttpStatusCode.NoContent)

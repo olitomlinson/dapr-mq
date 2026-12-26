@@ -13,7 +13,7 @@ public class ApplicationPropertyHeadersTests
         {
             ["app-property-tenant"] = "acme",
             ["App-Property-Greeting"] = "h%C3%A9llo%20%E2%9C%93",
-            ["priority"] = "1",
+            ["daprmq-priority"] = "1",
             ["traceparent"] = "00-abc-def-01",
         };
 
@@ -25,7 +25,7 @@ public class ApplicationPropertyHeadersTests
 
     [Fact]
     public void Read_NoPrefixedHeaders_IsNull() =>
-        Assert.Equal((null, null), ApplicationPropertyHeaders.Read(new HeaderDictionary { ["priority"] = "1" }));
+        Assert.Equal((null, null), ApplicationPropertyHeaders.Read(new HeaderDictionary { ["daprmq-priority"] = "1" }));
 
     [Fact]
     public void Read_AHeaderGivenMoreThanOnce_IsAnError()

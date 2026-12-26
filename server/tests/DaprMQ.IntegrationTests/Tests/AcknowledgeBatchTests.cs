@@ -24,13 +24,13 @@ public class AcknowledgeBatchTests(DaprTestFixture fixture)
     private async Task<List<string>> DequeueLockedAsync(string queueId, int count, int ttlSeconds = 60, string? leaseId = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", "true");
-        request.Headers.Add("count", count.ToString());
-        request.Headers.Add("ttl-seconds", ttlSeconds.ToString());
-        request.Headers.Add("allow-competing-consumers", "true");
+        request.Headers.Add("daprmq-require-ack", "true");
+        request.Headers.Add("daprmq-count", count.ToString());
+        request.Headers.Add("daprmq-ttl-seconds", ttlSeconds.ToString());
+        request.Headers.Add("daprmq-allow-competing-consumers", "true");
         if (leaseId != null)
         {
-            request.Headers.Add("lease-id", leaseId);
+            request.Headers.Add("daprmq-lease-id", leaseId);
         }
 
         var response = await fixture.ApiClient.SendAsync(request);
@@ -47,7 +47,7 @@ public class AcknowledgeBatchTests(DaprTestFixture fixture)
         };
         if (leaseId != null)
         {
-            request.Headers.Add("lease-id", leaseId);
+            request.Headers.Add("daprmq-lease-id", leaseId);
         }
 
         return await fixture.ApiClient.SendAsync(request);
@@ -60,7 +60,7 @@ public class AcknowledgeBatchTests(DaprTestFixture fixture)
     private async Task AssertNoLocksAndEmptyAsync(string queueId)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", "true");
+        request.Headers.Add("daprmq-require-ack", "true");
         var response = await fixture.ApiClient.SendAsync(request);
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
@@ -154,7 +154,7 @@ public class AcknowledgeBatchTests(DaprTestFixture fixture)
         var release = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/sessions/{sessionId}/release", new ApiReleaseSessionRequest(lease.LeaseId));
         Assert.Equal(HttpStatusCode.OK, release.StatusCode);
         var drain = new HttpRequestMessage(HttpMethod.Post, $"/queue/{sessionActorId}/dequeue");
-        drain.Headers.Add("require-ack", "false");
+        drain.Headers.Add("daprmq-require-ack", "false");
         Assert.Equal(HttpStatusCode.NoContent, (await fixture.ApiClient.SendAsync(drain)).StatusCode);
     }
 

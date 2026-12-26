@@ -26,8 +26,8 @@ func TestEnqueueStreamSendsTheBodyAndOptionsAsHeaders(t *testing.T) {
 		t.Fatalf("path %s body %q", req.URL.EscapedPath(), transport.bodies[0])
 	}
 	for header, want := range map[string]string{
-		"Content-Type": "image/png", "priority": "0", "idempotency-key": "k1", "session-id": "s1",
-		"expiry-ttl-seconds": "600", "deliver-at": deliverAt(at),
+		"Content-Type": "image/png", "daprmq-priority": "0", "daprmq-idempotency-key": "k1", "daprmq-session-id": "s1",
+		"daprmq-expiry-ttl-seconds": "600", "daprmq-deliver-at": deliverAt(at),
 	} {
 		if got := req.Header.Get(header); got != want {
 			t.Errorf("%s: got %q, want %q", header, got, want)
@@ -84,8 +84,8 @@ func TestPublishStreamSendsTheBodyAndOptionsAsHeaders(t *testing.T) {
 		t.Fatalf("path %s body %q", req.URL.EscapedPath(), transport.bodies[0])
 	}
 	for header, want := range map[string]string{
-		"Content-Type": "application/pdf", "priority": "0", "idempotency-key": "k1",
-		"expiry-ttl-seconds": "600", "deliver-at": deliverAt(at),
+		"Content-Type": "application/pdf", "daprmq-priority": "0", "daprmq-idempotency-key": "k1",
+		"daprmq-expiry-ttl-seconds": "600", "daprmq-deliver-at": deliverAt(at),
 	} {
 		if got := req.Header.Get(header); got != want {
 			t.Errorf("%s: got %q, want %q", header, got, want)
@@ -94,8 +94,8 @@ func TestPublishStreamSendsTheBodyAndOptionsAsHeaders(t *testing.T) {
 	if got := strings.Join(req.Header["app-property-tenant"], ","); got != "a%20b" {
 		t.Errorf("app-property-tenant: got %q", got)
 	}
-	if req.Header.Get("session-id") != "" {
-		t.Error("session-id sent")
+	if req.Header.Get("daprmq-session-id") != "" {
+		t.Error("daprmq-session-id sent")
 	}
 	if result.PublishID != "p1" || result.Sequence != 7 {
 		t.Fatalf("result = %+v", result)
@@ -138,8 +138,8 @@ func TestDequeueStreamReturnsOnTheHeadersBeforeTheBodyIsSent(t *testing.T) {
 	body, writer := io.Pipe()
 	transport := newSequence(func(req *http.Request) (*http.Response, error) {
 		h := http.Header{}
-		for k, v := range map[string]string{"Content-Type": "video/mp4", "lock-id": "l1", "lock-expires-at": "1234.5",
-			"priority": "2", "delivery-count": "3", "expiry-at": "9999.25"} {
+		for k, v := range map[string]string{"Content-Type": "video/mp4", "daprmq-lock-id": "l1", "daprmq-lock-expires-at": "1234.5",
+			"daprmq-priority": "2", "daprmq-delivery-count": "3", "daprmq-expiry-at": "9999.25"} {
 			h.Set(k, v)
 		}
 		return &http.Response{StatusCode: 200, Header: h, Body: body, ContentLength: 4, Request: req}, nil
@@ -178,7 +178,7 @@ func TestDequeueStreamReturnsOnTheHeadersBeforeTheBodyIsSent(t *testing.T) {
 	_ = item.Close()
 
 	req := transport.requests[0]
-	for header, want := range map[string]string{"require-ack": "true", "ttl-seconds": "90", "lease-id": "lease-1", "allow-competing-consumers": "true"} {
+	for header, want := range map[string]string{"daprmq-require-ack": "true", "daprmq-ttl-seconds": "90", "daprmq-lease-id": "lease-1", "daprmq-allow-competing-consumers": "true"} {
 		if got := req.Header.Get(header); got != want {
 			t.Errorf("%s: got %q, want %q", header, got, want)
 		}

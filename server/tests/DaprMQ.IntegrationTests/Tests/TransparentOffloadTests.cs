@@ -55,7 +55,7 @@ public partial class TransparentOffloadTests(DaprTestFixture fixture)
     private async Task<HttpResponseMessage> DequeueAsync(string queueId, bool requireAck)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", requireAck ? "true" : "false");
+        request.Headers.Add("daprmq-require-ack", requireAck ? "true" : "false");
         return await fixture.ApiClient.SendAsync(request);
     }
 

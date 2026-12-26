@@ -53,8 +53,8 @@ public partial class ApplicationPropertiesTests(DaprTestFixture fixture)
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
         if (locked)
         {
-            request.Headers.Add("require-ack", "true");
-            request.Headers.Add("ttl-seconds", ttlSeconds.ToString());
+            request.Headers.Add("daprmq-require-ack", "true");
+            request.Headers.Add("daprmq-ttl-seconds", ttlSeconds.ToString());
         }
         var response = await fixture.ApiClient.SendAsync(request);
         if (response.StatusCode == HttpStatusCode.NoContent) return null;

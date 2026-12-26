@@ -1,3 +1,4 @@
+using DaprMQ.ApiServer.Constants;
 using DaprMQ.ApiServer.Filters;
 using DaprMQ.ApiServer.Models;
 using DaprMQ.ApiServer.Services;
@@ -21,10 +22,10 @@ public partial class TopicController
     [DisableFormValueBinding]
     public async Task<IActionResult> PublishStream(
         string topicId,
-        [FromHeader(Name = "priority")] int priority = 1,
-        [FromHeader(Name = "idempotency-key")] string? idempotency_key = null,
-        [FromHeader(Name = "deliver-at")] DateTimeOffset? deliver_at = null,
-        [FromHeader(Name = "expiry-ttl-seconds")] int? expiry_ttl_seconds = null,
+        [FromHeader(Name = HeaderNames.Priority)] int priority = 1,
+        [FromHeader(Name = HeaderNames.IdempotencyKey)] string? idempotency_key = null,
+        [FromHeader(Name = HeaderNames.DeliverAt)] DateTimeOffset? deliver_at = null,
+        [FromHeader(Name = HeaderNames.ExpiryTtlSeconds)] int? expiry_ttl_seconds = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -39,7 +40,7 @@ public partial class TopicController
                 limit.MaxRequestBodySize = _payloads.ObjectMaxBytes;
             }
 
-            if (Request.Headers.ContainsKey("session-id"))
+            if (Request.Headers.ContainsKey(HeaderNames.SessionId))
             {
                 return BadRequest(new ApiErrorResponse("Topic publish has no sessions"));
             }

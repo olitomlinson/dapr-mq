@@ -26,8 +26,8 @@ public class RelayTimeoutTests(RelayTimeoutTestFixture fixture)
         await Task.Delay(TimeSpan.FromSeconds(10));
 
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{topicId}-sub-a/dequeue");
-        request.Headers.Add("require-ack", "false");
-        request.Headers.Add("count", "100");
+        request.Headers.Add("daprmq-require-ack", "false");
+        request.Headers.Add("daprmq-count", "100");
         using var response = await fixture.ApiClient.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
@@ -66,8 +66,8 @@ public class SlowRelayTests(SlowRelayTestFixture fixture)
         while (received.Count < 180 && DateTime.UtcNow < deadline)
         {
             var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{topicId}-sub-a/dequeue");
-            request.Headers.Add("require-ack", "false");
-            request.Headers.Add("count", "20");
+            request.Headers.Add("daprmq-require-ack", "false");
+            request.Headers.Add("daprmq-count", "20");
             using var response = await fixture.ApiClient.SendAsync(request);
             if (response.StatusCode != HttpStatusCode.OK)
             {
@@ -83,8 +83,8 @@ public class SlowRelayTests(SlowRelayTestFixture fixture)
         // Anything resent would show up after a short wait.
         await Task.Delay(TimeSpan.FromSeconds(5));
         var extra = new HttpRequestMessage(HttpMethod.Post, $"/queue/{topicId}-sub-a/dequeue");
-        extra.Headers.Add("require-ack", "false");
-        extra.Headers.Add("count", "100");
+        extra.Headers.Add("daprmq-require-ack", "false");
+        extra.Headers.Add("daprmq-count", "100");
         using var extraResponse = await fixture.ApiClient.SendAsync(extra);
 
         var logs = await fixture.Environment.GetActorHostLogsAsync();

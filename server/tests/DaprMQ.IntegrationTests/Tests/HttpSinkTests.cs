@@ -111,7 +111,7 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
 
         // Verify queue is empty (items were auto-acknowledged)
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("require-ack", "false");
+        dequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
 
         Assert.Equal(System.Net.HttpStatusCode.NoContent, dequeueResponse.StatusCode);
@@ -209,9 +209,9 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
         // Verify queue still has 2 locked items (NOT acknowledged by sink)
         // DequeueLocked should return empty because items are locked
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("require-ack", "true");
-        dequeueRequest.Headers.Add("ttl-seconds", "30");
-        dequeueRequest.Headers.Add("allow-competing-consumers", "true");
+        dequeueRequest.Headers.Add("daprmq-require-ack", "true");
+        dequeueRequest.Headers.Add("daprmq-ttl-seconds", "30");
+        dequeueRequest.Headers.Add("daprmq-allow-competing-consumers", "true");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
 
         // Should get 204 No Content (no items available - all locked)
@@ -257,7 +257,7 @@ public class HttpSinkTests(DaprTestFixture fixture) : IAsyncLifetime
 
         // Verify item reappears in queue (can be dequeued again)
         var dequeueRequest = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        dequeueRequest.Headers.Add("require-ack", "false");
+        dequeueRequest.Headers.Add("daprmq-require-ack", "false");
         var dequeueResponse = await fixture.ApiClient.SendAsync(dequeueRequest);
 
         Assert.Equal(System.Net.HttpStatusCode.OK, dequeueResponse.StatusCode);

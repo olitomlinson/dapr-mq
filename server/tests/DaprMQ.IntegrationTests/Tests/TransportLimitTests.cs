@@ -31,8 +31,8 @@ public class TransportLimitTests(DaprTestFixture fixture)
     private async Task<JsonElement[]> DequeueAsync(string queueId, int count)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", "false");
-        request.Headers.Add("count", count.ToString());
+        request.Headers.Add("daprmq-require-ack", "false");
+        request.Headers.Add("daprmq-count", count.ToString());
         var response = await fixture.ApiClient.SendAsync(request);
         Assert.True(response.StatusCode == HttpStatusCode.OK,
             $"dequeue returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
@@ -125,12 +125,12 @@ public class TransportLimitTests(DaprTestFixture fixture)
     private async Task<HttpResponseMessage> SendDequeueAsync(string queueId, int count, int? lockTtlSeconds = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", lockTtlSeconds == null ? "false" : "true");
-        request.Headers.Add("count", count.ToString());
+        request.Headers.Add("daprmq-require-ack", lockTtlSeconds == null ? "false" : "true");
+        request.Headers.Add("daprmq-count", count.ToString());
         if (lockTtlSeconds != null)
         {
-            request.Headers.Add("ttl-seconds", lockTtlSeconds.ToString());
-            request.Headers.Add("allow-competing-consumers", "true");
+            request.Headers.Add("daprmq-ttl-seconds", lockTtlSeconds.ToString());
+            request.Headers.Add("daprmq-allow-competing-consumers", "true");
         }
         return await fixture.ApiClient.SendAsync(request);
     }

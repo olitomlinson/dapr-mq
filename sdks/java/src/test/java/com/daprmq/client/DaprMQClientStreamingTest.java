@@ -104,11 +104,11 @@ class DaprMQClientStreamingTest {
         assertEquals("/queue/my%20queue/enqueue-stream", request.path());
         assertArrayEquals(bytes, request.body());
         assertEquals("image/png", request.headers().get("content-type"));
-        assertEquals("0", request.headers().get("priority"));
-        assertEquals("k1", request.headers().get("idempotency-key"));
-        assertEquals("s1", request.headers().get("session-id"));
-        assertEquals("600", request.headers().get("expiry-ttl-seconds"));
-        assertEquals("2030-01-02T03:04:05Z", request.headers().get("deliver-at"));
+        assertEquals("0", request.headers().get("daprmq-priority"));
+        assertEquals("k1", request.headers().get("daprmq-idempotency-key"));
+        assertEquals("s1", request.headers().get("daprmq-session-id"));
+        assertEquals("600", request.headers().get("daprmq-expiry-ttl-seconds"));
+        assertEquals("2030-01-02T03:04:05Z", request.headers().get("daprmq-deliver-at"));
     }
 
     @Test
@@ -160,11 +160,11 @@ class DaprMQClientStreamingTest {
         DaprMQClient client = clientFor(exchange -> {
             try {
                 exchange.getResponseHeaders().add("content-type", "video/mp4");
-                exchange.getResponseHeaders().add("lock-id", "l1");
-                exchange.getResponseHeaders().add("lock-expires-at", "1234.5");
-                exchange.getResponseHeaders().add("priority", "2");
-                exchange.getResponseHeaders().add("delivery-count", "3");
-                exchange.getResponseHeaders().add("expiry-at", "9999.25");
+                exchange.getResponseHeaders().add("daprmq-lock-id", "l1");
+                exchange.getResponseHeaders().add("daprmq-lock-expires-at", "1234.5");
+                exchange.getResponseHeaders().add("daprmq-priority", "2");
+                exchange.getResponseHeaders().add("daprmq-delivery-count", "3");
+                exchange.getResponseHeaders().add("daprmq-expiry-at", "9999.25");
                 exchange.sendResponseHeaders(200, 4);
                 exchange.getResponseBody().flush();
                 releaseBody.await(10, TimeUnit.SECONDS); // the body waits until the client has returned
@@ -191,10 +191,10 @@ class DaprMQClientStreamingTest {
         }
         Map<String, String> headers = seen.get(0).headers();
         assertEquals("/queue/q/dequeue-stream", seen.get(0).path());
-        assertEquals("true", headers.get("require-ack"));
-        assertEquals("90", headers.get("ttl-seconds"));
-        assertEquals("lease-1", headers.get("lease-id"));
-        assertEquals("true", headers.get("allow-competing-consumers"));
+        assertEquals("true", headers.get("daprmq-require-ack"));
+        assertEquals("90", headers.get("daprmq-ttl-seconds"));
+        assertEquals("lease-1", headers.get("daprmq-lease-id"));
+        assertEquals("true", headers.get("daprmq-allow-competing-consumers"));
     }
 
     @Test
@@ -247,7 +247,7 @@ class DaprMQClientStreamingTest {
     @Test
     void dequeueStreamDecodesApplicationPropertyHeaders() throws IOException {
         DaprMQClient client = clientFor(exchange -> respond(exchange, 200, "x", Map.of(
-                "content-type", "text/plain", "lock-id", "L1",
+                "content-type", "text/plain", "daprmq-lock-id", "L1",
                 "app-property-tenant", "acme", "app-property-greeting", "h%C3%A9llo%20%E2%9C%93")));
 
         DequeueStreamResult result = client.dequeueStream("q");

@@ -70,7 +70,7 @@ public class TopicPublishStreamTests(DaprTestFixture fixture)
     private Task<HttpResponseMessage> DequeueStreamAsync(string queueId, bool requireAck)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue-stream");
-        request.Headers.Add("require-ack", requireAck ? "true" : "false");
+        request.Headers.Add("daprmq-require-ack", requireAck ? "true" : "false");
         return fixture.ApiClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
     }
 
@@ -97,13 +97,13 @@ public class TopicPublishStreamTests(DaprTestFixture fixture)
         var topicId = NewTopicId("fanout");
         await SubscribeAsync(topicId, "a", "b");
 
-        await WaitForRelayAsync(topicId, await PublishStreamAsync(topicId, Pdf(TenMiB), headers: ("priority", "2")));
+        await WaitForRelayAsync(topicId, await PublishStreamAsync(topicId, Pdf(TenMiB), headers: ("daprmq-priority", "2")));
 
         Assert.Equal(1, await BlobCountAsync($"topic_{topicId}"));
         foreach (var queueId in new[] { $"{topicId}-sub-a", $"{topicId}-sub-b" })
         {
             using var dequeue = await DequeueStreamAsync(queueId, requireAck: false);
-            Assert.Equal("2", dequeue.Headers.GetValues("priority").Single());
+            Assert.Equal("2", dequeue.Headers.GetValues("daprmq-priority").Single());
             await AssertPdfAsync(dequeue, TenMiB);
         }
     }
@@ -118,7 +118,7 @@ public class TopicPublishStreamTests(DaprTestFixture fixture)
         using (var locked = await DequeueStreamAsync($"{topicId}-sub-a", requireAck: true))
         {
             await AssertPdfAsync(locked, 1024);
-            var lockId = locked.Headers.GetValues("lock-id").Single();
+            var lockId = locked.Headers.GetValues("daprmq-lock-id").Single();
             var ack = await fixture.ApiClient.PostAsJsonAsync($"/queue/{topicId}-sub-a/acknowledge", new { lockId });
             Assert.Equal(HttpStatusCode.OK, ack.StatusCode);
         }
@@ -135,7 +135,7 @@ public class TopicPublishStreamTests(DaprTestFixture fixture)
         await SubscribeAsync(topicId, "a");
 
         var response = await PublishStreamAsync(topicId, Pdf(1024),
-            headers: ("deliver-at", DateTimeOffset.UtcNow.AddSeconds(3).ToString("O")));
+            headers: ("daprmq-deliver-at", DateTimeOffset.UtcNow.AddSeconds(3).ToString("O")));
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         Assert.Single((await response.Content.ReadFromJsonAsync<ApiScheduledPublishResponse>())!.ScheduleIds);
@@ -173,7 +173,7 @@ public class TopicPublishStreamTests(DaprTestFixture fixture)
     [Fact]
     public async Task PublishStream_WithASessionId_Is400()
     {
-        var response = await PublishStreamAsync(NewTopicId("session"), Pdf(16), headers: ("session-id", "s1"));
+        var response = await PublishStreamAsync(NewTopicId("session"), Pdf(16), headers: ("daprmq-session-id", "s1"));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }

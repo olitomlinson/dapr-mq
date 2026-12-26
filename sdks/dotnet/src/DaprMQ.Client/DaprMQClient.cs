@@ -177,22 +177,22 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
             var body = new SourceStreamContent(content, start >= 0 ? content.Length - start : null);
             body.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(contentType);
             var request = new HttpRequestMessage(HttpMethod.Post, Path(queueId, "enqueue-stream")) { Content = body };
-            request.Headers.Add("priority", options.Priority.ToString(CultureInfo.InvariantCulture));
+            request.Headers.Add("daprmq-priority", options.Priority.ToString(CultureInfo.InvariantCulture));
             if (key != null)
             {
-                request.Headers.Add("idempotency-key", key);
+                request.Headers.Add("daprmq-idempotency-key", key);
             }
             if (options.SessionId != null)
             {
-                request.Headers.Add("session-id", options.SessionId);
+                request.Headers.Add("daprmq-session-id", options.SessionId);
             }
             if (options.ExpiryTtlSeconds is int ttl)
             {
-                request.Headers.Add("expiry-ttl-seconds", ttl.ToString(CultureInfo.InvariantCulture));
+                request.Headers.Add("daprmq-expiry-ttl-seconds", ttl.ToString(CultureInfo.InvariantCulture));
             }
             if (options.DeliverAt is DateTimeOffset at)
             {
-                request.Headers.Add("deliver-at", at.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+                request.Headers.Add("daprmq-deliver-at", at.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
             }
             foreach (var (key, value) in options.ApplicationProperties ?? ApplicationPropertyMaps.Empty)
             {
@@ -223,15 +223,15 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         HttpRequestMessage Build()
         {
             var request = new HttpRequestMessage(HttpMethod.Post, Path(queueId, "dequeue-stream"));
-            request.Headers.Add("require-ack", "true");
-            request.Headers.Add("ttl-seconds", lockTtlSeconds.ToString(CultureInfo.InvariantCulture));
+            request.Headers.Add("daprmq-require-ack", "true");
+            request.Headers.Add("daprmq-ttl-seconds", lockTtlSeconds.ToString(CultureInfo.InvariantCulture));
             if (leaseId != null)
             {
-                request.Headers.Add("lease-id", leaseId);
+                request.Headers.Add("daprmq-lease-id", leaseId);
             }
             if (allowCompetingConsumers)
             {
-                request.Headers.Add("allow-competing-consumers", "true");
+                request.Headers.Add("daprmq-allow-competing-consumers", "true");
             }
             return request;
         }
@@ -266,11 +266,11 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                 Content = await response.Content.ReadAsStreamAsync(ct),
                 ContentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
                 Length = response.Content.Headers.ContentLength,
-                Priority = int.Parse(Header(response, "priority") ?? "1", CultureInfo.InvariantCulture),
-                LockId = Header(response, "lock-id") ?? throw new DaprMQException("dequeue-stream returned no lock-id"),
-                LockExpiresAt = double.Parse(Header(response, "lock-expires-at") ?? "0", CultureInfo.InvariantCulture),
-                DeliveryCount = int.Parse(Header(response, "delivery-count") ?? "1", CultureInfo.InvariantCulture),
-                ExpiryAt = Header(response, "expiry-at") is string at ? double.Parse(at, CultureInfo.InvariantCulture) : null,
+                Priority = int.Parse(Header(response, "daprmq-priority") ?? "1", CultureInfo.InvariantCulture),
+                LockId = Header(response, "daprmq-lock-id") ?? throw new DaprMQException("dequeue-stream returned no daprmq-lock-id"),
+                LockExpiresAt = double.Parse(Header(response, "daprmq-lock-expires-at") ?? "0", CultureInfo.InvariantCulture),
+                DeliveryCount = int.Parse(Header(response, "daprmq-delivery-count") ?? "1", CultureInfo.InvariantCulture),
+                ExpiryAt = Header(response, "daprmq-expiry-at") is string at ? double.Parse(at, CultureInfo.InvariantCulture) : null,
                 ApplicationProperties = PropertiesFromHeaders(response),
                 Owner = response
             };
@@ -337,17 +337,17 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         HttpRequestMessage Build()
         {
             var request = new HttpRequestMessage(HttpMethod.Post, Path(queueId, "dequeue"));
-            request.Headers.Add("require-ack", "true");
-            request.Headers.Add("count", count.ToString(CultureInfo.InvariantCulture));
-            request.Headers.Add("ttl-seconds", lockTtlSeconds.ToString(CultureInfo.InvariantCulture));
+            request.Headers.Add("daprmq-require-ack", "true");
+            request.Headers.Add("daprmq-count", count.ToString(CultureInfo.InvariantCulture));
+            request.Headers.Add("daprmq-ttl-seconds", lockTtlSeconds.ToString(CultureInfo.InvariantCulture));
             if (leaseId != null)
             {
-                request.Headers.Add("lease-id", leaseId);
+                request.Headers.Add("daprmq-lease-id", leaseId);
             }
 
             if (allowCompetingConsumers)
             {
-                request.Headers.Add("allow-competing-consumers", "true");
+                request.Headers.Add("daprmq-allow-competing-consumers", "true");
             }
 
             return request;
@@ -371,7 +371,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
             var message = await ReadErrorMessageAsync(response, ct);
             // Dequeue's guard rejection carries no wire error code - 410 here is unambiguously the
             // session-lease guard (plain lock expiry doesn't apply to Dequeue), 400 covers both a
-            // bad/missing lease-id and ordinary request validation (e.g. bad count).
+            // bad/missing daprmq-lease-id and ordinary request validation (e.g. bad count).
             throw response.StatusCode == HttpStatusCode.Gone
                 ? new SessionLeaseExpiredException(message)
                 : new ValidationException(message);
@@ -980,7 +980,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
         };
         if (leaseId != null)
         {
-            request.Headers.Add("lease-id", leaseId);
+            request.Headers.Add("daprmq-lease-id", leaseId);
         }
         return request;
     }

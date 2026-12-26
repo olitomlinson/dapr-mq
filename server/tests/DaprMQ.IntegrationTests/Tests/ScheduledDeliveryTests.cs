@@ -33,7 +33,7 @@ public class ScheduledDeliveryTests(DaprTestFixture fixture)
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
         if (leaseId != null)
         {
-            request.Headers.Add("lease-id", leaseId);
+            request.Headers.Add("daprmq-lease-id", leaseId);
         }
         return fixture.ApiClient.SendAsync(request);
     }

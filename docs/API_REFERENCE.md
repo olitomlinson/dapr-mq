@@ -113,7 +113,7 @@ Large items need nothing from the producer: enqueue them like any other.
   Over gRPC, neither payload field is set and `object_claim_token`, `payload_size` and
   `payload_is_text` are set (parallel arrays on `Dequeue`/`DequeueLocked`, fields on
   `Consume`/`ConsumeSession` deliveries).
-- **Batches.** A dequeue with `count` > 1 stops before its payloads pass 12 MiB, so it can return fewer
+- **Batches.** A dequeue with `daprmq-count` > 1 stops before its payloads pass 12 MiB, so it can return fewer
   items than asked for. It always returns at least one.
 - **Clean-up.** The stored copy is deleted 24 hours (`DAPRMQ_BLOB_REAP_BACKSTOP_SECONDS`) after the
   item is dequeued, acknowledged, dropped on expiry or cancelled, and in any case a day after the item
@@ -144,7 +144,7 @@ POST /queue/{queueId}/enqueue-stream
 ```
 
 Enqueues one item. Its fields are headers: `Content-Type` (default `application/octet-stream`),
-`priority`, `idempotency-key`, `session-id`, `deliver-at`, `expiry-ttl-seconds`, and one
+`daprmq-priority`, `daprmq-idempotency-key`, `daprmq-session-id`, `daprmq-deliver-at`, `daprmq-expiry-ttl-seconds`, and one
 `app-property-{key}` per [application property](#application-properties). The body follows the
 storage rule above: one within `DAPRMQ_INLINE_MAX_BYTES` (as base64) is stored inline, and is delivered
 by buffered calls as `payloadBase64` (`payload_raw` over gRPC), since the server can't know its bytes are
@@ -154,7 +154,7 @@ to a topic, use [`publish-stream`](#publish-stream).
 
 ```bash
 curl -X POST http://localhost:8080/queue/my-queue/enqueue-stream \
-  -H "Content-Type: video/mp4" -H "priority: 1" --data-binary @clip.mp4
+  -H "Content-Type: video/mp4" -H "daprmq-priority: 1" --data-binary @clip.mp4
 ```
 
 | Status | Meaning |
@@ -168,13 +168,13 @@ POST /queue/{queueId}/dequeue-stream
 ```
 
 Dequeues one item and returns its payload as the body, with its `Content-Type` and `Content-Length`.
-Takes the `dequeue` headers except `count`. Its fields come back as headers: `priority`, `expiry-at`,
+Takes the `dequeue` headers except `daprmq-count`. Its fields come back as headers: `daprmq-priority`, `daprmq-expiry-at`,
 one `app-property-{key}` per [application property](#application-properties), and in locked mode
-`lock-id`, `lock-expires-at` and `delivery-count` (1 on the first delivery). Other
+`daprmq-lock-id`, `daprmq-lock-expires-at` and `daprmq-delivery-count` (1 on the first delivery). Other
 responses match `dequeue`: `204` empty, `423` locked, `410` lease expired, `503`, `504`.
 
 If the connection breaks part-way through the body, a locked item comes back when its lock expires; a
-plain dequeue has already removed it. Use `require-ack: true` for anything you can't afford to lose.
+plain dequeue has already removed it. Use `daprmq-require-ack: true` for anything you can't afford to lose.
 
 ### Fetch a payload by claim token
 
@@ -211,11 +211,11 @@ POST /queue/{queueId}/dequeue
 
 | Header | Default | Description |
 |---|---|---|
-| `require-ack` | `false` | If `true`, creates a lock instead of permanently removing the item — see [Acknowledge](#acknowledge). |
-| `count` | `1` | Number of items to dequeue (`0`–`100`). |
-| `ttl-seconds` | `30` | Lock TTL in seconds, only used when `require-ack: true` (`1`–`300`). |
-| `allow-competing-consumers` | `false` | Allow multiple parallel locks instead of the legacy single-lock behavior. |
-| `lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue (`{originalQueueId}-session-{sessionId}`) with an active lease — see [Sessions](#sessions). Missing/wrong → `400`; a lease that has since expired → `410`. Ignored (no-op) on an ordinary queue. |
+| `daprmq-require-ack` | `false` | If `true`, creates a lock instead of permanently removing the item — see [Acknowledge](#acknowledge). |
+| `daprmq-count` | `1` | Number of items to dequeue (`0`–`100`). |
+| `daprmq-ttl-seconds` | `30` | Lock TTL in seconds, only used when `daprmq-require-ack: true` (`1`–`300`). |
+| `daprmq-allow-competing-consumers` | `false` | Allow multiple parallel locks instead of the legacy single-lock behavior. |
+| `daprmq-lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue (`{originalQueueId}-session-{sessionId}`) with an active lease — see [Sessions](#sessions). Missing/wrong → `400`; a lease that has since expired → `410`. Ignored (no-op) on an ordinary queue. |
 
 **Response — `200 OK`**
 
@@ -224,7 +224,7 @@ POST /queue/{queueId}/dequeue
 ```
 
 Each item has `payload` or `payloadBase64` in the form it was sent, and its `contentType` (see
-[Large Payloads](#large-payloads) for a payload delivered as a claim token). With `require-ack: true` each item also has `lockId`, `lockExpiresAt` and `deliveryCount` (how many times it has been delivered, counting this delivery: `1` on the first). `expiryAt` and `expiryTtlSeconds` are the message's expiry, not the lock's; items from a dead-letter queue also carry `originalExpiryTtlSeconds`. See [Message Expiry](#message-expiry).
+[Large Payloads](#large-payloads) for a payload delivered as a claim token). With `daprmq-require-ack: true` each item also has `lockId`, `lockExpiresAt` and `deliveryCount` (how many times it has been delivered, counting this delivery: `1` on the first). `expiryAt` and `expiryTtlSeconds` are the message's expiry, not the lock's; items from a dead-letter queue also carry `originalExpiryTtlSeconds`. See [Message Expiry](#message-expiry).
 
 **Response — `204 No Content`** — queue is empty, or every item reached had expired.
 
@@ -236,16 +236,16 @@ Each item has `payload` or `payloadBase64` in the form it was sent, and its `con
 
 ```bash
 curl -X POST http://localhost:8002/queue/my-queue/dequeue \
-  -H "require-ack: true" \
-  -H "ttl-seconds: 60" \
-  -H "count: 10"
+  -H "daprmq-require-ack: true" \
+  -H "daprmq-ttl-seconds: 60" \
+  -H "daprmq-count: 10"
 ```
 
 ---
 
 ## Acknowledge
 
-Finalize a locked item (created via `dequeue` with `require-ack: true`), permanently removing it from the queue.
+Finalize a locked item (created via `dequeue` with `daprmq-require-ack: true`), permanently removing it from the queue.
 
 ```
 POST /queue/{queueId}/acknowledge
@@ -256,7 +256,7 @@ Content-Type: application/json
 
 | Header | Default | Description |
 |---|---|---|
-| `lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). |
+| `daprmq-lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). |
 
 **Body**
 
@@ -284,7 +284,7 @@ curl -X POST http://localhost:8002/queue/my-queue/acknowledge \
 
 ## Acknowledge Batch
 
-Settle up to 1,000 locks in one call: one request, one actor turn, one state transaction. Use it to settle what a bulk dequeue (`count` > 1) returned, instead of one acknowledge per lock: every call on a queue waits its turn on that queue's actor, so 1,000 single acks take 1,000 turns.
+Settle up to 1,000 locks in one call: one request, one actor turn, one state transaction. Use it to settle what a bulk dequeue (`daprmq-count` > 1) returned, instead of one acknowledge per lock: every call on a queue waits its turn on that queue's actor, so 1,000 single acks take 1,000 turns.
 
 ```
 POST /queue/{queueId}/acknowledge-batch
@@ -295,7 +295,7 @@ Content-Type: application/json
 
 | Header | Default | Description |
 |---|---|---|
-| `lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). Checked once for the whole batch. |
+| `daprmq-lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). Checked once for the whole batch. |
 
 **Body**
 
@@ -359,7 +359,7 @@ Content-Type: application/json
 
 | Header | Default | Description |
 |---|---|---|
-| `lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). |
+| `daprmq-lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). |
 
 **Body**
 
@@ -390,7 +390,7 @@ Content-Type: application/json
 
 | Header | Default | Description |
 |---|---|---|
-| `lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). |
+| `daprmq-lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). |
 
 **Body**
 
@@ -439,7 +439,7 @@ Content-Type: application/json
 
 | Header | Default | Description |
 |---|---|---|
-| `lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). |
+| `daprmq-lease-id` | _(none)_ | Required when `{queueId}` is a session-scoped queue with an active lease — see [Sessions](#sessions). |
 
 **Body**
 
@@ -707,10 +707,10 @@ POST /topic/{topicId}/publish-stream
 
 Publishes one item whose payload is the raw request body, of any content type, up to
 `DAPRMQ_OBJECT_MAX_BYTES` (default 1 GiB): [`enqueue-stream`](#stream-a-payload-in-or-out) for a
-topic. It takes the same headers except `session-id` (topics have no sessions; sending it is `400`),
+topic. It takes the same headers except `daprmq-session-id` (topics have no sessions; sending it is `400`),
 and the same `413` and `507` rules. A body small enough to stay inline is stored inline as bytes and copied
 to each subscriber, as a normal publish is; a larger one is stored once and shared by every subscriber's copy. The response is
-Publish's: `202` with `publishId` and `sequence`, or with `scheduleIds` for a future `deliver-at`.
+Publish's: `202` with `publishId` and `sequence`, or with `scheduleIds` for a future `daprmq-deliver-at`.
 Subscribers read it like any large item: `dequeue-stream` returns the bytes, buffered calls inline them
 or return a claim token.
 
@@ -806,7 +806,7 @@ GET /topic/{topicId}/subscribers/{subscriberId}/circuit-breaker
 
 ## Sessions
 
-Exclusive, leased ownership of an ordered sub-group within a queue (modeled on Azure Service Bus sessions). A consumer calls `Accept Session` to claim a session, then calls the existing, unmodified `dequeue`/`acknowledge`/`extend-lock`/`nack`/`deadletter` routes with `{queueId}` set to `{originalQueueId}-session-{sessionId}` and a `lease-id` header carrying the returned `leaseId` — no new routes are needed for those five. See [design/sessions.md](design/sessions.md) for the underlying actor design.
+Exclusive, leased ownership of an ordered sub-group within a queue (modeled on Azure Service Bus sessions). A consumer calls `Accept Session` to claim a session, then calls the existing, unmodified `dequeue`/`acknowledge`/`extend-lock`/`nack`/`deadletter` routes with `{queueId}` set to `{originalQueueId}-session-{sessionId}` and a `daprmq-lease-id` header carrying the returned `leaseId` — no new routes are needed for those five. See [design/sessions.md](design/sessions.md) for the underlying actor design.
 
 ### Accept Session
 

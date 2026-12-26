@@ -82,7 +82,7 @@ func TestEnqueueStreamSendsAPercentEncodedHeaderPerProperty(t *testing.T) {
 
 func TestDequeueStreamReadsThePropertyHeaders(t *testing.T) {
 	transport := newSequence(respond(200, "x", map[string]string{
-		"lock-id": "l1", "app-property-tenant": "acme", "app-property-greeting": "h%C3%A9llo%20%E2%9C%93",
+		"daprmq-lock-id": "l1", "app-property-tenant": "acme", "app-property-greeting": "h%C3%A9llo%20%E2%9C%93",
 	}))
 
 	result, err := newTestClient(t, transport, fastRetry).DequeueStream(bg, "q", nil)

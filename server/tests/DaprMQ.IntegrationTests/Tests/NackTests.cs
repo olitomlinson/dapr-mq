@@ -25,8 +25,8 @@ public class NackTests(DaprTestFixture fixture)
     private async Task<ApiDequeueLockedItem> DequeueLockedAsync(string queueId)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        request.Headers.Add("require-ack", "true");
-        request.Headers.Add("ttl-seconds", "30");
+        request.Headers.Add("daprmq-require-ack", "true");
+        request.Headers.Add("daprmq-ttl-seconds", "30");
         var response = await fixture.ApiClient.SendAsync(request);
         response.EnsureSuccessStatusCode();
 
@@ -77,11 +77,11 @@ public class NackTests(DaprTestFixture fixture)
         Assert.Equal($"{queueId}-deadletter", nack.DlqId);
 
         var empty = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue");
-        empty.Headers.Add("require-ack", "false");
+        empty.Headers.Add("daprmq-require-ack", "false");
         Assert.Equal(HttpStatusCode.NoContent, (await fixture.ApiClient.SendAsync(empty)).StatusCode);
 
         var dlq = new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}-deadletter/dequeue");
-        dlq.Headers.Add("require-ack", "false");
+        dlq.Headers.Add("daprmq-require-ack", "false");
         Assert.Equal(HttpStatusCode.OK, (await fixture.ApiClient.SendAsync(dlq)).StatusCode);
     }
 

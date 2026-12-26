@@ -65,19 +65,19 @@ class TestDequeueLocked:
         assert len(result.items) == 1
         assert result.items[0].lock_id == "L1"
         assert result.items[0].decode_json() == {"task": "x"}
-        assert transport.last_request.headers["require-ack"] == "true"
-        assert transport.last_request.headers["count"] == "5"
-        assert transport.last_request.headers["ttl-seconds"] == "60"
-        assert transport.last_request.headers["lease-id"] == "lease-1"
+        assert transport.last_request.headers["daprmq-require-ack"] == "true"
+        assert transport.last_request.headers["daprmq-count"] == "5"
+        assert transport.last_request.headers["daprmq-ttl-seconds"] == "60"
+        assert transport.last_request.headers["daprmq-lease-id"] == "lease-1"
 
     async def test_sends_competing_consumers_header_only_when_enabled(self) -> None:
         client, transport = make_client(204)
 
         await client.dequeue_locked("q")
-        assert "allow-competing-consumers" not in transport.last_request.headers
+        assert "daprmq-allow-competing-consumers" not in transport.last_request.headers
 
         await client.dequeue_locked("q", allow_competing_consumers=True)
-        assert transport.last_request.headers["allow-competing-consumers"] == "true"
+        assert transport.last_request.headers["daprmq-allow-competing-consumers"] == "true"
 
     async def test_returns_none_on_204(self) -> None:
         client, _ = make_client(204)
@@ -106,7 +106,7 @@ class TestAcknowledge:
 
         await client.acknowledge("q", "L1", lease_id="lease-1")
 
-        assert transport.last_request.headers["lease-id"] == "lease-1"
+        assert transport.last_request.headers["daprmq-lease-id"] == "lease-1"
         assert '"lockId":"L1"' in transport.last_request.content.decode()
 
     @pytest.mark.parametrize(
@@ -175,7 +175,7 @@ class TestAcknowledgeBatch:
             ],
         )
         assert str(transport.last_request.url) == "http://localhost:5000/queue/q/acknowledge-batch"
-        assert transport.last_request.headers["lease-id"] == "lease-1"
+        assert transport.last_request.headers["daprmq-lease-id"] == "lease-1"
         assert transport.last_request.content == b'{"lockIds":["L1","L2"]}'
 
     @pytest.mark.parametrize(
@@ -201,7 +201,7 @@ class TestNack:
 
         assert result == NackResult(dead_lettered=False, delivery_count=2, dlq_id=None)
         assert str(transport.last_request.url) == "http://localhost:5000/queue/q/nack"
-        assert transport.last_request.headers["lease-id"] == "lease-1"
+        assert transport.last_request.headers["daprmq-lease-id"] == "lease-1"
 
     async def test_reports_dead_lettering_past_the_max_delivery_count(self) -> None:
         client, _ = make_client(
