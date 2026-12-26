@@ -124,12 +124,53 @@ should hide most of it.
    killed mid-call, and a gateway that times out. Use the "Phase 0 findings" matrix in
    readiness-and-retries as the template.
 2. **1 GiB `enqueue-stream` and `dequeue-stream` through two sidecars:** does HTTP invocation stream
-   the body or buffer it, and does `max-body-size` cap it? If it can't stream, sidecar mode caps
-   streamed payloads at `max-body-size`, and the SDK rejects larger ones with a clear error. The
-   dequeue side could then use [client-sidecar-blob-reads.md](client-sidecar-blob-reads.md).
+   the body or buffer it, and does `max-body-size` cap it? **Answered for `GET /object` and
+   `enqueue-stream`** by the [spike of 2026-12-26](#spike-findings-2026-12-26): responses stream,
+   request bodies don't. `dequeue-stream` wasn't tested.
 3. **Long-lived bidirectional streams through gRPC proxying:** do keepalives, deadlines
    (`grpc-timeout`) and `Health/Watch` pass through, and does the SDK see a closed stream as closed?
 4. **Header pass-through,** including `Retry-After` on `503`.
+
+## Spike findings (2026-12-26)
+
+A copy of the components-contrib certification stack: DaprMQ `0.0.0-alpha.11` with its daprd 1.19.1
+(`max-body-size 16Mi`, HTTP app channel), and a second daprd with no app as the client, on the same
+Docker network (mDNS name resolution). Memory is the peak `docker stats` reading of each sidecar
+during the transfer.
+
+**Responses stream.** `GET /v1.0/invoke/daprmq-api/method/object/{token}` through the client sidecar,
+which kept the default `max-body-size` of `4Mi`:
+
+| Payload | Reader | Result | First byte | Total | Memory growth (gateway / client sidecar) |
+|---|---|---|---|---|---|
+| 100 MiB | full speed | 200, sha matches | 13 ms | 0.49 s | too short to sample |
+| 100 MiB | 10 MB/s | 200, sha matches | 11 ms | 10.0 s | +3 / +5 MiB |
+| 1 GiB | 50 MB/s | 200, sha matches | 13 ms | 20.5 s | +5 / +4 MiB |
+| 1 GiB | full speed | 200, sha matches | 15 ms | 4.9 s (direct call: 4.6 s) | +9 / +3 MiB |
+
+- `max-body-size` doesn't apply to response bodies on either sidecar.
+- A slow reader holds the transfer back without either sidecar buffering it.
+- The gateway's `Content-Type`, chunked transfer and `400` for a bad token pass through unchanged.
+  `404`, `410` and `503` with `Retry-After` weren't tested.
+
+**Request bodies don't stream.** `POST .../method/queue/{id}/enqueue-stream` through the client sidecar:
+
+- At the client's default `4Mi`, a 100 MiB upload fails at once with
+  `500 ERR_DIRECT_INVOKE ... stream too large`.
+- With the client at `2Gi`, a 1 GiB upload succeeds, and the gateway sidecar's `16Mi` doesn't stop
+  it. But the client sidecar's memory peaked at 2.2 GiB: it holds the whole body, about twice over.
+
+**What it means for this proposal:**
+
+- `dequeue-stream` and `GET /object/{token}` can go through sidecar mode, provided `dequeue-stream`
+  behaves like `GET /object` (to confirm in phase 0).
+- `enqueue-stream` can't, beyond small bodies. In sidecar mode the SDK should send it to the gateway
+  directly, or refuse a body over the client sidecar's `max-body-size` with a clear error. Raising
+  that limit only moves the payload into the client sidecar's memory.
+- The pub/sub component docs (dapr/docs #5382) already tell claim-token consumers to fetch with service
+  invocation, on the strength of this spike.
+
+Questions 1, 3 and 4 are still open.
 
 ## Phases
 

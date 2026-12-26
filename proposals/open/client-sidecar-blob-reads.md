@@ -50,8 +50,9 @@ the rule in large-payload-offload that no response field carries a raw reference
 Nothing else on the server changes. It still signs a claim token for every such item, and
 `GET /object/{token}` and `GetObject` keep working.
 
-The key is a separate field rather than something the SDK decodes out of the token. Claim tokens stay
-opaque, and their format can change without breaking SDKs.
+The key is a separate field rather than something the SDK decodes out of the token, so the SDKs don't
+depend on the token's format. The token isn't secret, though: it's a JWT that's signed, not
+encrypted, and anyone holding it can read the key (see [Spike findings](#spike-findings-2026-12-26)).
 
 ### SDK
 
@@ -84,8 +85,11 @@ The consumer's namespace needs a Binary Store component pointing at the same sto
 
 - **The same container or bucket, and the same `prefix` metadata.** A different prefix makes every
   key miss, so each read falls back to the token. That's safe, but slow.
-- **Read-only credentials.** For example, an Azure SAS or managed identity with only read access, or an
-  IAM policy with only `s3:GetObject`. Consumers never write or delete blobs.
+- **Read-only credentials: required.** For example, an Azure SAS or managed identity with only read
+  access, or an IAM policy with only `s3:GetObject`. With write access, a consumer can delete or
+  overwrite any payload through its sidecar: the spike deleted one, and the gateway's fetch then
+  returned `404`. With credentials that can't create the container, the component also needs
+  `disableEntityManagement: "true"` (not yet tested).
 - **Component `scopes`** limited to the consumer app ids that are trusted with the store.
 
 ## Trust model
@@ -108,6 +112,9 @@ off. The docs say so where the setting is described.
 
 Turning this mode on makes these part of the interface between DaprMQ and its consumers:
 
+- **The claim token's claims.** The pub/sub component docs (dapr/docs #5382) tell apps to decode the
+  token and read `blobReference`, so its claim names are already a contract with those apps, with or
+  without this mode. Rename them only with a release note.
 - **The key format** (`{prefix}/{objectId}`) and the component's `prefix` metadata. Changing either
   makes direct reads miss, so they fall back, but performance drops silently.
 - **The Binary Store component type,** which consumers must also be able to load.
@@ -129,7 +136,8 @@ the key format.
 - **Direct reads by default.** Rejected: it gives every consumer read access to the whole store,
   which no multi-tenant deployment can accept.
 - **The SDK decodes the key out of the claim token.** Rejected: it makes the token format a public
-  contract, and it works even when the operator hasn't opted in.
+  contract, and it works even when the operator hasn't opted in. Apps can already do it themselves,
+  and the pub/sub component docs tell them how, so the opt-in governs only what the SDKs do.
 - **Pre-signed storage URLs** (an S3 pre-signed URL or an Azure SAS for one blob). The server would
   issue a short-lived URL that's valid for one blob only, and any client could download straight from
   storage, with or without a sidecar. That keeps authorization per blob and takes the API server out of
@@ -156,6 +164,38 @@ the key format.
    delivery is read through the consumer's sidecar, and the API server's `GetObject` count doesn't
    move.
 
+## Spike findings (2026-12-26)
+
+Same stack as the [service invocation spike](sidecar-service-invocation.md#spike-findings-2026-12-26),
+with a `binarystore.azure.blobstorage` component on the client sidecar that points at DaprMQ's Azurite
+container. The key came from decoding the claim token. Reads used daprd 1.19.1's HTTP Binary Store API,
+`GET /v1.0-alpha1/binarystore/{component}/{key}`.
+
+| 1 GiB read | Result | First byte | Total | Memory growth |
+|---|---|---|---|---|
+| Gateway `GET /object`, 50 MB/s | 200, sha matches | 47 ms | 20.5 s | client sidecar flat, gateway +7 MiB |
+| Binary Store, 50 MB/s | 200, sha matches | 9 ms | 20.5 s | client sidecar +5 MiB, gateway not involved |
+| Gateway `GET /object`, full speed | 200, sha matches | 11 ms | 4.60 s | flat |
+| Binary Store, full speed | 200, sha matches | 9 ms | 4.14 s | client sidecar +7 MiB, gateway not involved |
+
+- **It streams,** with flat memory, and `max-body-size` doesn't cap it. It was about 10% faster at
+  full speed, and the gateway does no work.
+- **The key's `/` must be sent as `%2F`.** Unencoded, daprd routes the call to service invocation and
+  returns `404 ERR_DIRECT_INVOKE`.
+- **The content type is lost.** The response is always `application/octet-stream`, so the SDK has to
+  take the type from the delivery.
+- **A missing key returns `404 ERR_BINARY_STORE_FILE_NOT_FOUND`.** There's no `410`, so a direct read
+  can't tell an expired payload from one that never existed.
+- **A consumer with write access can delete payloads,** with `DELETE` on the same path (`204`).
+- **The token isn't opaque.** It's a JWT signed with HMAC-SHA256, not encrypted. Its claims are
+  `blobReference`, `contentType`, `queueId`, `size` and `exp`.
+- **No URL signing.** The Binary Store API has only `PUT`, `POST`, `GET` and `DELETE` on
+  `binarystore/{name}/{fileName}`, which answers open question 1 for now: pre-signed URLs would need
+  code for each storage provider.
+
+Not tested: the gRPC `GetBinaryFileAlpha1` stream (the daprd source reads in 32 KiB chunks), read-only
+credentials (Azurite has only its account key), and the Dapr SDKs' wrappers, which phase 1 still checks.
+
 ## Phases
 
 1. **Check that each SDK can do it.** Confirm that the Dapr SDKs for .NET, Go, Java, Python and
@@ -171,8 +211,8 @@ the key format.
 ## Open questions
 
 1. **Pre-signed URLs instead.** If Dapr's Binary Store API can sign a per-blob read URL, that may
-   replace this proposal, since it works for every deployment and keeps authorization per blob. Check
-   before phase 2.
+   replace this proposal, since it works for every deployment and keeps authorization per blob. As of
+   daprd 1.19.1 it can't: see [Spike findings](#spike-findings-2026-12-26).
 2. **Is it worth it?** The gain depends on how much API server load comes from large payloads.
    Measure an `extreme` run with large payloads through the token path first. If the API server isn't
    the bottleneck, defer this proposal.
