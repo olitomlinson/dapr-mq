@@ -1,7 +1,7 @@
 # Typed items: any payload, with a content type
 
-**Status:** proposed (2026-12-23). Not yet implemented. Builds on
-[large-payload-offload.md](../done/large-payload-offload.md). Prerequisite of
+**Status:** implemented. Merged as #168 and released in v0.0.0-alpha.10 (2026-12-26); proposed 2026-12-23. Builds on
+[large-payload-offload.md](large-payload-offload.md). Prerequisite of
 [pubsub-component-large-payloads.md](pubsub-component-large-payloads.md).
 
 ## Context
@@ -9,7 +9,7 @@
 An item's payload must be JSON. Inside the server that rule is only skin-deep:
 
 - `ItemJson` is a `string` that actors store and pass on without parsing it
-  ([ItemJsonConverter.cs](../../server/src/DaprMQ.Interfaces/ItemJsonConverter.cs)).
+  (`ItemJsonConverter.cs`, since removed).
 - gRPC already carries it as `string item_json`.
 - Only the HTTP API parses it on the way in and emits it as a JSON value on the way out
   (`ToItemElement` in [QueueController.cs](../../server/src/DaprMQ.ApiServer/Controllers/QueueController.cs)).
@@ -23,7 +23,7 @@ Producers with other formats pay for this:
 - **Text and binary data has to be wrapped.** A producer base64-encodes it into JSON, paying a third
   more, and the consumer has to know to decode it.
 - **Topics and batches can't carry raw bytes.** `enqueue-stream` takes one item, and only on a
-  queue. [topic-publish-stream.md](../done/topic-publish-stream.md) adds the topic form for one large
+  queue. [topic-publish-stream.md](topic-publish-stream.md) adds the topic form for one large
   payload. Nothing gives a batch, or a topic payload held in memory, raw bytes.
 - **The pub/sub component works around it with special cases.** It has an `envelope` (`data`,
   `dataBase64`, `contentType`), and its large-payload design gained a rule for each format.

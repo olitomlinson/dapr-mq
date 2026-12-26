@@ -1,4 +1,4 @@
-// Typed items (proposals/open/typed-items.md): text and bytes payloads with a content type, each
+// Typed items (proposals/done/typed-items.md): text and bytes payloads with a content type, each
 // delivered back in the form it was sent. Mirrors the .NET SDK's TypedPayloadTests.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

@@ -2,7 +2,7 @@
 
 **Status:** done (2026-12-23). Builds on
 [large-payload-offload.md](large-payload-offload.md). Independent of
-[typed-items.md](../open/typed-items.md), and either can land first.
+[typed-items.md](../done/typed-items.md), and either can land first.
 
 **As built:** only the Go SDK got `PublishStream`. The other four SDKs have no topic API (no
 `publish` or `subscribe`), so they get `publishStream` when they get one.
@@ -92,7 +92,7 @@ token.
 
 - `publish`, `enqueue-stream`, `TopicActor`, `ScheduleActor`, shared-blob reaping and claim tokens.
 - Batches. A stream carries one payload. Streaming several in one call would need multipart and
-  all-or-nothing semantics, and nothing needs that yet. [typed-items.md](../open/typed-items.md) covers
+  all-or-nothing semantics, and nothing needs that yet. [typed-items.md](../done/typed-items.md) covers
   raw bytes in batches for payloads held in memory.
 
 ## Alternatives considered
