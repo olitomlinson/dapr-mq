@@ -125,8 +125,9 @@ should hide most of it.
    readiness-and-retries as the template.
 2. **1 GiB `enqueue-stream` and `dequeue-stream` through two sidecars:** does HTTP invocation stream
    the body or buffer it, and does `max-body-size` cap it? **Answered for `GET /object` and
-   `enqueue-stream`** by the [spike of 2026-12-26](#spike-findings-2026-12-26): responses stream,
-   request bodies don't. `dequeue-stream` wasn't tested.
+   `enqueue-stream`** by the [spike of 2026-12-26](#spike-findings-2026-12-26): responses stream;
+   request bodies stream only when sent chunked, and never past the client sidecar's
+   `max-body-size`. `dequeue-stream` wasn't tested.
 3. **Long-lived bidirectional streams through gRPC proxying:** do keepalives, deadlines
    (`grpc-timeout`) and `Health/Watch` pass through, and does the SDK see a closed stream as closed?
 4. **Header pass-through,** including `Retry-After` on `503`.
@@ -153,20 +154,36 @@ which kept the default `max-body-size` of `4Mi`:
 - The gateway's `Content-Type`, chunked transfer and `400` for a bad token pass through unchanged.
   `404`, `410` and `503` with `Retry-After` weren't tested.
 
-**Request bodies don't stream.** `POST .../method/queue/{id}/enqueue-stream` through the client sidecar:
+**Request bodies stream only when chunked, and are capped by the client sidecar.**
+`POST .../method/queue/{id}/enqueue-stream` through the client sidecar:
 
-- At the client's default `4Mi`, a 100 MiB upload fails at once with
-  `500 ERR_DIRECT_INVOKE ... stream too large`.
-- With the client at `2Gi`, a 1 GiB upload succeeds, and the gateway sidecar's `16Mi` doesn't stop
-  it. But the client sidecar's memory peaked at 2.2 GiB: it holds the whole body, about twice over.
+| Upload | Client `max-body-size` | Result | Client sidecar memory |
+|---|---|---|---|
+| 100 MiB, `Content-Length` | `4Mi` | `500 ERR_DIRECT_INVOKE ... stream too large` | n/a |
+| 512 MiB, chunked | `4Mi` | `500 ERR_DIRECT_INVOKE ... stream too large` | n/a |
+| 512 MiB, `Content-Length` | `2Gi` | 200, stored intact | 39 MiB to 1.12 GiB (buffered) |
+| 512 MiB, chunked | `2Gi` | 200, stored intact | 54 to 72 MiB (streamed) |
+
+Both come from daprd 1.19.1's HTTP API:
+
+- **The cap:** `MaxBodySizeMiddleware` (`pkg/api/http/middlewares.go`) wraps every request body in a
+  `max-body-size` limit, except on endpoints with `SkipRequestBodySizeLimit`. Only the Binary Store's
+  upload routes have it; `/v1.0/invoke` doesn't. The gateway sidecar's own limit doesn't apply to an
+  invocation it receives.
+- **The buffering:** `pkg/api/http/directmessaging.go` marks a request as streaming only when it has no
+  `Content-Length` (dapr #9627). Any other request to an app with no resiliency policy gets
+  `WithReplay(true)` in `invokeWithRetry`, which buffers the whole body for the built-in retries.
+  A streaming request gets no retries: daprd makes a failed one permanent.
 
 **What it means for this proposal:**
 
 - `dequeue-stream` and `GET /object/{token}` can go through sidecar mode, provided `dequeue-stream`
   behaves like `GET /object` (to confirm in phase 0).
-- `enqueue-stream` can't, beyond small bodies. In sidecar mode the SDK should send it to the gateway
-  directly, or refuse a body over the client sidecar's `max-body-size` with a clear error. Raising
-  that limit only moves the payload into the client sidecar's memory.
+- `enqueue-stream` can, if the SDK sends it chunked (no `Content-Length`) and the client sidecar's
+  `max-body-size` covers the largest payload, for example `1Gi` to match `blobStore.objectMaxBytes`.
+  The SDK must also accept that daprd won't retry it, and refuse a payload over the client sidecar's
+  limit with a clear error rather than daprd's `500`. Sent with a `Content-Length`, the whole body is
+  held in the client sidecar.
 - The pub/sub component docs (dapr/docs #5382) already tell claim-token consumers to fetch with service
   invocation, on the strength of this spike.
 
