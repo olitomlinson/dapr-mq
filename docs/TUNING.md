@@ -9,10 +9,10 @@ change it. It is for anyone who installs and runs DaprMQ with the [Helm chart](.
 
 | What you see or need | What to do | Default |
 |---|---|---|
-| Enqueuing items over 64 KiB fails, because your installation doesn't have a Binary Store | Either deploy a Binary Store, or set [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) to `0` to run without one | `65536` (64 KiB) |
+| Enqueuing items over 64 KiB (48 KiB for bytes) fails, because your installation doesn't have a Binary Store | Either deploy a Binary Store, or set [`blobStore.inlineMaxBytes`](#blobstoreinlinemaxbytes) to `0` to run without one | `65536` (64 KiB) |
 | `413 PAYLOAD_TOO_LARGE` on enqueue or publish | Send smaller batches: the limit is on all the items in one call together. If you can't, set [`dapr.maxBodySize`](#daprmaxbodysize) to your largest call plus 3 MiB: `32Mi` allows 29 MiB | `16Mi` |
-| Consumers get a claim token and you want the payload itself | Set [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) to the size of your largest JSON item, up to `15728640` (15 MiB). `10485760` returns items of up to 10 MiB. Larger items, and payloads that aren't JSON, always come as a token | `4194304` (4 MiB) |
-| You need to stream payloads over 1 GiB | Set [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) to your largest payload: `5368709120` allows 5 GiB | `1073741824` (1 GiB) |
+| Consumers get a claim token and you want the payload itself | Set [`blobStore.inlineDeliveryMaxBytes`](#blobstoreinlinedeliverymaxbytes) to the size of your largest item, up to `15728640` (15 MiB). `10485760` returns items of up to 10 MiB. Larger items always come as a token | `4194304` (4 MiB) |
+| You need to stream payloads over 1 GiB to a queue or topic | Set [`blobStore.objectMaxBytes`](#blobstoreobjectmaxbytes) to your largest payload: `5368709120` allows 5 GiB | `1073741824` (1 GiB) |
 | Your state store can't hold a 2 MiB value | Set [`segmentMaxBytes`](#segmentmaxbytes) to about half your store's limit: `524288` (512 KiB) for a 1 MiB limit. See [Match your state store](#match-your-state-store) | `2097152` (2 MiB) |
 | Enqueuing or dequeuing single items of about 20 KB to 64 KB is slow | Lower [`segmentMaxBytes`](#segmentmaxbytes) to `1048576` (1 MiB) | `2097152` (2 MiB) |
 | Dequeuing large batches of items over about 20 KB is slow, and your state store has slow round trips | Try [`segmentMaxBytes`](#segmentmaxbytes) at `4194304` (4 MiB), and measure it. It can also make this slower | `2097152` (2 MiB) |
@@ -29,7 +29,7 @@ Sizes are in bytes, except `dapr.maxBodySize`. 1 MiB is `1048576`.
 
 An item is stored in one of two places:
 
-- **Inline**, in the Dapr state store with the queue. JSON of up to 64 KiB goes here.
+- **Inline**, in the Dapr state store with the queue. A payload of up to 64 KiB, as stored, goes here.
 - **In the Binary Store.** Anything larger goes here, and the queue keeps only a reference. This is called *offload*.
 
 A queue keeps its inline items in groups called *segments*. Enqueuing or dequeuing an item saves its whole segment again.
@@ -37,8 +37,15 @@ A queue keeps its inline items in groups called *segments*. Enqueuing or dequeui
 Every save goes through the Dapr sidecar, which refuses anything over `dapr.maxBodySize`. Most of the size values below
 exist to keep saves under that limit.
 
-Sizes are measured as stored. Each `"` in your JSON takes one extra byte, so JSON with many short fields can
-be 10 to 20% larger than the text you send.
+Sizes are measured as stored, which depends on how the payload was sent:
+
+- **Text** (`payload`): each `"`, `\` and control character takes one extra byte, so JSON with many short fields can be 10
+  to 20% larger than the text you send. Plain text is about the size you send.
+- **Bytes** (`payloadBase64` over HTTP, `payload_raw` over gRPC, or the body of `enqueue-stream` and `publish-stream`): stored as base64, a third
+  larger than the bytes. 48 KiB of bytes is stored as 64 KiB.
+
+An item's application properties are always stored inline, even when its payload is in the Binary Store, so they count
+towards every size below.
 
 ## Size values
 
@@ -46,9 +53,9 @@ be 10 to 20% larger than the text you send.
 |---|---|---|
 | `dapr.maxBodySize` | `16Mi` | The largest request or save the sidecars accept |
 | `segmentMaxBytes` | `2097152` (2 MiB) | How much inline data a segment holds |
-| `blobStore.inlineMaxBytes` | `65536` (64 KiB) | The largest JSON item stored inline |
+| `blobStore.inlineMaxBytes` | `65536` (64 KiB) | The largest payload stored inline, as stored |
 | `blobStore.inlineDeliveryMaxBytes` | `4194304` (4 MiB) | The largest payload returned directly to a consumer |
-| `blobStore.objectMaxBytes` | `1073741824` (1 GiB) | The largest payload `enqueue-stream` accepts |
+| `blobStore.objectMaxBytes` | `1073741824` (1 GiB) | The largest payload `enqueue-stream` and `publish-stream` accept |
 
 `dapr.maxBodySize` takes a Kubernetes size, such as `64Mi`. The others are plain numbers of bytes.
 
@@ -70,8 +77,8 @@ That is 13 MiB by default. With offload turned off, for example:
 | 100 items of 200 KiB | about 20 MiB | Refused: send it as two batches of 50 |
 | 1 item of 15 MiB | 15 MiB | Refused: raise `dapr.maxBodySize`, or use offload |
 
-A call over the limit is refused with `413 PAYLOAD_TOO_LARGE`, and none of its items are stored. Items in the Binary Store don't
-count towards the total.
+A call over the limit is refused with `413 PAYLOAD_TOO_LARGE`, and none of its items are stored. Payloads in the Binary Store don't
+count towards the total, but their items' application properties do.
 
 **Raise it when** your calls are refused with that error and you can't use smaller batches. This is most
 likely with offload turned off, because every item is then inline.
@@ -120,7 +127,9 @@ You can change it at any time. Existing segments stay readable.
 
 ### `blobStore.inlineMaxBytes`
 
-JSON items up to this size are stored inline. Larger ones go to the Binary Store.
+Payloads up to this size, as stored, are kept inline. Larger ones go to the Binary Store. That is 64 KiB of text by default, or
+48 KiB of bytes, because bytes are stored as base64. A small `enqueue-stream` or `publish-stream` body is kept inline the same
+way.
 
 **Set it to `0` when** your installation doesn't have a Binary Store and you don't plan to add one. Every item is then stored inline. Calls with more than 13 MiB of items in total are refused, and
 `enqueue-stream` and `dequeue-stream` don't work. See
@@ -136,19 +145,20 @@ It can't be higher than `blobStore.inlineDeliveryMaxBytes`. Changing it affects 
 
 ### `blobStore.inlineDeliveryMaxBytes`
 
-When a consumer dequeues an item whose payload is in the Binary Store, DaprMQ returns it directly if it is JSON and no larger than this.
-Otherwise the consumer gets a *claim token*, and downloads the payload in a second call. This applies to `dequeue`, `Consume`,
-`ConsumeSession` and HTTP sinks.
+When a consumer dequeues an item whose payload is in the Binary Store, DaprMQ returns it directly if it is no larger than this,
+whatever its content type. It comes back in the form it was sent: text as text, and bytes as `payloadBase64` over HTTP or raw
+bytes over gRPC. Otherwise the consumer gets a *claim token*, and downloads the payload in a second call. This applies to
+`dequeue`, `Consume`, `ConsumeSession` and HTTP sinks. `dequeue-stream` always returns the payload itself.
 
-**Raise it when** your consumers can't handle claim tokens and your items are over 4 MiB. Set it to the size of your largest JSON
+**Raise it when** your consumers can't handle claim tokens and your items are over 4 MiB. Set it to the size of your largest
 item. For example, `10485760` returns items of up to 10 MiB:
 
 ```bash
 helm upgrade <release> ./helm --reuse-values --set blobStore.inlineDeliveryMaxBytes=10485760
 ```
 
-The highest value allowed is 15 MiB (`15728640`), because of what the SDKs accept in one message. Anything larger, and any
-payload that isn't JSON, always comes as a claim token, so consumers of those need to handle one.
+The highest value allowed is 15 MiB (`15728640`), because of what the SDKs accept in one message. Anything larger always comes
+as a claim token, so consumers of those need to handle one.
 
 **Lower it when** consumers have little memory, or usually need only the item's details and not its payload.
 
@@ -156,14 +166,15 @@ It can't be lower than `blobStore.inlineMaxBytes`.
 
 ### `blobStore.objectMaxBytes`
 
-This is the largest payload `enqueue-stream` accepts. A larger one is refused with `413`.
+This is the largest payload `enqueue-stream`, and `publish-stream` for a topic, accept. A larger one is refused with `413`. A
+topic stores a streamed payload once, however many subscribers it has.
 
 **Raise it when** you need to stream payloads over 1 GiB. Check your Binary Store's own limit first, because the lower one applies.
 
 **Lower it when** you want to stop producers from streaming very large files into your storage, for example `104857600` for
 100 MiB.
 
-It doesn't affect a normal `enqueue`, whose whole request can be up to about 28 MiB, or `dapr.maxBodySize` if that is larger. Send
+It doesn't affect a normal `enqueue` or `publish`, whose whole request can be up to about 28 MiB, or `dapr.maxBodySize` if that is larger. Send
 anything bigger with `enqueue-stream`.
 
 ### Rules that must hold
@@ -182,7 +193,7 @@ Look up your store's limits, then:
 
 1. Set `segmentMaxBytes` well below the limit for one value. Leave room for each item's other details.
 2. Keep `blobStore.inlineMaxBytes` below it too, and keep offload on. A single item over `segmentMaxBytes` is still
-   stored as one value.
+   stored as one value. Application properties stay inline even when the payload is offloaded.
 3. Keep requests and dequeue batches small. DaprMQ saves each one as a single transaction, and one dequeue can move up to
    8 MiB of inline items. That figure can't be changed.
 
@@ -302,6 +313,7 @@ These have fixed defaults in the chart. Some can be chosen for each request inst
 | Deliveries before a message is dead-lettered | 10 | No |
 | How long a dead-lettered message is kept | 28 days | No |
 | How long an idempotency key is remembered | 24 hours | No |
+| Application properties on one item | 64, and 64 KiB of keys and values in total | No |
 
 See the [API reference](API_REFERENCE.md) for the request options.
 
