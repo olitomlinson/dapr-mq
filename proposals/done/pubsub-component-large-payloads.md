@@ -1,10 +1,12 @@
 # Large payloads in the DaprMQ pub/sub component
 
-**Status:** implemented (2026-12-25) on the component branch, as three commits: binary-mode
-CloudEvents, `buffer` mode and `claimToken` mode. Proposed 2026-12-20, revised 2026-12-23 for typed
-items and binary-mode CloudEvents. The open questions are settled below. Builds on [large-payload-offload.md](../done/large-payload-offload.md), and
+**Status:** implemented (2026-12-25) on the component branch (olitomlinson/components-contrib,
+`feature/daprmq-pubsub`): binary-mode CloudEvents, `buffer` mode and `claimToken` mode, on the
+v0.0.0-alpha.10 Go SDK, with conformance and certification tests (`tests/certification/pubsub/daprmq`)
+in its CI. Proposed 2026-12-20, revised 2026-12-23 for typed
+items and binary-mode CloudEvents. The open questions are settled below. Builds on [large-payload-offload.md](large-payload-offload.md), and
 uses its phase 5 Go SDK (#146). Needs [typed-items.md](typed-items.md) first. Relates to
-[client-sidecar-blob-reads.md](client-sidecar-blob-reads.md).
+[client-sidecar-blob-reads.md](../open/client-sidecar-blob-reads.md).
 
 The component lives in the components-contrib fork, on branch
 [`feature/daprmq-pubsub`](https://github.com/olitomlinson/components-contrib/tree/feature/daprmq-pubsub)
@@ -253,7 +255,7 @@ Messages delivered without the payload carry these metadata keys:
 | `metadata.daprmq.claimToken` | The signed claim token. |
 | `metadata.daprmq.payloadSize` | The payload's size in bytes. |
 | `metadata.daprmq.contentType` | The payload's content type. |
-| `metadata.daprmq.blobKey` | The blob key, only once the server shares it (`DAPRMQ_SHARE_BLOB_KEYS`, see [client-sidecar-blob-reads.md](client-sidecar-blob-reads.md)). |
+| `metadata.daprmq.blobKey` | The blob key, only once the server shares it (`DAPRMQ_SHARE_BLOB_KEYS`, see [client-sidecar-blob-reads.md](../open/client-sidecar-blob-reads.md)). |
 
 A CloudEvent without its payload also carries the claim as extension attributes:
 `daprmqclaimtoken`, `daprmqpayloadsize` (an integer) and `daprmqcontenttype`. The component sets
