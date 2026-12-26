@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261226T171203Z_python_ci-ubuntu-latest_sdk-defaults",
+  "timestampUtc": "2026-12-26T17:12:03.145215+00:00",
+  "sdk": {
+    "name": "python",
+    "version": "0.0.0a0",
+    "runtime": "CPython 3.12.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "d54675c9853407f3e05f2c6fae604a1882f41bad",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 1,
+    "schedulerReplicas": 3,
+    "loadBalancer": false,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "pr",
+  "scenario": {
+    "id": "P-04",
+    "name": "session-drain",
+    "profile": "sdk-defaults",
+    "key": "40x5@1000ms/20slots",
+    "params": {
+      "sessions": 40,
+      "messagesPerSession": 5,
+      "settleMs": 1000,
+      "maxConcurrentSessions": 20,
+      "prefetchCount": 10,
+      "leaseSeconds": 30,
+      "sessionIdleTimeoutSeconds": 0,
+      "publishMode": "before",
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 0.18610155699997222,
+    "wallClockSeconds": 39.99817362599998,
+    "idealSeconds": 10.0,
+    "efficiency": 0.25001141535871796,
+    "timeToFirstMessageSeconds": 0.022553168000001733,
+    "tailSeconds": 5.004891880999988,
+    "peak": {
+      "startSeconds": 0.022553168000001733,
+      "endSeconds": 34.99328174499999,
+      "capacitySlotSeconds": 699.4145715399999,
+      "handlingSeconds": 102.21912219799977,
+      "claimSeconds": 2.743832064000215,
+      "inSessionWaitSeconds": 0.02850223599990295,
+      "drainWaitSeconds": 594.4227395979998,
+      "betweenStreamsSeconds": 0.0003754440000047907,
+      "idleSlotSeconds": 597.1954493420001,
+      "utilization": 0.14614954614532763
+    },
+    "overall": {
+      "startSeconds": 0.0,
+      "endSeconds": 39.99817362599998,
+      "capacitySlotSeconds": 799.9634725199996,
+      "handlingSeconds": 200.15208738300004,
+      "claimSeconds": 3.166196611000074,
+      "inSessionWaitSeconds": 0.05658400099988194,
+      "drainWaitSeconds": 596.5595448849991,
+      "betweenStreamsSeconds": 0.02905964000010863,
+      "idleSlotSeconds": 599.8113851369997,
+      "utilization": 0.25020153326812816
+    },
+    "claimLatencyMs": {
+      "count": 40,
+      "mean": 79.15491527500185,
+      "p50": 81.41959299996233,
+      "p95": 132.78579600000376,
+      "p99": 141.7515389999835,
+      "max": 141.7515389999835
+    },
+    "drainWaitMs": {
+      "count": 40,
+      "mean": 14939.633840225002,
+      "p50": 340.54733499999566,
+      "p95": 29782.521105,
+      "p99": 29791.06771099998,
+      "max": 29791.06771099998
+    },
+    "interMessageGapMs": {
+      "count": 160,
+      "mean": 0.34629493749960716,
+      "p50": 0.3255490000228747,
+      "p95": 0.5480749999833279,
+      "p99": 0.6797010000241244,
+      "max": 0.742729999956282
+    },
+    "deliveryLatencyMs": {
+      "count": 200,
+      "mean": 19618.92,
+      "p50": 4330,
+      "p95": 38972,
+      "p99": 39055,
+      "max": 39069
+    },
+    "streams": 40,
+    "failedClaims": 0,
+    "sessionsClaimedMoreThanOnce": 0,
+    "messagesHandled": 200,
+    "duplicates": 0,
+    "missing": 0,
+    "fifoViolations": 0
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "busySlots": [
+        18.298,
+        19.993,
+        19.993,
+        19.993,
+        19.994,
+        1.801,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.282,
+        19.993,
+        19.993,
+        19.993,
+        19.993,
+        17.827
+      ]
+    }
+  }
+}
