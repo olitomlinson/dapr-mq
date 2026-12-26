@@ -319,7 +319,7 @@ A null `ExpiryAt` (items planted by tests) never expires.
 ## Large payloads
 
 One storage rule, and the consumer's call decides how a payload comes back ([proposal](../proposals/done/large-payload-offload.md),
-[typed items](../proposals/open/typed-items.md), [API reference](API_REFERENCE.md#large-payloads)).
+[typed items](../proposals/done/typed-items.md), [API reference](API_REFERENCE.md#large-payloads)).
 
 - **Typed items.** An item's payload is text (`Payload`) or base64 bytes (`PayloadBase64`), exactly one, with a
   `ContentType` (null in state for `application/json`). Every item record implements `ITypedPayload`; the form is never

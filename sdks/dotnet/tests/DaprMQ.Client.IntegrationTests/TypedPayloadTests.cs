@@ -6,7 +6,7 @@ using DaprMQ.IntegrationTests.Fixtures;
 namespace DaprMQ.Client.IntegrationTests;
 
 /// <summary>
-/// Typed items (proposals/open/typed-items.md) through the .NET SDK: a payload is sent as Text or Bytes
+/// Typed items (proposals/done/typed-items.md) through the .NET SDK: a payload is sent as Text or Bytes
 /// with a ContentType, and every delivery comes back in the form it was sent.
 /// </summary>
 [Collection(DaprMQClientCollection.Name)]

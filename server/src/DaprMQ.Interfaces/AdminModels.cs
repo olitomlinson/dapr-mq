@@ -96,7 +96,7 @@ public record AdminMessage
     public bool TextTruncated { get; init; }
     public bool IsBlobReference { get; init; }
     public long? BlobSize { get; init; }
-    /// <summary>The payload's media type, application/json by default. See proposals/open/typed-items.md.</summary>
+    /// <summary>The payload's media type, application/json by default. See proposals/done/typed-items.md.</summary>
     public string ContentType { get; init; } = "application/json";
 
     /// <summary>True when Text is base64 of a payload sent as bytes; false when it is the payload as text.</summary>
@@ -130,7 +130,7 @@ public record AdminLock
     public bool TextTruncated { get; init; }
     public bool IsBlobReference { get; init; }
     public long? BlobSize { get; init; }
-    /// <summary>The payload's media type, application/json by default. See proposals/open/typed-items.md.</summary>
+    /// <summary>The payload's media type, application/json by default. See proposals/done/typed-items.md.</summary>
     public string ContentType { get; init; } = "application/json";
 
     /// <summary>True when Text is base64 of a payload sent as bytes; false when it is the payload as text.</summary>

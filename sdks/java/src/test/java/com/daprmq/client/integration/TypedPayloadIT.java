@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Typed items (proposals/open/typed-items.md): text and bytes payloads with a content type, each
+ * Typed items (proposals/done/typed-items.md): text and bytes payloads with a content type, each
  * delivered back in the form it was sent. Mirrors the .NET SDK's TypedPayloadTests.
  */
 class TypedPayloadIT {

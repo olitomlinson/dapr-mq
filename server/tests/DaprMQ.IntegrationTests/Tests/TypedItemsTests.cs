@@ -8,7 +8,7 @@ using DaprMQ.IntegrationTests.Fixtures;
 namespace DaprMQ.IntegrationTests.Tests;
 
 /// <summary>
-/// Typed items (proposals/open/typed-items.md): a payload is sent as text in `payload` or as base64 in
+/// Typed items (proposals/done/typed-items.md): a payload is sent as text in `payload` or as base64 in
 /// `payloadBase64`, with a `contentType`, and is delivered in the form it was sent through every move.
 /// Sent as raw JSON so the HTTP contract is what is tested.
 /// </summary>

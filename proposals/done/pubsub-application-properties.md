@@ -21,7 +21,7 @@ Two phases were split out into their own proposals:
 The Dapr runtime is out of our remit and does not change. Every gap the runtime leaves is noted as a limit,
 not worked around.
 
-The other pub/sub proposal is [pubsub-component-large-payloads.md](../open/pubsub-component-large-payloads.md).
+The other pub/sub proposal is [pubsub-component-large-payloads.md](../done/pubsub-component-large-payloads.md).
 
 ## Context
 

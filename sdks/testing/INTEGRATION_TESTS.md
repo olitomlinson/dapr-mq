@@ -87,7 +87,7 @@ Legend: ✅ implemented and passing · ⬜ not yet · 🚫 permanently out of sc
 | AP-01 | An item enqueued with application properties (one non-ASCII value) delivers them on `DequeueLocked` and `Consume`; an item without any delivers an empty map | ✅ | ✅ | ✅ | ✅ | ✅ |
 | AP-02 | Properties round-trip through `EnqueueStream` and `DequeueStream` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | AP-03 | An invalid key (e.g. containing a space) surfaces a `Validation` error | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Typed items** ([typed-items.md](../../proposals/open/typed-items.md)) | | | | | | |
+| **Typed items** ([typed-items.md](../../proposals/done/typed-items.md)) | | | | | | |
 | T-01 | A JSON item, a `text/plain` text item and an `image/png` bytes item round-trip through `DequeueLocked`, each in the form it was sent with its content type | ✅ | ✅ | ✅ | ✅ | ✅ |
 | T-02 | A bytes item arrives as bytes over `Consume`, and `OpenPayload` returns those bytes with the content type | ✅ | ✅ | ✅ | ✅ | ✅ |
 | T-03 | A small `EnqueueStream` body is stored inline and delivered by `DequeueLocked` as bytes, with no claim token | ✅ | ✅ | ✅ | ✅ | ✅ |
