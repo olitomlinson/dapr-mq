@@ -166,7 +166,8 @@ It can't be lower than `blobStore.inlineMaxBytes`.
 
 ### `blobStore.objectMaxBytes`
 
-This is the largest payload `enqueue-stream`, and `publish-stream` for a topic, accept. A larger one is refused with `413`. A
+This is the largest payload `enqueue-stream`, and `publish-stream` for a topic, accept, whether the body is sent
+with a `Content-Length` or chunked. A larger one is refused with `413`. A
 topic stores a streamed payload once, however many subscribers it has.
 
 **Raise it when** you need to stream payloads over 1 GiB. Check your Binary Store's own limit first, because the lower one applies.

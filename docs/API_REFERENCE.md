@@ -152,6 +152,15 @@ text; anything larger goes to the Binary Store. The server never buffers more th
 with a `Content-Length` over it, the body is piped straight to the store. The response is the same as `enqueue`. To stream one payload
 to a topic, use [`publish-stream`](#publish-stream).
 
+The body can have a `Content-Length` or be sent chunked (`Transfer-Encoding: chunked`). Either way the
+cap is `DAPRMQ_OBJECT_MAX_BYTES` of payload: chunk framing doesn't count towards it.
+
+Through [Dapr service invocation](https://docs.dapr.io/developing-applications/building-blocks/service-invocation/),
+send the body chunked. The caller's sidecar holds a body that has a `Content-Length` in memory, so that
+its retries can resend it, and it doesn't retry a chunked one. Either way the caller's sidecar refuses a
+body over its own `dapr.io/max-body-size` (default `4Mi`) with `500 ERR_DIRECT_INVOKE`, so raise it to
+the largest payload you send.
+
 ```bash
 curl -X POST http://localhost:8080/queue/my-queue/enqueue-stream \
   -H "Content-Type: video/mp4" -H "daprmq-priority: 1" --data-binary @clip.mp4
@@ -159,8 +168,8 @@ curl -X POST http://localhost:8080/queue/my-queue/enqueue-stream \
 
 | Status | Meaning |
 |---|---|
-| `400 Bad Request` | A bad header, such as a `Content-Type` over 255 characters |
-| `413 Payload Too Large` | The body is over `DAPRMQ_OBJECT_MAX_BYTES`. A declared `Content-Length` over it is refused before any of the body is read, so send `Expect: 100-continue` to avoid uploading it |
+| `400 Bad Request` | A bad header, such as a `Content-Type` over 255 characters, or a malformed body, such as a broken chunked encoding |
+| `413 Payload Too Large` | The body is over `DAPRMQ_OBJECT_MAX_BYTES`. A declared `Content-Length` over it is refused before any of the body is read, so send `Expect: 100-continue` to avoid uploading it. A chunked body is refused once it passes the cap, and nothing of it is kept |
 | `507 Insufficient Storage` | The Binary Store is full |
 
 ```
@@ -708,7 +717,7 @@ POST /topic/{topicId}/publish-stream
 Publishes one item whose payload is the raw request body, of any content type, up to
 `DAPRMQ_OBJECT_MAX_BYTES` (default 1 GiB): [`enqueue-stream`](#stream-a-payload-in-or-out) for a
 topic. It takes the same headers except `daprmq-session-id` (topics have no sessions; sending it is `400`),
-and the same `413` and `507` rules. A body small enough to stay inline is stored inline as bytes and copied
+and the same `400`, `413` and `507` rules. A body small enough to stay inline is stored inline as bytes and copied
 to each subscriber, as a normal publish is; a larger one is stored once and shared by every subscriber's copy. The response is
 Publish's: `202` with `publishId` and `sequence`, or with `scheduleIds` for a future `daprmq-deliver-at`.
 Subscribers read it like any large item: `dequeue-stream` returns the bytes, buffered calls inline them
