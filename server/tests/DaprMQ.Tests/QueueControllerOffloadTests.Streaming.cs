@@ -71,12 +71,17 @@ public partial class QueueControllerOffloadTests
     [InlineData("too-large", 413)]
     [InlineData("full", 507)]
     [InlineData("other", 503)]
+    [InlineData("body-too-large", 413)]
+    [InlineData("bad-body", 400)]
     public async Task EnqueueStream_StoringFails_MapsTheFailure(string failure, int status)
     {
         Exception ex = failure switch
         {
             "too-large" => new ObjectTooLargeException("q/a"),
             "full" => new ObjectStoreFullException("q/a"),
+            // Kestrel's own refusal of the request body is the client's fault, not DaprMQ being unavailable.
+            "body-too-large" => new Microsoft.AspNetCore.Http.BadHttpRequestException("Request body too large.", 413),
+            "bad-body" => new Microsoft.AspNetCore.Http.BadHttpRequestException("Unexpected end of request content.", 400),
             _ => new InvalidOperationException("reaper down")
         };
         _payloads.Setup(p => p.StoreStreamAsync("q", It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<long?>(), It.IsAny<double?>(), It.IsAny<CancellationToken>()))
@@ -160,5 +165,27 @@ public partial class QueueControllerOffloadTests
         var result = await StreamingController([], "application/octet-stream").DequeueStream("q");
 
         Assert.Equal(204, StatusOf(result));
+    }
+
+    /// <summary>
+    /// Kestrel counts a chunked body's framing against MaxRequestBodySize, so its limit is lifted here:
+    /// the payload cap is applied to the payload bytes as they are read.
+    /// </summary>
+    [Fact]
+    public async Task EnqueueStream_LiftsKestrelsBodyLimit()
+    {
+        var controller = StreamingController([1], "application/octet-stream");
+        var limit = new BodySizeLimit { MaxRequestBodySize = 30_000_000 };
+        controller.HttpContext.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>(limit);
+
+        await controller.EnqueueStream("q");
+
+        Assert.Null(limit.MaxRequestBodySize);
+    }
+
+    private sealed class BodySizeLimit : Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature
+    {
+        public bool IsReadOnly => false;
+        public long? MaxRequestBodySize { get; set; }
     }
 }

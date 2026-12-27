@@ -156,6 +156,40 @@ public class HttpStreamingTests(DaprTestFixture fixture)
         Assert.Equal(0, await BlobCountAsync(queueId));
     }
 
+    /// <summary>
+    /// A chunked body has no Content-Length, so the cap is checked as it is read. It must be the same cap:
+    /// chunk framing doesn't count, and one byte over is 413, not a retryable 503.
+    /// </summary>
+    [Fact]
+    public async Task EnqueueStream_Chunked_ExactlyAtTheCap_IsStored()
+    {
+        var queueId = NewQueueId("chunked-at-cap");
+
+        var enqueue = await EnqueueStreamAsync(queueId, Chunked(OneGiB));
+
+        Assert.Equal(HttpStatusCode.OK, enqueue.StatusCode);
+        Assert.Equal(1, await BlobCountAsync(queueId));
+    }
+
+    [Fact]
+    public async Task EnqueueStream_Chunked_OverTheCap_Is413_AndNothingIsKept()
+    {
+        var queueId = NewQueueId("chunked-too-big");
+
+        var enqueue = await EnqueueStreamAsync(queueId, Chunked(OneGiB + 1));
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, enqueue.StatusCode);
+        Assert.Equal(0, await BlobCountAsync(queueId));
+    }
+
+    /// <summary>A body of <paramref name="length"/> bytes sent with Transfer-Encoding: chunked.</summary>
+    internal static StreamContent Chunked(long length, string contentType = "application/octet-stream")
+    {
+        var content = new StreamContent(new PatternStream(length));
+        content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+        return content;
+    }
+
     /// <summary>A read-only stream of a repeating byte pattern, generated as it is read.</summary>
     internal sealed class PatternStream(long length) : Stream
     {

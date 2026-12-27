@@ -38,9 +38,11 @@ public partial class QueueController
             {
                 return PayloadTooLarge();
             }
+            // Kestrel counts a chunked body's framing against its limit, so a chunked payload just under the
+            // cap would be refused. The cap is applied to the payload itself as it is read (CappedStream).
             if (HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
             {
-                limit.MaxRequestBodySize = _payloads.ObjectMaxBytes;
+                limit.MaxRequestBodySize = null;
             }
 
             if (priority < 0)
@@ -77,7 +79,8 @@ public partial class QueueController
             {
                 stored = await _payloads.StoreStreamAsync(queueId, Request.Body, Request.ContentType, Request.ContentLength, item.ExpiryAt, cancellationToken);
             }
-            catch (Exception ex) when (ex is not ObjectTooLargeException and not ObjectStoreFullException)
+            // A body Kestrel refuses is the client's fault, not DaprMQ unavailable: it keeps its own status.
+            catch (Exception ex) when (ex is not ObjectTooLargeException and not ObjectStoreFullException and not BadHttpRequestException)
             {
                 throw new ActorCallException(DeliveryOutcome.NotDelivered, ex);
             }
@@ -104,9 +107,13 @@ public partial class QueueController
             _logger.LogWarning(ex, "A streamed payload for queue {QueueId} is too large", queueId);
             return PayloadTooLarge();
         }
-        catch (Microsoft.AspNetCore.Http.BadHttpRequestException ex) when (ex.StatusCode == 413)
+        catch (BadHttpRequestException ex) when (ex.StatusCode == 413)
         {
             return PayloadTooLarge();
+        }
+        catch (BadHttpRequestException ex)
+        {
+            return StatusCode(ex.StatusCode, new ApiErrorResponse(ex.Message));
         }
         catch (ObjectStoreFullException ex)
         {

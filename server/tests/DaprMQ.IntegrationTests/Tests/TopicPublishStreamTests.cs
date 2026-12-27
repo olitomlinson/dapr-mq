@@ -171,6 +171,28 @@ public class TopicPublishStreamTests(DaprTestFixture fixture)
     }
 
     [Fact]
+    public async Task PublishStream_Chunked_ExactlyAtTheCap_IsStored()
+    {
+        var topicId = NewTopicId("chunked-at-cap");
+
+        var response = await PublishStreamAsync(topicId, HttpStreamingTests.Chunked(OneGiB, "application/pdf"));
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal(1, await BlobCountAsync($"topic_{topicId}"));
+    }
+
+    [Fact]
+    public async Task PublishStream_Chunked_OverTheCap_Is413_AndNothingIsKept()
+    {
+        var topicId = NewTopicId("chunked-too-big");
+
+        var response = await PublishStreamAsync(topicId, HttpStreamingTests.Chunked(OneGiB + 1, "application/pdf"));
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal(0, await BlobCountAsync($"topic_{topicId}"));
+    }
+
+    [Fact]
     public async Task PublishStream_WithASessionId_Is400()
     {
         var response = await PublishStreamAsync(NewTopicId("session"), Pdf(16), headers: ("daprmq-session-id", "s1"));
