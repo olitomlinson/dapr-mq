@@ -33,6 +33,17 @@ var client = new DaprMQClient(new DaprMQClientOptions
 var client = new DaprMQClient(httpClient, grpcChannel);
 ```
 
+If you build the channel yourself, give it the handler and message size the client uses for its own. The handler sends keepalive pings, so a consumer notices a connection that died silently within about 20 seconds:
+
+```csharp
+var grpcChannel = GrpcChannel.ForAddress("http://localhost:8003", new GrpcChannelOptions
+{
+    MaxReceiveMessageSize = DaprMQClient.MaxReceiveMessageBytes,
+    HttpHandler = DaprMQClient.CreateGrpcHandler(),
+    DisposeHttpClient = true
+});
+```
+
 `IDaprMQClient` is REST-backed for every operation except `ConsumeSessionAsync`, which is the one method built on the `ConsumeSession` gRPC streaming RPC - everything else (`Enqueue`, `EnqueueStream`, `DequeueLocked`, `DequeueStream`, `OpenObject`, `Acknowledge`, `AcknowledgeBatch`, `ExtendLock`, `Nack`, `DeadLetter`, `AcceptSession`, `RenewSessionLease`, `ReleaseSession`) is a plain HTTP call under the hood.
 
 Errors map to typed exceptions under `DaprMQ.Client.Exceptions` (`LockNotFoundException`, `LockExpiredException`, `SessionNotFoundException`, `SessionLockedException`, `SessionLeaseExpiredException`, `InvalidLeaseIdException`, `SessionActorUnavailableException`, `NoSessionsAvailableException`, `SessionLostException`, `ValidationException`, `ActorNotFoundException`, `PayloadTooLargeException`, `ObjectStoreFullException`, `ObjectClaimExpiredException`, `ObjectNotFoundException`, `DaprMQUnavailableException`, `DeliveryUnknownException`), all deriving from `DaprMQException`. A `204 No Content` (queue empty / no session available) is not an error - `DequeueLockedAsync`/`AcceptSessionAsync` return `null` instead of throwing.
@@ -190,7 +201,9 @@ await foreach (var delivery in client.ConsumeAsync("my-queue", options, ct))
 
 A rejected settle doesn't end the stream: it goes to `OnSettleFailed`. Nor does losing an unsettled item's lock: `OnLockLost` gets the lock id and the [reason](../../../docs/API_REFERENCE.md#consume-grpc-stream), and settling that delivery will fail. Leaving the loop, or cancelling `ct`, half-closes the stream: the server applies the settles already sent and returns every unsettled item straight away. Settling afterwards throws `StreamClosedException`.
 
-`QueueConsumer` is the recommended way to run a long-lived consumer. It runs your handler over the stream and reopens it with backoff if it breaks:
+If the connection breaks, the server returns the unsettled items too, unless you set `KeepLocksOnBreak`. You can then pass the deliveries you still hold as `HeldLocks` on the next call: it yields them again first, and you settle those new copies. `QueueConsumer` does all this for you.
+
+`QueueConsumer` is the recommended way to run a long-lived consumer. It runs your handler over the stream, and keeps its messages if the connection breaks (see **Dropped connections**):
 
 ```csharp
 await using var consumer = new QueueConsumer(client, "my-queue", new QueueConsumerOptions { MaxConcurrentHandlers = 10 },
@@ -216,7 +229,7 @@ Stopping - `StopAsync()` - stops handing out messages, lets running handlers fin
 | `StrictOrder` | `false` | Queue order even after a nack: a window of 1, one handler, no competing consumers |
 | `OnHandlerError` | `Nack` | Or `DeadLetter` |
 | `MaxRetriableErrorsPerSec` | 10 | Paces nacks after handler errors; 0 for unpaced |
-| `MinBackoffSeconds` / `MaxBackoffSeconds` | 1 / 60 | Seconds before reopening a broken stream; doubles per break, resets after a delivery |
+| `MinBackoffSeconds` / `MaxBackoffSeconds` | 1 / 60 | Seconds between failed attempts to connect, doubling each time; at most 5 while the consumer holds messages. A working stream that breaks is reopened within half a second |
 | `DrainTimeout` | 30 s | |
 
 The defaults follow Azure Service Bus's processor: one handler (`MaxConcurrentCalls = 1`), no prefetch beyond what handlers hold (`PrefetchCount = 0`) and a 60-second lock. Locks are renewed the same way too, from the point a handler starts a message. A prefetched message that is still waiting for a handler isn't renewed: if no handler reaches it within `LockTtl`, its lock runs out and it goes back to the queue, counting as a delivery, and the consumer drops its copy without starting a handler.
@@ -225,8 +238,15 @@ The defaults follow Azure Service Bus's processor: one handler (`MaxConcurrentCa
 
 - Service Bus differs here: it leaves the handler's token alone and raises `MessageLockLostAsync`.
 - Pass `CancellationToken.None` to cleanup that must still run.
-- Cancellation can arrive after the message has been redelivered, or not at all if the stream breaks, so handlers still need to be idempotent.
+- Cancellation can arrive after the message has been redelivered, so handlers still need to be idempotent.
 - A handler that ignores `ct` keeps its handler slot until it returns.
+
+**Dropped connections.** Handlers carry on when the connection breaks, including when a gateway restarts. The consumer reconnects, reclaims the locks of everything it holds, and settles on the new stream. That isn't counted as a delivery.
+
+- An ack made while disconnected is sent once the consumer reconnects. One sent just before the break is sent again, in case it was lost.
+- If the consumer can't reconnect within `LockTtl`, the locks have expired. Handlers are then cancelled, with `ctx.LockLostReason` set to `STREAM_LOST`.
+- If the consumer process crashes, its messages wait for their locks to expire, up to `LockTtl`, before anyone else gets them. So does a message that was on its way to the consumer when the connection broke. With `StrictOrder`, nothing else is delivered meanwhile. A lower `LockTtl` shortens the wait, but leaves less time to reconnect.
+- `StopAsync` while disconnected still reconnects to settle what handlers finish, for up to `DrainTimeout`.
 
 To prefetch, set `MaxActiveMessages` above `MaxConcurrentHandlers`, but keep it below what the consumer can handle within `LockTtl`. Service Bus suggests at most about `LockTtl ÷ 3 × messages handled per second`.
 

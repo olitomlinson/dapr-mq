@@ -1,6 +1,6 @@
 # Surviving disconnects and rollouts
 
-**Status:** proposed (2026-12-30). Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
+**Status:** in progress (2026-12-30): phase 1 is built. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
 
 ## Context
 
@@ -39,7 +39,7 @@ still holds, whether their handlers are running or waiting:
 message ConsumeStart {
   // ...
   // Locks this consumer still holds from a stream that ended. Checked and renewed before anything is delivered.
-  repeated ConsumeHeldLock held_locks = 7;
+  repeated ConsumeHeldLock held_locks = 8;
 }
 
 message ConsumeHeldLock {
@@ -120,6 +120,10 @@ queue without competing consumers, everyone waits.
 
 If the consumer's connection dies silently, the gateway needs up to 20 seconds to notice, so the wait is up to about 80
 seconds at the defaults.
+
+A message on its way to a consumer when the connection breaks waits the same way, even if the consumer is healthy: the
+consumer can't reclaim a lock it never heard of. After a silent break that covers whatever the gateway sends before it
+notices.
 
 A consumer that shuts down properly is not affected, which is why sections 3 and 4 belong with section 2. Crashes should
 be rare, and rollouts are not. Azure Service Bus has the same cost ([below](#how-service-bus-does-it)). A user who needs

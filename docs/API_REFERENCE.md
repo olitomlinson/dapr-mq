@@ -595,7 +595,7 @@ A managed consume loop for a plain queue, gRPC only: `rpc Consume(stream Consume
 2. The server renews each one before it dequeues anything. It then counts against `prefetch_count` and is settled on the new stream, as if delivered there. Its `delivery_count` doesn't change.
 3. A lock the queue no longer holds gets a `LockLost` frame.
 
-The cost is a slower recovery from a crash, which the server can't tell from a dropped connection: the items wait for their locks to expire. An item the server had dequeued but not yet written to the stream goes back at once either way.
+The cost is a slower recovery from a crash, which the server can't tell from a dropped connection: the items wait for their locks to expire. So does an item written to the stream that never reached the client. An item the server had dequeued but not yet written goes back at once either way. The .NET SDK's `QueueConsumer` reclaims its locks; the other SDKs don't yet.
 
 A client that vanishes without closing its connection is noticed by an unanswered ping, within about 20 seconds by default (`gateway.keepAlive` in the [Helm chart](../helm/README.md)). A proxy that answers pings itself hides this.
 

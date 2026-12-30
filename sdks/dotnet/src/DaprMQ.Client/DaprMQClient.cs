@@ -77,6 +77,19 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
     public const int MaxReceiveMessageBytes = 16 * 1024 * 1024;
 
     /// <summary>
+    /// The handler behind the client's own gRPC channel. It pings the server every 10 seconds while a call
+    /// is open and drops a connection that doesn't answer within 10 more, so a consumer notices a
+    /// connection that died silently and reconnects. A caller passing its own GrpcChannel should use this too.
+    /// </summary>
+    public static SocketsHttpHandler CreateGrpcHandler() => new()
+    {
+        EnableMultipleHttp2Connections = true, // as GrpcChannel's own default handler
+        KeepAlivePingDelay = TimeSpan.FromSeconds(10),
+        KeepAlivePingTimeout = TimeSpan.FromSeconds(10),
+        KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests
+    };
+
+    /// <summary>
     /// The response header limit of the HttpClient the options constructor builds, in KiB. dequeue-stream returns
     /// application properties as percent-encoded headers: up to about 200 KiB at the server's limits, past
     /// HttpClient's 64 KiB default. A caller passing its own HttpClient should raise it the same way.
@@ -99,7 +112,12 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
     /// </summary>
     public DaprMQClient(DaprMQClientOptions options)
         : this(new HttpClient(new HttpClientHandler { MaxResponseHeadersLength = MaxResponseHeadersKiB }) { BaseAddress = options.HttpBaseAddress },
-            GrpcChannel.ForAddress(options.GrpcAddress, new GrpcChannelOptions { MaxReceiveMessageSize = MaxReceiveMessageBytes }),
+            GrpcChannel.ForAddress(options.GrpcAddress, new GrpcChannelOptions
+            {
+                MaxReceiveMessageSize = MaxReceiveMessageBytes,
+                HttpHandler = CreateGrpcHandler(),
+                DisposeHttpClient = true
+            }),
             options.Retry)
     {
         _ownsHttpClient = true;
@@ -732,6 +750,28 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
             }
         }
 
+        static Task Unbound(CancellationToken _) => throw new InvalidOperationException("Not bound to a stream.");
+
+        QueueDelivery OnThisStream(QueueDelivery delivery) => delivery with
+        {
+            StartedAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
+            {
+                Started = new global::DaprMQ.ApiServer.Grpc.ConsumeStarted { LockIds = { delivery.LockId } }
+            }),
+            AckAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
+            {
+                Ack = new global::DaprMQ.ApiServer.Grpc.ConsumeAck { LockId = delivery.LockId }
+            }),
+            NackAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
+            {
+                Nack = new global::DaprMQ.ApiServer.Grpc.ConsumeNack { LockId = delivery.LockId }
+            }),
+            DeadLetterAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
+            {
+                DeadLetter = new global::DaprMQ.ApiServer.Grpc.ConsumeDeadLetter { LockId = delivery.LockId }
+            })
+        };
+
         using var stopping = ct.Register(() => _ = HalfCloseAsync());
         try
         {
@@ -746,9 +786,16 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                     LockRenewal = options.RenewOnlyStarted
                         ? global::DaprMQ.ApiServer.Grpc.ConsumeLockRenewal.RenewStarted
                         : global::DaprMQ.ApiServer.Grpc.ConsumeLockRenewal.RenewDelivered,
-                    MaxRenewalSeconds = options.MaxAutoLockRenewalDuration > TimeSpan.Zero ? (int)Math.Ceiling(options.MaxAutoLockRenewalDuration.TotalSeconds) : 0
+                    MaxRenewalSeconds = options.MaxAutoLockRenewalDuration > TimeSpan.Zero ? (int)Math.Ceiling(options.MaxAutoLockRenewalDuration.TotalSeconds) : 0,
+                    KeepLocksOnBreak = options.KeepLocksOnBreak,
+                    HeldLocks = { options.HeldLocks.Select(ToWire) }
                 }
             });
+
+            foreach (var held in options.HeldLocks)
+            {
+                yield return OnThisStream(held.Delivery);
+            }
 
             while (await call.ResponseStream.MoveNext(drainCts.Token))
             {
@@ -766,7 +813,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                             delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.ConsumeDelivered.BodyOneofCase.Payload ? delivered.Payload : null,
                             delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.ConsumeDelivered.BodyOneofCase.PayloadRaw ? delivered.PayloadRaw.ToByteArray() : null,
                             NullIfEmpty(delivered.ContentType));
-                        yield return new QueueDelivery
+                        yield return OnThisStream(new QueueDelivery
                         {
                             LockId = delivered.LockId,
                             Text = payload.Text,
@@ -783,23 +830,10 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                             ExpiryTtlSeconds = delivered.HasExpiryTtlSeconds ? delivered.ExpiryTtlSeconds : null,
                             OriginalExpiryTtlSeconds = delivered.HasOriginalExpiryTtlSeconds ? delivered.OriginalExpiryTtlSeconds : null,
                             ApplicationProperties = ApplicationPropertyMaps.From(delivered.ApplicationProperties),
-                            StartedAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
-                            {
-                                Started = new global::DaprMQ.ApiServer.Grpc.ConsumeStarted { LockIds = { delivered.LockId } }
-                            }),
-                            AckAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
-                            {
-                                Ack = new global::DaprMQ.ApiServer.Grpc.ConsumeAck { LockId = delivered.LockId }
-                            }),
-                            NackAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
-                            {
-                                Nack = new global::DaprMQ.ApiServer.Grpc.ConsumeNack { LockId = delivered.LockId }
-                            }),
-                            DeadLetterAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
-                            {
-                                DeadLetter = new global::DaprMQ.ApiServer.Grpc.ConsumeDeadLetter { LockId = delivered.LockId }
-                            })
-                        };
+                            AckAsync = Unbound,
+                            NackAsync = Unbound,
+                            DeadLetterAsync = Unbound
+                        });
                         break;
 
                     case global::DaprMQ.ApiServer.Grpc.ConsumeResponse.PayloadOneofCase.SettleFailed:
@@ -832,6 +866,16 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                 // drain timed out, or the stream had already failed
             }
         }
+    }
+
+    private static global::DaprMQ.ApiServer.Grpc.ConsumeHeldLock ToWire(HeldLock held)
+    {
+        var wire = new global::DaprMQ.ApiServer.Grpc.ConsumeHeldLock { LockId = held.Delivery.LockId };
+        if (held.StartedAgo is { } ago)
+        {
+            wire.StartedSecondsAgo = (int)ago.TotalSeconds;
+        }
+        return wire;
     }
 
     /// <summary>

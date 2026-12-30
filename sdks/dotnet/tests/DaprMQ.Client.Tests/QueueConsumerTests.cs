@@ -24,7 +24,7 @@ public class QueueConsumerTests
         public readonly ConcurrentQueue<string> Started = new();
         public readonly TaskCompletionSource Closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public void Deliver(string lockId, int deliveryCount = 1, double? expiryAt = null, int? expiryTtlSeconds = null, int? originalExpiryTtlSeconds = null) => _deliveries.Writer.TryWrite(new QueueDelivery
+        public void Deliver(string lockId, int deliveryCount = 1, double? expiryAt = null, int? expiryTtlSeconds = null, int? originalExpiryTtlSeconds = null) => _deliveries.Writer.TryWrite(OnThisStream(new QueueDelivery
         {
             LockId = lockId,
             Text = "{\"n\":1}",
@@ -34,15 +34,22 @@ public class QueueConsumerTests
             ExpiryAt = expiryAt,
             ExpiryTtlSeconds = expiryTtlSeconds,
             OriginalExpiryTtlSeconds = originalExpiryTtlSeconds,
+            AckAsync = null!,
+            NackAsync = null!,
+            DeadLetterAsync = null!
+        }));
+
+        private QueueDelivery OnThisStream(QueueDelivery delivery) => delivery with
+        {
             StartedAsync = _ =>
             {
-                Started.Enqueue(lockId);
+                Started.Enqueue(delivery.LockId);
                 return Task.CompletedTask;
             },
-            AckAsync = _ => Settle("ack", lockId),
-            NackAsync = _ => Settle("nack", lockId),
-            DeadLetterAsync = _ => Settle("deadletter", lockId)
-        });
+            AckAsync = _ => Settle("ack", delivery.LockId),
+            NackAsync = _ => Settle("nack", delivery.LockId),
+            DeadLetterAsync = _ => Settle("deadletter", delivery.LockId)
+        };
 
         /// <summary>Deliveries the consumer hasn't read off the stream yet.</summary>
         public int Unread => _deliveries.Reader.Count;
@@ -60,10 +67,15 @@ public class QueueConsumerTests
             return Task.CompletedTask;
         }
 
-        public async IAsyncEnumerable<QueueDelivery> Read([EnumeratorCancellation] CancellationToken ct = default)
+        public async IAsyncEnumerable<QueueDelivery> Read(IReadOnlyList<HeldLock> held, [EnumeratorCancellation] CancellationToken ct = default)
         {
             try
             {
+                foreach (var (delivery, _) in held)
+                {
+                    yield return OnThisStream(delivery);
+                }
+
                 while (true)
                 {
                     QueueDelivery delivery;
@@ -103,7 +115,7 @@ public class QueueConsumerTests
                     opened.Add(options!);
                 }
                 var stream = streams[Math.Min(Interlocked.Increment(ref next) - 1, streams.Length - 1)];
-                return stream.Read(ct);
+                return stream.Read(options!.HeldLocks, ct);
             });
         return (client, opened);
     }
@@ -520,7 +532,199 @@ public class QueueConsumerTests
         await WaitUntilAsync(() => opened.Count == 5);
         await consumer.StopAsync();
 
-        Assert.Equal([1, 2, 1, 2], delays.Select(d => d.TotalSeconds));
+        // A stream that delivered is reopened at once, but for a short random delay.
+        var seconds = delays.Select(d => d.TotalSeconds).ToList();
+        Assert.Equal(4, seconds.Count);
+        Assert.Equal([1, 2], seconds[..2]);
+        Assert.InRange(seconds[2], 0, 0.5);
+        Assert.Equal(1, seconds[3]);
+    }
+
+    [Fact]
+    public async Task BrokenStream_ReopensUnderARunningHandler_ReclaimsItsLocks_AndAcksOnTheNewStream()
+    {
+        var (first, second) = (new FakeStream(), new FakeStream());
+        var (client, opened) = ClientOver(first, second);
+        var handled = new ConcurrentQueue<string>();
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumer = Consumer(client.Object, new QueueConsumerOptions { MaxActiveMessages = 2 }, async (ctx, ct) =>
+        {
+            handled.Enqueue(ctx.LockId);
+            await finish.Task.WaitAsync(ct);
+        });
+
+        await consumer.StartAsync();
+        first.Deliver("L1");
+        first.Deliver("L2"); // waits for the one handler
+        await WaitUntilAsync(() => handled.Count == 1 && first.Unread == 0);
+        await Task.Delay(50);
+        first.Break();
+        await WaitUntilAsync(() => opened.Count == 2);
+        finish.SetResult();
+        await WaitUntilAsync(() => second.Settled.Count == 2);
+        await consumer.StopAsync();
+
+        Assert.True(opened[0].KeepLocksOnBreak);
+        Assert.Equal(["L1", "L2"], opened[1].HeldLocks.Select(h => h.Delivery.LockId));
+        Assert.NotNull(opened[1].HeldLocks[0].StartedAgo);
+        Assert.Null(opened[1].HeldLocks[1].StartedAgo);
+        Assert.Equal(["L1", "L2"], handled); // neither ran twice
+        Assert.Equal([("ack", "L1"), ("ack", "L2")], second.Settled);
+        Assert.Empty(first.Settled);
+    }
+
+    [Fact]
+    public async Task AckMadeWhileDisconnected_WaitsForTheNewStream()
+    {
+        var (first, second) = (new FakeStream(), new FakeStream());
+        var (client, opened) = ClientOver(first, second);
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumer = new QueueConsumer(client.Object, "q", new QueueConsumerOptions(), async (_, _) =>
+        {
+            running.SetResult();
+            await finish.Task;
+        })
+        { DelayAsync = (_, _) => reconnect.Task };
+
+        await consumer.StartAsync();
+        first.Deliver("L1");
+        await running.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        first.Break();
+        await first.Closed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        finish.SetResult();
+        await Task.Delay(50);
+        reconnect.SetResult();
+        await WaitUntilAsync(() => second.Settled.Count == 1);
+        await consumer.StopAsync();
+
+        Assert.Equal(["L1"], opened[1].HeldLocks.Select(h => h.Delivery.LockId));
+        Assert.Equal([("ack", "L1")], second.Settled);
+    }
+
+    [Fact]
+    public async Task AckSentJustBeforeTheBreak_IsSentAgain()
+    {
+        var (first, second) = (new FakeStream(), new FakeStream());
+        var (client, opened) = ClientOver(first, second);
+        var handled = 0;
+        var consumer = Consumer(client.Object, new QueueConsumerOptions { MaxActiveMessages = 2 }, (_, _) =>
+        {
+            Interlocked.Increment(ref handled);
+            return Task.CompletedTask;
+        });
+
+        await consumer.StartAsync();
+        foreach (var lockId in new[] { "L1", "L2", "L3" })
+        {
+            first.Deliver(lockId);
+        }
+        await WaitUntilAsync(() => first.Settled.Count == 3);
+        await Task.Delay(50);
+        first.Break();
+        await WaitUntilAsync(() => second.Settled.Count == 2);
+        await consumer.StopAsync();
+
+        // Only a window's worth can be in doubt: L3 was delivered to a window of 2, so L1 had been settled.
+        Assert.Equal(["L2", "L3"], opened[1].HeldLocks.Select(h => h.Delivery.LockId));
+        Assert.Equal([("ack", "L2"), ("ack", "L3")], second.Settled);
+        Assert.Equal(3, handled);
+    }
+
+    [Fact]
+    public async Task NoReconnectWithinTheLockTtl_CancelsHandlersWithStreamLost_AndReturnsTheirMessages()
+    {
+        var (first, second) = (new FakeStream(), new FakeStream());
+        var (client, opened) = ClientOver(first, second);
+        var contexts = new ConcurrentQueue<QueueMessageContext>();
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumer = new QueueConsumer(client.Object, "q",
+            new QueueConsumerOptions { LockTtl = TimeSpan.FromMilliseconds(200), MaxActiveMessages = 2 }, async (ctx, ct) =>
+        {
+            contexts.Enqueue(ctx);
+            try
+            {
+                await Task.Delay(ctx.LockId == "L3" ? 0 : Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled.TrySetResult();
+                throw;
+            }
+        })
+        { DelayAsync = (_, _) => reconnect.Task };
+
+        await consumer.StartAsync();
+        first.Deliver("L1");
+        first.Deliver("L2");
+        await WaitUntilAsync(() => contexts.Count == 1 && first.Unread == 0);
+        await Task.Delay(50);
+        first.Break();
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        reconnect.SetResult();
+        second.Deliver("L3");
+        await WaitUntilAsync(() => second.Settled.Count == 1);
+        await consumer.StopAsync();
+
+        Assert.Equal(["L1", "L3"], contexts.Select(c => c.LockId));
+        Assert.Equal("STREAM_LOST", contexts.First().LockLostReason);
+        Assert.Empty(opened[1].HeldLocks);
+        Assert.Equal([("ack", "L3")], second.Settled);
+    }
+
+    [Fact]
+    public async Task Stop_WhileDisconnected_StillReconnectsToAckTheRunningHandler()
+    {
+        var (first, second) = (new FakeStream(), new FakeStream());
+        var (client, _) = ClientOver(first, second);
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumer = new QueueConsumer(client.Object, "q", new QueueConsumerOptions(), async (_, _) =>
+        {
+            running.SetResult();
+            await finish.Task;
+        })
+        { DelayAsync = (_, ct) => reconnect.Task.WaitAsync(ct) };
+
+        await consumer.StartAsync();
+        first.Deliver("L1");
+        await running.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        first.Break();
+        await first.Closed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var stopping = consumer.StopAsync();
+        finish.SetResult();
+        await Task.Delay(50);
+        reconnect.SetResult();
+        await stopping.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal([("ack", "L1")], second.Settled);
+    }
+
+    [Fact]
+    public async Task Stop_WhenItNeverReconnects_GivesUpAtTheDrainTimeout()
+    {
+        var stream = new FakeStream();
+        var (client, _) = ClientOver(stream);
+        var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumer = new QueueConsumer(client.Object, "q", new QueueConsumerOptions { DrainTimeout = TimeSpan.FromMilliseconds(100) }, async (_, _) =>
+        {
+            handled.SetResult();
+            await finish.Task;
+        })
+        { DelayAsync = (_, ct) => Task.Delay(Timeout.Infinite, ct) };
+
+        await consumer.StartAsync();
+        stream.Deliver("L1");
+        await handled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        stream.Break();
+        await stream.Closed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        finish.SetResult();
+
+        await consumer.StopAsync().WaitAsync(TimeSpan.FromSeconds(2));
     }
 
     private static void InterlockedMax(ref int target, int value)
