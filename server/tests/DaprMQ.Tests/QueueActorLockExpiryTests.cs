@@ -702,6 +702,90 @@ public class QueueActorLockExpiryTests
         Assert.Equal(0, ((ActorMetadata)state["metadata"]).LockCount);
     }
 
+    /// <summary>Locks count items on a plain queue, then refiles their index entries under a bucket that is already due.</summary>
+    private static async Task<List<string>> LockWithDueIndexAsync(QueueActor actor, Dictionary<string, object> state, int count)
+    {
+        await EnqueueAsync(actor, Enumerable.Range(0, count).Select(i => $"{{\"id\":{i}}}").ToArray());
+        var locked = await actor.DequeueLocked(new DequeueLockedRequest { Count = count, TtlSeconds = 30, AllowCompetingConsumers = true });
+        var lockIds = locked.Items.Select(i => i.LockId).ToList();
+
+        long due = BucketFor(Now() - 10);
+        state.Remove(BucketKey(locked.Items[0].LockExpiresAt));
+        state[ExpiryBucketKey(due)] = lockIds.ToList();
+        state["metadata"] = ((ActorMetadata)state["metadata"]) with { LockExpiryBuckets = [due] };
+        return lockIds;
+    }
+
+    [Theory]
+    [InlineData("Acknowledge")]
+    [InlineData("AcknowledgeBatch")]
+    [InlineData("Nack")]
+    [InlineData("DeadLetter")]
+    public async Task Sweep_DropsALockThisActorSettled_WithoutReadingIt(string operation)
+    {
+        // The SDK evicts a removed key on save, so looking a settled lock up again is a store read, and
+        // it leaves a "not found" entry in the actor's cache for as long as the actor stays active.
+        var (actor, state) = await CreateActorAsync();
+        var lockId = (await LockWithDueIndexAsync(actor, state, 1))[0];
+        bool settled = operation switch
+        {
+            "Acknowledge" => (await actor.Acknowledge(new AcknowledgeRequest { LockId = lockId })).Success,
+            "AcknowledgeBatch" => (await actor.AcknowledgeBatch(new AcknowledgeBatchRequest { LockIds = [lockId] })).Success,
+            "Nack" => (await actor.Nack(new NackRequest { LockId = lockId })).Success,
+            _ => (await actor.DeadLetter(new DeadLetterRequest { LockId = lockId })).Status == "SUCCESS"
+        };
+        Assert.True(settled);
+        StateManagerOf(actor).Invocations.Clear();
+
+        await actor.Dequeue(new DequeueRequest { Count = 0 });
+
+        StateManagerOf(actor).Verify(m => m.TryGetStateAsync<LockState>(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Empty(((ActorMetadata)state["metadata"]).LockExpiryBuckets);
+    }
+
+    [Fact]
+    public async Task Sweep_SettledLocksDoNotUseTheBudget()
+    {
+        // A dequeue can index 1,000 locks, five times the default budget. If settled ones used the
+        // budget, the index would outgrow the sweep and the expired lock behind them would wait.
+        var (actor, state) = await CreateActorAsync(
+            lockConfig: new LockConfig { MaxDeliveryCount = 10, SweepBatchSize = 1 });
+        var lockIds = await LockWithDueIndexAsync(actor, state, 6);
+        await actor.AcknowledgeBatch(new AcknowledgeBatchRequest { LockIds = [lockIds[0], lockIds[1], lockIds[2], lockIds[5]] });
+        foreach (var lockId in lockIds.GetRange(3, 2))
+        {
+            state[$"{lockId}-lock"] = ((LockState)state[$"{lockId}-lock"]) with { ExpiresAt = Now() - 1 };
+        }
+
+        await actor.Dequeue(new DequeueRequest { Count = 0 });
+
+        // The budget of one restored the first expired lock; the settled id behind the second went too.
+        var metadata = (ActorMetadata)state["metadata"];
+        Assert.Equal(1, metadata.LockCount);
+        Assert.Equal([lockIds[4]], (List<string>)state[ExpiryBucketKey(metadata.LockExpiryBuckets.Single())]);
+    }
+
+    [Fact]
+    public async Task Sweep_StillRestoresALock_WhoseSettleFailedToSave()
+    {
+        // Only a committed settle may be remembered: dropping the index entry of a lock that still
+        // exists would strand its item.
+        var (actor, state) = await CreateActorAsync();
+        var lockId = (await LockWithDueIndexAsync(actor, state, 1))[0];
+        var committed = new Dictionary<string, object>(state);
+        StateManagerOf(actor).Setup(m => m.SaveStateAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("state store timeout"));
+
+        Assert.False((await actor.AcknowledgeBatch(new AcknowledgeBatchRequest { LockIds = [lockId] })).Success);
+
+        StateManagerOf(actor).Setup(m => m.SaveStateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        state["metadata"] = committed["metadata"];
+        state[$"{lockId}-lock"] = ((LockState)committed[$"{lockId}-lock"]) with { ExpiresAt = Now() - 1 };
+        await actor.Dequeue(new DequeueRequest { Count = 0 });
+
+        Assert.Equal(0, ((ActorMetadata)state["metadata"]).LockCount);
+        Assert.Equal(1, ((ActorMetadata)state["metadata"]).Queues[1].Count);
+    }
+
     [Fact]
     public async Task Acknowledge_OnSessionActor_PrunesTheSessionIndex()
     {
