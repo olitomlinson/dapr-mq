@@ -108,9 +108,45 @@ redelivered at once. With this change they wait for their locks to expire, up to
 queue without competing consumers, everyone waits.
 
 A consumer that shuts down properly is not affected, which is why sections 3 and 4 belong with section 2. Crashes should
-be rare, and rollouts are not. Azure Service Bus makes the same choice for queues: a message's lock outlasts the
-connection, and its SDK can settle after reconnecting. A user who needs faster recovery can lower `LockTtl`, which also
+be rare, and rollouts are not. Azure Service Bus has the same cost ([below](#how-service-bus-does-it)). A user who needs faster recovery can lower `LockTtl`, which also
 leaves less time to reconnect.
+
+## How Service Bus does it
+
+Compared with `Azure.Messaging.ServiceBus` on `main` and Microsoft's documentation, checked 2026-12-30.
+
+| Situation | Service Bus today | DaprMQ today | DaprMQ as proposed |
+|---|---|---|---|
+| **Queue: connection drops under a handler** | The lock stands. The SDK reconnects, keeps renewing it and can still settle (see the note below) | The message is returned at once, and the handler's ack fails | The lock stands. The consumer reclaims it on a new stream |
+| **Queue: other handlers meanwhile** | Each handler slot receives for itself, so the others carry on | None start until every running handler has finished | The stream reopens at once |
+| **Session: connection drops** | The session is lost and can't be settled. The handler hears at the next renewal, or when the lock expires | The session is released at once. The handler isn't told | The consumer resumes the session on a new stream |
+| **Handing a session to another receiver** | In an unreleased version: a receiver can pass on a session by its lock token. The processor can't use it | No | Same idea: a resume token from `SessionAssigned` |
+| **Lock really lost** | An event, `MessageLockLostAsync`. The handler's token isn't cancelled | .NET cancels the handler's token | Unchanged |
+| **Consumer stops** | The handler's token is cancelled at once. Then it waits for handlers, with no time limit | Handlers get `DrainTimeout` to finish, and only then are cancelled | Unchanged for handlers. The server is told, and stops delivering |
+| **Messages waiting for a handler when a consumer stops** | Once the receiver closes, they stay locked until the lock expires, which counts as a delivery | Returned when the last handler finishes, which counts as a delivery | Returned at once, not counted |
+| **Consumer crashes** | Its messages wait for their locks to expire | Returned at once | They wait for their locks to expire |
+| **Service restarts or upgrades** | The client gets transient errors, and retries. We found no advance notice to clients | The stream breaks | `Draining` gives notice, and locks move before the gateway exits |
+| **Silent connections** | The SDK sets a 60-second AMQP idle timeout by default | No keepalive in any SDK | Keepalive pings (open question 2) |
+
+**The sources disagree about settling after a reconnect.** The
+[documentation](https://learn.microsoft.com/en-us/azure/service-bus-messaging/message-transfers-locks-settlement) and the
+SDK's [troubleshooting guide](https://github.com/Azure/azure-sdk-for-net/blob/main/sdk/servicebus/Azure.Messaging.ServiceBus/TROUBLESHOOTING.md)
+say that a message can't be settled once its link has dropped. The SDK's own live tests drop the connection and then
+settle: `CanCompleteAfterLinkReconnect` in `ReceiverLiveTests.cs`, and the same for abandon, defer and dead-letter.
+`MessageLockLostEventNotRaisedAfterConnectionDropped` in `ProcessorLiveTests.cs` also shows renewal continuing. The table
+follows the tests. We haven't run them, and the documentation doesn't promise this behaviour.
+
+**What we take from it**
+
+- **Queues: the same model.** The lock is separate from the connection, and a crash costs a wait for the lock to expire.
+  Service Bus settles and renews over a second, shared link. We reclaim locks on the new stream, because our stream also
+  carries the prefetch window and `LockLost`.
+- **Sessions: we go further.** Service Bus's session processor loses the session with the connection. Its unreleased
+  takeover by token suggests the approach is sound.
+- **Shutdown: we go further.** We found no equivalent of `Draining` or `Stopping`. Service Bus relies on locks expiring and
+  on retries.
+- **Stopping stays different on purpose.** Service Bus cancels handlers as soon as the processor stops. We let them finish
+  first, because the point is to lose no work in a rollout.
 
 ## Not doing
 
