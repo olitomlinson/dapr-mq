@@ -101,11 +101,25 @@ The same applies, with the lease in place of the locks. The lease is held by the
 connection, so another gateway can take it over. `SessionAssigned` gains a resume token, and `ConsumeSessionStart` sends
 it back with the held locks. If the lease has lapsed, the server answers `SessionLost`, as today.
 
+### 6. Noticing a dead connection
+
+A break has to be noticed before anyone can act on it, and neither side sends keepalive pings today. Both will:
+
+- **The gateway** pings each gRPC connection every 10 seconds, and closes it if no answer comes within 10 more. Its
+  streams then end as breaks, so it stops renewing their locks and stops dequeuing for them.
+- **The SDKs** do the same, so a consumer starts to reconnect within about 20 seconds.
+
+A proxy between the two may answer pings itself, and so hide a dead client from the gateway. The integration tests need
+to cover the proxies we document.
+
 ## The cost: crashes take longer to recover from
 
 The server can't tell a crashed consumer from a dropped connection. Today a crashed consumer's messages are
 redelivered at once. With this change they wait for their locks to expire, up to `LockTtl` (60 seconds by default). On a
 queue without competing consumers, everyone waits.
+
+If the consumer's connection dies silently, the gateway needs up to 20 seconds to notice, so the wait is up to about 80
+seconds at the defaults.
 
 A consumer that shuts down properly is not affected, which is why sections 3 and 4 belong with section 2. Crashes should
 be rare, and rollouts are not. Azure Service Bus has the same cost ([below](#how-service-bus-does-it)). A user who needs
@@ -126,7 +140,7 @@ Compared with `Azure.Messaging.ServiceBus` on `main` and Microsoft's documentati
 | **Messages waiting for a handler when a consumer stops** | Once the receiver closes, they stay locked until the lock expires, which counts as a delivery | Returned when the last handler finishes, which counts as a delivery | Returned at once, not counted |
 | **Consumer crashes** | Its messages wait for their locks to expire | Returned at once | They wait for their locks to expire |
 | **Service restarts or upgrades** | The client gets transient errors, and retries. We found no advance notice to clients | The stream breaks | `Draining` gives notice, and locks move before the gateway exits |
-| **Silent connections** | The SDK sets a 60-second AMQP idle timeout by default | No keepalive in any SDK | Keepalive pings (open question 2) |
+| **Silent connections** | The SDK sets a 60-second AMQP idle timeout by default | No keepalive on either side | Keepalive pings on both sides |
 
 **The sources disagree about settling after a reconnect.** The
 [documentation](https://learn.microsoft.com/en-us/azure/service-bus-messaging/message-transfers-locks-settlement) and the
@@ -148,12 +162,25 @@ follows the tests. We haven't run them, and the documentation doesn't promise th
 - **Stopping stays different on purpose.** Service Bus cancels handlers as soon as the processor stops. We let them finish
   first, because the point is to lose no work in a rollout.
 
+### Where Service Bus is ahead, and whether this closes the gap
+
+The first two come from who renews a lock. In Service Bus the client does, so renewal stops when the client does. In
+DaprMQ the gateway does, for as long as it believes the stream is open.
+
+| Gap | Closed? | How, or why not |
+|---|---|---|
+| **A client that dies silently** (a lost node, a cut network) keeps its locks. The gateway doesn't notice, so it goes on renewing them until the renewal limit: about 6 minutes by default, and with no limit until the connection itself times out. It also goes on dequeuing into the dead stream until the window is full | **Yes, phase 1** | The gateway pings each connection and ends its streams when no answer comes ([section 6](#6-noticing-a-dead-connection)) |
+| **A client that is frozen but still connected** keeps its locks until the renewal limit | **No** | Its connection still answers pings. `MaxAutoLockRenewalDuration` (5 minutes by default) already bounds it. Closing it fully means moving renewal into all five SDKs |
+| **Settling while the stream is down.** Service Bus settles over a separate link. Here an ack made while disconnected waits for the new stream | **No** | The new stream is opened at once, so the wait should be short. If it proves too long, the SDKs can fall back to the HTTP acknowledge, which already exists |
+
 ## Not doing
 
 - **Exactly-once.** A consumer that is away for longer than its locks last still overlaps with the next one. Handlers
   still need to be idempotent.
 - **Resuming after the consumer process restarts.** The handlers are gone, so there is nothing to resume.
 - **Worker rollouts.** Streams end at the gateway. Calls to an actor that is moving are already retried.
+- **Moving lock renewal into the SDKs.** It would also cover frozen clients, but every SDK would need its own renewal
+  loop.
 
 ## Alternatives considered
 
@@ -169,6 +196,8 @@ follows the tests. We haven't run them, and the documentation doesn't promise th
    - Break a connection under an unsettled item. It isn't redelivered; a new stream reclaims it and acks it.
    - Reclaiming doesn't raise `delivery_count`. A lock that has expired gets `LockLost`.
    - Half-closing still returns items at once.
+   - Cut a connection without closing it. The gateway stops renewing within the ping limits, and the item is redelivered
+     once its lock expires.
    - After `Stopping`, items not started are back in the queue at once with the same `delivery_count`.
    - Stop one of two gateways with a handler running. Its message is handled once, and acked through the other.
 2. **SDK unit tests.**
@@ -181,7 +210,7 @@ follows the tests. We haven't run them, and the documentation doesn't promise th
 
 ## Phases
 
-1. **Server and .NET, queues: reclaim** (sections 1 and 2). A consumer asks for it in `Start`. Without that, a break
+1. **Server and .NET, queues: reclaim** (sections 1, 2 and 6). A consumer asks for it in `Start`. Without that, a break
    returns its items as today, so the SDKs that can't reclaim yet don't wait out locks for nothing.
 2. **Server, Helm and .NET: graceful termination** (sections 3 and 4).
 3. **Go, TypeScript, Python and Java,** one PR each, with that SDK's lock-lost change. Then reclaiming becomes the only
@@ -194,9 +223,9 @@ follows the tests. We haven't run them, and the documentation doesn't promise th
    seconds for example.
    - *Decided (2026-12-30):* no. Waiting up to `LockTtl` after a crash is acceptable. A shorter wait would also cut the
      time a healthy consumer has to reconnect.
-2. **Should the SDKs send gRPC keepalive pings?** None does today, so a connection that goes silent can go unnoticed on
-   both sides, and the locks may expire before the client tries to reconnect.
-   - *Recommendation:* yes, in phase 1. Reclaiming only works if the break is noticed in time.
+2. **Are 10 seconds and 10 seconds the right ping settings?** Shorter ones notice a dead client sooner, but cost traffic on
+   idle connections and can drop a client that is only slow.
+   - *Recommendation:* start there, make both configurable on the gateway, and check them under load.
 3. **How many clients reconnect at once?** A gateway that stops moves all its streams together.
    - *Recommendation:* a short random delay before each reconnect, and measure it with the KEDA load test.
 4. **Does a new stream always reach another gateway?** An SDK that reuses its connection would come back to the gateway
