@@ -338,6 +338,79 @@ public class SessionQueueConsumerTests
         Assert.True(streamClosed, "StopAsync returned before the stream closed");
     }
 
+    [Theory]
+    [InlineData(SessionHandlerFailureAction.DeadLetterMessage)]
+    [InlineData(SessionHandlerFailureAction.NackMessage)]
+    public async Task SessionLost_DuringAHandler_CancelsIt_SaysWhy_AndClaimsAgain(SessionHandlerFailureAction onError)
+    {
+        var first = new RecordingDelivery("s1", "L1");
+        var prefetched = new RecordingDelivery("s1", "L2");
+        var next = new RecordingDelivery("s2", "L3");
+        var handling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lost = new TaskCompletionSource<SessionMessageContext>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handled = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
+        async IAsyncEnumerable<SessionDelivery> LosesItsSession()
+        {
+            yield return first.Delivery;
+            yield return prefetched.Delivery;
+            await handling.Task;
+            throw new SessionLostException("lease lost");
+        }
+
+        async IAsyncEnumerable<SessionDelivery> StaysOpen([EnumeratorCancellation] CancellationToken ct = default)
+        {
+            yield return next.Delivery;
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+
+        var claims = 0;
+        var mockClient = new Mock<IDaprMQClient>();
+        mockClient
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 2, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Returns((string _, string? _, int _, int _, CancellationToken ct, int _) =>
+                Interlocked.Increment(ref claims) == 1 ? LosesItsSession() : StaysOpen(ct));
+
+        var consumer = new SessionQueueConsumer(
+            mockClient.Object, "q",
+            new SessionQueueConsumerOptions { MaxConcurrentSessions = 1, PrefetchCount = 2, OnHandlerException = onError },
+            async (ctx, ct) =>
+            {
+                handled.Enqueue(ctx.LockId);
+                if (ctx.LockId != "L1")
+                {
+                    return;
+                }
+                Assert.Null(ctx.LockLostReason);
+                handling.SetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    lost.SetResult(ctx);
+                    throw;
+                }
+            });
+
+        await consumer.StartAsync();
+        try
+        {
+            var context = await lost.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => next.Acked, TimeSpan.FromSeconds(2));
+
+            Assert.Equal("SESSION_LOST", context.LockLostReason);
+            Assert.Equal(["L1", "L3"], handled); // the prefetched message went with its session
+            Assert.True(next.Acked);
+            Assert.False(first.Acked || first.Nacked || first.DeadLettered);
+        }
+        finally
+        {
+            await consumer.StopAsync(new CancellationToken(true));
+        }
+    }
+
     [Fact]
     public async Task StopAsync_PastTheDrainTimeout_CancelsTheHandler()
     {

@@ -206,6 +206,26 @@ public class DaprMQClientConsumeTests
     }
 
     [Fact]
+    public async Task ConsumeAsync_LockLostFrame_GoesToCallback_AndTheStreamCarriesOn()
+    {
+        var (client, _, responses) = CreateClientWithFakeStream();
+        responses.Add(new ConsumeResponse { LockLost = new ConsumeLockLost { LockId = "L0", Reason = "RENEWAL_LIMIT" } });
+        responses.Add(Delivered("L1"));
+        responses.Complete();
+
+        var lost = new List<(string LockId, string Reason)>();
+        var options = new ConsumeOptions { OnLockLost = (lockId, reason) => lost.Add((lockId, reason)) };
+        var seen = new List<string>();
+        await foreach (var delivery in client.ConsumeAsync("q", options))
+        {
+            seen.Add(delivery.LockId);
+        }
+
+        Assert.Equal([("L0", "RENEWAL_LIMIT")], lost);
+        Assert.Equal(["L1"], seen);
+    }
+
+    [Fact]
     public async Task ConsumeAsync_SettleFailedFrame_WithoutCallback_IsIgnored()
     {
         var (client, _, responses) = CreateClientWithFakeStream();

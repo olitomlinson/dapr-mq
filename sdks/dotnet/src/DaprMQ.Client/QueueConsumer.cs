@@ -29,8 +29,8 @@ public record QueueConsumerOptions
 
     /// <summary>
     /// How long the server keeps renewing a message's lock after its handler starts (default 5 minutes,
-    /// as Service Bus's MaxAutoLockRenewalDuration). A handler still running past it loses the lock and
-    /// its settle fails. <see cref="TimeSpan.Zero"/> renews for as long as the handler runs.
+    /// as Service Bus's MaxAutoLockRenewalDuration). A handler still running past it loses the lock:
+    /// its token is cancelled and <see cref="QueueMessageContext.LockLostReason"/> is set. <see cref="TimeSpan.Zero"/> renews for as long as the handler runs.
     /// </summary>
     public TimeSpan MaxAutoLockRenewalDuration { get; init; } = TimeSpan.FromMinutes(5);
 
@@ -80,6 +80,15 @@ public record QueueMessageContext(
     /// <summary>With ObjectClaimToken: whether the payload was sent as text rather than bytes, so the fetched bytes can be handed on in their form.</summary>
     public bool? PayloadIsText { get; init; }
     public string? ContentType { get; init; }
+
+    /// <summary>
+    /// Why the message's lock was lost, or null while it's held. Once it's set, the handler's token is
+    /// cancelled too: the message may already be with another consumer, and this delivery won't be settled.
+    /// RENEWAL_LIMIT means the handler ran past <see cref="QueueConsumerOptions.MaxAutoLockRenewalDuration"/>.
+    /// </summary>
+    public string? LockLostReason => LostReason?.Invoke();
+
+    internal Func<string?>? LostReason { get; init; }
 
     internal Func<CancellationToken, Task<PayloadStream>>? Opener { get; init; }
 
@@ -194,14 +203,57 @@ public sealed class QueueConsumer : IAsyncDisposable
             MaxAutoLockRenewalDuration = _options.MaxAutoLockRenewalDuration
         };
         var handlerLimit = strict ? 1 : _options.MaxConcurrentHandlers;
-        using var slots = handlerLimit > 0 ? new SemaphoreSlim(handlerLimit) : null;
         var backoffSeconds = _options.MinBackoffSeconds;
 
         while (!stopToken.IsCancellationRequested)
         {
             var delivered = false;
-            var running = new HashSet<Task>();
+            // The stream is always read, even with every handler busy, so a lost lock is seen at once:
+            // messages wait here for a handler, in order.
+            var waiting = new LinkedList<QueueDelivery>();
+            var running = new Dictionary<Message, Task>();
+            var streamEnded = false;
             var gate = new object();
+
+            // Starts waiting messages while there are handlers free. Call it holding the gate.
+            void StartWaiting()
+            {
+                while (waiting.First is { } next && !streamEnded && !stopToken.IsCancellationRequested
+                    && (handlerLimit <= 0 || running.Count < handlerLimit))
+                {
+                    waiting.RemoveFirst();
+                    var message = new Message(next.Value, new LockLossToken(_handlerCts.Token));
+                    running.Add(message, RunHandlerAsync(message));
+                }
+            }
+
+            async Task RunHandlerAsync(Message message)
+            {
+                await Task.Yield(); // run off the stream's reader, and after running holds this task
+                await HandleAsync(message);
+                lock (gate)
+                {
+                    running.Remove(message);
+                    StartWaiting();
+                }
+                await message.Lock.DisposeAsync();
+            }
+
+            // A waiting message is dropped; a running one has its handler cancelled.
+            void OnLockLost(string lockId, string reason)
+            {
+                lock (gate)
+                {
+                    if (waiting.FirstOrDefault(d => d.LockId == lockId) is { } dropped)
+                    {
+                        waiting.Remove(dropped);
+                    }
+                    else
+                    {
+                        running.Keys.FirstOrDefault(m => m.Delivery.LockId == lockId)?.Lock.Lose(reason);
+                    }
+                }
+            }
 
             // On stop the stream stays open until running handlers have settled on it, then closes:
             // closing it under a handler would lose that message's ack.
@@ -211,39 +263,21 @@ public sealed class QueueConsumer : IAsyncDisposable
                 Task[] inFlight;
                 lock (gate)
                 {
-                    inFlight = [.. running];
+                    inFlight = [.. running.Values];
                 }
                 _ = Task.WhenAll(inFlight).ContinueWith(_ => streamCts.Cancel(), TaskScheduler.Default);
             });
 
             try
             {
-                await foreach (var delivery in _client.ConsumeAsync(_queueId, streamOptions, streamCts.Token))
+                await foreach (var delivery in _client.ConsumeAsync(_queueId, streamOptions with { OnLockLost = OnLockLost }, streamCts.Token))
                 {
                     delivered = true;
-                    if (slots != null)
-                    {
-                        try
-                        {
-                            await slots.WaitAsync(stopToken);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            continue; // stopping: left unsettled, returned when the stream closes
-                        }
-                    }
-
                     lock (gate)
                     {
-                        if (stopToken.IsCancellationRequested)
-                        {
-                            slots?.Release();
-                            continue;
-                        }
-
-                        var task = HandleAsync(delivery, slots);
-                        running.Add(task);
-                        _ = task.ContinueWith(t => { lock (gate) { running.Remove(t); } }, TaskScheduler.Default);
+                        // Once stopping, messages are left unsettled and return when the stream closes.
+                        waiting.AddLast(delivery);
+                        StartWaiting();
                     }
                 }
             }
@@ -255,7 +289,8 @@ public sealed class QueueConsumer : IAsyncDisposable
             Task[] remaining;
             lock (gate)
             {
-                remaining = [.. running];
+                streamEnded = true; // the server has returned what was still waiting
+                remaining = [.. running.Values];
             }
             await Task.WhenAll(remaining);
 
@@ -282,15 +317,26 @@ public sealed class QueueConsumer : IAsyncDisposable
         }
     }
 
-    /// <summary>Runs the handler and settles the message. Never throws.</summary>
-    private async Task HandleAsync(QueueDelivery delivery, SemaphoreSlim? slots)
+    /// <summary>A delivery and its handler's cancellation.</summary>
+    private sealed record Message(QueueDelivery Delivery, LockLossToken Lock);
+
+    /// <summary>
+    /// Runs the handler and settles the message, unless its lock was lost: the message is then no longer
+    /// this consumer's to settle, and nacking it would only pace the others. Never throws.
+    /// </summary>
+    private async Task HandleAsync(Message message)
     {
-        await Task.Yield(); // run off the stream's reader
-        var ct = _handlerCts.Token;
+        var (delivery, heldLock) = message;
+        var ct = heldLock.Token;
         try
         {
             // Outside the handler's try: a stream that closed under the message isn't a handler error.
             await delivery.StartedAsync(ct);
+            if (heldLock.LostReason != null)
+            {
+                return;
+            }
+
             try
             {
                 await _handler(new QueueMessageContext(_queueId, delivery.LockId, delivery.Text, delivery.Bytes, delivery.Priority, delivery.DeliveryCount,
@@ -301,14 +347,15 @@ public sealed class QueueConsumer : IAsyncDisposable
                     PayloadSize = delivery.PayloadSize,
                     PayloadIsText = delivery.PayloadIsText,
                     ContentType = delivery.ContentType,
+                    LostReason = () => heldLock.LostReason,
                     Opener = delivery.OpenPayloadAsync
                 }, ct);
             }
             catch (Exception)
             {
-                if (_stopCts.IsCancellationRequested)
+                if (_stopCts.IsCancellationRequested || heldLock.LostReason != null)
                 {
-                    return; // stopping: left unsettled, returned when the stream closes
+                    return; // left unsettled: returned when the stream closes, or already lost
                 }
 
                 if (_options.OnHandlerError == QueueHandlerFailureAction.DeadLetter)
@@ -323,16 +370,15 @@ public sealed class QueueConsumer : IAsyncDisposable
                 return;
             }
 
-            await delivery.AckAsync(ct);
+            if (heldLock.LostReason == null)
+            {
+                await delivery.AckAsync(ct);
+            }
         }
         catch (Exception)
         {
             // The stream closed under the message (StreamClosedException) or settling failed: the
             // server returns it to the queue.
-        }
-        finally
-        {
-            slots?.Release();
         }
     }
 

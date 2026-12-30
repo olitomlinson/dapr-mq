@@ -129,6 +129,7 @@ Legend: ✅ implemented and passing · ⬜ not yet · 🚫 permanently out of sc
 | QC-04 | `strictOrder` handles messages in queue order, including after a nack | ✅ | ✅ | ✅ | ✅ | ✅ |
 | QC-05 | `stop` drains running handlers, which ack; messages not started are back in the queue straight away | ✅ | ✅ | ✅ | ✅ | ✅ |
 | QC-06 | A stream broken mid-run reconnects, and every message is handled at least once (see notes) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| QC-07 | A handler that outlives lock renewal is cancelled with reason `RENEWAL_LIMIT`, and its message is redelivered with `deliveryCount` 2 | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **SessionQueueConsumer (high-level)** | | | | | | |
 | K-01 | Handler success auto-acks; queue ends empty | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | K-02 | Multi-session: per-session FIFO preserved and slow session doesn't stall fast one (`MaxConcurrentSessions` ≥ 2) | ✅ | ✅ | ✅ | ✅ | ✅ |
