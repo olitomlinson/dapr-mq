@@ -726,6 +726,9 @@ message ConsumeRequest {
     // Handlers have started these delivered items. With lock_renewal RENEW_STARTED, only these locks
     // are renewed.
     ConsumeStarted started = 5;
+
+    // This consumer is shutting down: deliver nothing more, and return what no handler will start.
+    ConsumeStopping stopping = 6;
   }
 }
 
@@ -785,6 +788,14 @@ message ConsumeStarted {
   repeated string lock_ids = 1;
 }
 
+// The stream stays open, and its locks renewed, until the client has settled what its handlers are running
+// and closes it.
+message ConsumeStopping {
+  // Items handlers are still running. The server returns every other unsettled item to its position at once,
+  // without counting it as a delivery.
+  repeated string running_lock_ids = 1;
+}
+
 message ConsumeAck {
   string lock_id = 1;
 }
@@ -813,7 +824,15 @@ message ConsumeResponse {
     // Not terminal: an unsettled item's lock is gone. The item may be delivered again, here or to
     // another consumer, and settling this delivery will fail.
     ConsumeLockLost lock_lost = 4;
+
+    // Not terminal: this server is shutting down, and delivers nothing more here. Close this stream, open
+    // another and reclaim the unsettled locks there with held_locks: closing this one doesn't return them.
+    // Sent only with keep_locks_on_break.
+    ConsumeDraining draining = 5;
   }
+}
+
+message ConsumeDraining {
 }
 
 // One delivered, locked item.

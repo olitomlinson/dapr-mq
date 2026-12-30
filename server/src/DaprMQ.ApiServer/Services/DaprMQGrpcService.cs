@@ -44,6 +44,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
     private readonly ActorModels.IPayloadStore _payloads;
     private readonly ApplicationPropertiesConfig _propertiesConfig;
+    private readonly CancellationToken _serverStopping;
 
     public DaprMQGrpcService(
         ILogger<DaprMQGrpcService> logger,
@@ -53,8 +54,10 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         MessageExpiryStamper? expiryStamper = null,
         ActorModels.IScheduleActorInvoker? scheduleActorInvoker = null,
         ActorModels.IPayloadStore? payloads = null,
-        ApplicationPropertiesConfig? propertiesConfig = null)
+        ApplicationPropertiesConfig? propertiesConfig = null,
+        IHostApplicationLifetime? lifetime = null)
     {
+        _serverStopping = lifetime?.ApplicationStopping ?? CancellationToken.None;
         _propertiesConfig = propertiesConfig ?? new ApplicationPropertiesConfig();
         _payloads = payloads ?? ActorModels.PassThroughPayloadStore.Instance;
         _logger = logger;
@@ -1358,6 +1361,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         IServerStreamWriter<ConsumeResponse> responseStream,
         ServerCallContext context)
     {
+        if (_serverStopping.IsCancellationRequested)
+        {
+            throw new RpcException(new Status(StatusCode.Unavailable, "This server is shutting down"));
+        }
+
         // The reader and the poll loop both write, and gRPC forbids overlapping writes on one stream.
         using var writeLock = new SemaphoreSlim(1, 1);
         async Task WriteAsync(ConsumeResponse response)
@@ -1414,6 +1422,21 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             outstanding[held.LockId] = OutstandingLock.Reclaimed(held.HasStartedSecondsAgo ? UnixNow() - Math.Max(held.StartedSecondsAgo, 0) : null);
         }
         var closedByClient = false;
+
+        // Either side shutting down: nothing more is dequeued, but locks are renewed and settles applied
+        // until the client closes the stream. The poll loop acts on both, so it's done writing deliveries.
+        HashSet<string>? runningAtStop = null; // the client is stopping, with handlers running these
+        var windingDown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // A client that can't reclaim its locks elsewhere is left to run until the server goes.
+        using var serverStopping = _serverStopping.Register(() =>
+        {
+            if (start.KeepLocksOnBreak)
+            {
+                windingDown.TrySetResult();
+            }
+        });
+        var stopHandled = false;
+        var draining = false;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
 
         // Released when settles drain the window to half full, so the poll loop refills while the
@@ -1462,6 +1485,13 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                                 await WriteAsync(SettleFailed(startedId, "LOCK_EXPIRED", "Lock lapsed before its handler started"));
                             }
                         }
+                        continue;
+                    }
+
+                    if (req.PayloadCase == ConsumeRequest.PayloadOneofCase.Stopping)
+                    {
+                        Volatile.Write(ref runningAtStop, req.Stopping.RunningLockIds.ToHashSet());
+                        windingDown.TrySetResult();
                         continue;
                     }
 
@@ -1542,6 +1572,23 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             }
         });
 
+        // Undelivered: no handler had the item, so its return isn't counted as a delivery.
+        async Task ReturnAsync(IEnumerable<(string LockId, bool Undelivered)> locks) =>
+            await Task.WhenAll(locks.Select(async l =>
+            {
+                using var settleCts = new CancellationTokenSource(SettleTimeout);
+                try
+                {
+                    await _queueActorInvoker.InvokeMethodAsync<ActorModels.NackRequest, ActorModels.NackResponse>(
+                        actorId, ActorMethodNames.Nack, new ActorModels.NackRequest { LockId = l.LockId, Undelivered = l.Undelivered }, settleCts.Token);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to nack lock {LockId} on queue {QueueId} from a Consume stream: {Reason}",
+                        l.LockId, start.QueueId, DescribeSettleFailure(ex, settleCts, $"Nack of lock {l.LockId}"));
+                }
+            }));
+
         var idleWait = PollInterval;
         try
         {
@@ -1552,6 +1599,23 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 foreach (var (lockId, reason) in await RenewDueLocksAsync(actorId, outstanding, renewal, lockTtlSeconds, cts.Token))
                 {
                     await WriteAsync(new ConsumeResponse { LockLost = new ConsumeLockLost { LockId = lockId, Reason = reason } });
+                }
+
+                if (windingDown.Task.IsCompleted)
+                {
+                    if (!stopHandled && Volatile.Read(ref runningAtStop) is { } running)
+                    {
+                        stopHandled = true;
+                        await ReturnAsync(outstanding.Keys.Where(id => !running.Contains(id) && outstanding.TryRemove(id, out _))
+                            .Select(id => (id, true)).ToList());
+                    }
+                    if (!draining && _serverStopping.IsCancellationRequested && start.KeepLocksOnBreak)
+                    {
+                        draining = true;
+                        await WriteAsync(new ConsumeResponse { Draining = new ConsumeDraining() });
+                    }
+                    await Task.Delay(PollInterval, cts.Token);
+                    continue;
                 }
 
                 var capacity = prefetchCount - outstanding.Count;
@@ -1608,7 +1672,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     // Empty, or held by another consumer when competing consumers are off. Back off,
                     // but never past the next renewal of locks already delivered.
                     var wait = outstanding.IsEmpty ? idleWait : TimeSpan.FromTicks(Math.Clamp(idleWait.Ticks, 0, Math.Max(UntilNextRenewal(outstanding, renewal).Ticks, 0)));
-                    await Task.Delay(wait, cts.Token);
+                    await Task.WhenAny(Task.Delay(wait, cts.Token), windingDown.Task);
                     idleWait = TimeSpan.FromTicks(Math.Min(idleWait.Ticks * 2, Math.Max(MaxIdlePollInterval.Ticks, PollInterval.Ticks)));
                     continue;
                 }
@@ -1665,23 +1729,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             }
 
             // Return what the client never settled to its position now, not when its lock lapses. After a
-            // break, a client that reclaims its locks keeps them, except on items it was never sent.
-            var keepLocks = start.KeepLocksOnBreak && !closedByClient;
-            await Task.WhenAll(outstanding.Where(l => !keepLocks || !l.Value.Delivered).Select(async l =>
-            {
-                var lockId = l.Key;
-                using var settleCts = new CancellationTokenSource(SettleTimeout);
-                try
-                {
-                    await _queueActorInvoker.InvokeMethodAsync<ActorModels.NackRequest, ActorModels.NackResponse>(
-                        actorId, ActorMethodNames.Nack, new ActorModels.NackRequest { LockId = lockId }, settleCts.Token);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to nack lock {LockId} on queue {QueueId} after Consume stream ended: {Reason}",
-                        lockId, start.QueueId, DescribeSettleFailure(ex, settleCts, $"Nack of lock {lockId}"));
-                }
-            }));
+            // break, or once told this server is draining, a client that reclaims its locks keeps them,
+            // except on items it was never sent.
+            var keepLocks = start.KeepLocksOnBreak && (!closedByClient || draining);
+            await ReturnAsync(outstanding.Where(l => !keepLocks || !l.Value.Delivered)
+                .Select(l => (l.Key, !l.Value.Delivered || runningAtStop?.Contains(l.Key) == false)));
         }
     }
 

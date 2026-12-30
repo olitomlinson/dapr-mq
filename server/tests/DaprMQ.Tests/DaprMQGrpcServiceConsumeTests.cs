@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Dapr.Actors;
 using Grpc.Core;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
 using DaprMQ.ApiServer.Services;
@@ -99,8 +100,11 @@ public class DaprMQGrpcServiceConsumeTests
     private readonly Mock<IQueueActorInvoker> _queue = new();
     private readonly ConcurrentQueue<DateTime> _dequeueTimes = new();
 
+    private readonly CancellationTokenSource _serverStopping = new();
+
     private DaprMQGrpcService CreateService() =>
-        new(_mockLogger.Object, _queue.Object, new Mock<ISessionCoordinatorActorInvoker>().Object)
+        new(_mockLogger.Object, _queue.Object, new Mock<ISessionCoordinatorActorInvoker>().Object,
+            lifetime: Mock.Of<IHostApplicationLifetime>(l => l.ApplicationStopping == _serverStopping.Token))
         {
             PollInterval = TimeSpan.FromMilliseconds(20)
         };
@@ -184,6 +188,16 @@ public class DaprMQGrpcServiceConsumeTests
             .Callback<ActorId, string, ActorModels.NackRequest, CancellationToken>((_, _, req, _) => nacked.Enqueue(req.LockId))
             .ReturnsAsync(new ActorModels.NackResponse { Success = true, DeliveryCount = 1 });
         return nacked;
+    }
+
+    private ConcurrentQueue<ActorModels.NackRequest> SetupNackRequests()
+    {
+        var nacks = new ConcurrentQueue<ActorModels.NackRequest>();
+        _queue.Setup(i => i.InvokeMethodAsync<ActorModels.NackRequest, ActorModels.NackResponse>(
+                It.IsAny<ActorId>(), "Nack", It.IsAny<ActorModels.NackRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<ActorId, string, ActorModels.NackRequest, CancellationToken>((_, _, req, _) => nacks.Enqueue(req))
+            .ReturnsAsync(new ActorModels.NackResponse { Success = true });
+        return nacks;
     }
 
     private ConcurrentQueue<ActorModels.ExtendLockBatchRequest> SetupExtend(Func<string, string>? outcome = null)
@@ -850,6 +864,114 @@ public class DaprMQGrpcServiceConsumeTests
         await CreateService().Consume(reader, writer, _mockContext.Object).WaitAsync(TimeSpan.FromSeconds(3));
 
         Assert.Equal("INVALID_ARGUMENT", Assert.Single(writer.Written).Error?.ErrorCode);
+    }
+
+    private static ConsumeRequest Stopping(params string[] running) =>
+        new() { Stopping = new ConsumeStopping { RunningLockIds = { running } } };
+
+    [Fact]
+    public async Task Consume_Stopping_ReturnsWhatNoHandlerIsRunningAtOnce_Uncounted_AndDeliversNothingMore()
+    {
+        var requests = SetupDequeue([Item("lock-1"), Item("lock-2"), Item("lock-3")], [Item("lock-4")]);
+        var acked = SetupAck();
+        var nacks = SetupNackRequests();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 3));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => Delivered(writer).Count() == 3);
+        reader.Add(Stopping("lock-1", "lock-3"));
+        await WaitUntilAsync(() => !nacks.IsEmpty);
+        await Task.Delay(100); // several polls, with a slot free
+        Assert.False(task.IsCompleted, "the stream stays open for running handlers to settle on");
+        Assert.Equal([("lock-2", true)], nacks.Select(n => (n.LockId, n.Undelivered)));
+        Assert.Single(requests);
+
+        reader.Add(new ConsumeRequest { Ack = new ConsumeAck { LockId = "lock-1" } });
+        await WaitUntilAsync(() => !acked.IsEmpty);
+        reader.Complete();
+        await task;
+
+        // A handler still running at the end did have its item.
+        Assert.Equal([("lock-2", true), ("lock-3", false)], nacks.Select(n => (n.LockId, n.Undelivered)));
+    }
+
+    [Fact]
+    public async Task Consume_Stopping_WakesAnIdleStream()
+    {
+        SetupDequeue([Item("lock-1")]);
+        var nacks = SetupNackRequests();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 3));
+        var service = CreateService();
+        service.PollInterval = TimeSpan.FromSeconds(30);
+
+        var task = service.Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => _dequeueTimes.Count == 2); // now waiting out the empty queue
+        reader.Add(Stopping());
+        await WaitUntilAsync(() => !nacks.IsEmpty);
+        reader.Complete();
+        await task;
+    }
+
+    [Fact]
+    public async Task Consume_ServerStopping_SendsDraining_KeepsSettling_AndLeavesTheLocksWhenTheClientCloses()
+    {
+        var requests = SetupDequeue([Item("lock-1"), Item("lock-2")], [Item("lock-3")]);
+        var acked = SetupAck();
+        var nacked = SetupNack();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 2, keepLocksOnBreak: true));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => Delivered(writer).Count() == 2);
+        _serverStopping.Cancel();
+        await WaitUntilAsync(() => writer.Written.Any(r => r.PayloadCase == ConsumeResponse.PayloadOneofCase.Draining));
+        reader.Add(new ConsumeRequest { Ack = new ConsumeAck { LockId = "lock-1" } });
+        await WaitUntilAsync(() => !acked.IsEmpty);
+        await Task.Delay(100);
+        Assert.Single(requests);
+        reader.Complete(); // it's reclaiming lock-2 through another gateway
+        await task;
+
+        Assert.Empty(nacked);
+        Assert.Single(writer.Written, r => r.PayloadCase == ConsumeResponse.PayloadOneofCase.Draining);
+    }
+
+    [Fact]
+    public async Task Consume_ServerStopping_AClientThatCantReclaimIsLeftAlone()
+    {
+        SetupDequeue([Item("lock-1")]);
+        var nacked = SetupNack();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 1));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => Delivered(writer).Any());
+        _serverStopping.Cancel();
+        await Task.Delay(100);
+        reader.Complete();
+        await task;
+
+        Assert.DoesNotContain(writer.Written, r => r.PayloadCase == ConsumeResponse.PayloadOneofCase.Draining);
+        Assert.Equal(["lock-1"], nacked);
+    }
+
+    [Fact]
+    public async Task Consume_OnAStoppingServer_IsRefusedAsUnavailable()
+    {
+        _serverStopping.Cancel();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        reader.Add(Start());
+
+        var refused = await Assert.ThrowsAsync<RpcException>(() =>
+            CreateService().Consume(reader, new FakeServerStreamWriter<ConsumeResponse>(), _mockContext.Object));
+
+        Assert.Equal(StatusCode.Unavailable, refused.StatusCode);
     }
 
     [Fact]

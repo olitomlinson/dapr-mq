@@ -140,25 +140,42 @@ public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(f
         var client = CreateClient();
         var queueId = NewQueueId();
         await EnqueueSeqAsync(client, queueId, firstSeq: 1, count: 3);
-        var started = new TaskCompletionSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var handled = new ConcurrentQueue<int>();
 
-        var consumer = new QueueConsumer(client, queueId,
+        await using var consumer = new QueueConsumer(client, queueId,
             new QueueConsumerOptions { MaxConcurrentHandlers = 1, MaxActiveMessages = 10, LockTtl = TimeSpan.FromSeconds(300) },
-            async (ctx, _) =>
+            async (ctx, ct) =>
             {
                 started.TrySetResult();
-                await Task.Delay(500);
+                await finish.Task.WaitAsync(ct);
                 handled.Enqueue(Seq(ctx.DecodeJson<JsonElement>()));
             });
         await consumer.StartAsync();
         await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        await consumer.StopAsync();
+        await Task.Delay(500); // for the other two to be delivered, and wait for the handler
+        var stopping = consumer.StopAsync();
 
+        // Another consumer gets them while the handler is still running, and they don't count as delivered.
+        var back = new List<(int Seq, int DeliveryCount)>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await foreach (var delivery in client.ConsumeAsync(queueId, new ConsumeOptions { AllowCompetingConsumers = true }, cts.Token))
+        {
+            back.Add((Seq(delivery.DecodeJson<JsonElement>()), delivery.DeliveryCount));
+            await delivery.AckAsync(CancellationToken.None);
+            if (back.Count == 2)
+            {
+                break;
+            }
+        }
+        Assert.Equal([(2, 1), (3, 1)], back);
+        Assert.False(stopping.IsCompleted);
+
+        finish.SetResult();
+        await stopping;
         Assert.Equal([1], handled);
-        // Well inside the 300 s lock, so only the stream's close can have returned them.
-        var back = await client.DequeueLockedAsync(queueId, count: 10, allowCompetingConsumers: true);
-        Assert.Equal([2, 3], back!.Items.Select(i => Seq(i.DecodeJson<JsonElement>())));
+        Assert.Null(await client.DequeueLockedAsync(queueId));
     }
 
     [Fact]

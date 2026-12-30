@@ -173,9 +173,9 @@ public sealed class QueueConsumer : IAsyncDisposable
     }
 
     /// <summary>
-    /// Stops handing out messages, lets running handlers finish and settle for up to DrainTimeout
-    /// (then cancels their token), and closes the stream, so the server returns every message not
-    /// yet handled straight away. Cancelling <paramref name="ct"/> cancels the handlers and stops waiting.
+    /// Stops handing out messages, and has the server return those no handler has started straight away, without
+    /// counting it as a delivery. Lets running handlers finish and settle for up to DrainTimeout (then
+    /// cancels their token), and closes the stream. Cancelling <paramref name="ct"/> cancels the handlers and stops waiting.
     /// </summary>
     public async Task StopAsync(CancellationToken ct = default)
     {
@@ -224,6 +224,7 @@ public sealed class QueueConsumer : IAsyncDisposable
             RenewOnlyStarted = true,
             MaxAutoLockRenewalDuration = _options.MaxAutoLockRenewalDuration,
             KeepLocksOnBreak = true,
+            Stopping = new ConsumeStop(_stopCts.Token, StillToSettle),
             OnLockLost = OnLockLost
         };
         var backoffSeconds = _options.MinBackoffSeconds;
@@ -235,7 +236,7 @@ public sealed class QueueConsumer : IAsyncDisposable
 
         while (!_doneCts.IsCancellationRequested)
         {
-            var delivered = false;
+            var worked = false;
             var openedAt = Stopwatch.GetTimestamp();
             var reclaiming = TakeReclaimable();
             try
@@ -250,16 +251,17 @@ public sealed class QueueConsumer : IAsyncDisposable
                         continue;
                     }
 
-                    delivered = true;
+                    worked = true;
                     lock (_gate)
                     {
-                        // Once stopping, messages are left unsettled and return when the stream closes.
+                        // Once stopping, it's never started: the server returns it.
                         message = new Message(delivery);
                         _held.Add(delivery.LockId, message);
                         _waiting.AddLast(message);
                         StartWaiting();
                     }
                 }
+                worked = true; // the server ended it: it's shutting down
             }
             catch (Exception)
             {
@@ -274,7 +276,7 @@ public sealed class QueueConsumer : IAsyncDisposable
 
             // A stream that worked is reopened at once, but for a short random delay, so that a gateway's
             // consumers don't all reconnect together when it goes away.
-            var worked = delivered || Stopwatch.GetElapsedTime(openedAt) >= StreamWorkedAfter;
+            worked |= Stopwatch.GetElapsedTime(openedAt) >= StreamWorkedAfter;
             var wait = worked ? Random.Shared.NextDouble() * MaxReconnectJitter : TimeSpan.FromSeconds(backoffSeconds);
             backoffSeconds = worked ? _options.MinBackoffSeconds : Math.Min(backoffSeconds * 2, _options.MaxBackoffSeconds);
             if (holding && wait > MaxBackoffHoldingLocks)
@@ -334,6 +336,18 @@ public sealed class QueueConsumer : IAsyncDisposable
             var sent = _settled.Where(m => m.Sent).TakeLast(inDoubt).ToHashSet();
             _settled.RemoveAll(m => m.Sent && !sent.Contains(m));
             return _settled.Concat(_held.Values).ToDictionary(m => m.Delivery.LockId);
+        }
+    }
+
+    /// <summary>
+    /// What the server mustn't return when this consumer stops: messages with a running handler, and ones whose
+    /// settlement it may not have received.
+    /// </summary>
+    private List<string> StillToSettle()
+    {
+        lock (_gate)
+        {
+            return _held.Values.Where(m => m.StartedAt != null).Concat(_settled).Select(m => m.Delivery.LockId).ToList();
         }
     }
 

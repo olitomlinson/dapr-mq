@@ -1,6 +1,6 @@
 # Surviving disconnects and rollouts
 
-**Status:** in progress (2026-12-30): phase 1 is built. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
+**Status:** in progress (2026-12-30): phases 1 and 2 are built. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
 
 ## Context
 
@@ -67,10 +67,10 @@ never released and so nobody else can take a message in between.
 
 When a gateway is told to stop, it hands its streams over while it is still running:
 
-1. It reports `NOT_SERVING`, and fails its readiness probe, so no new streams arrive.
+1. It stops accepting connections, which fails its readiness probe, and refuses new streams.
 2. It stops dequeuing and sends a new `Draining` frame on every stream. It keeps renewing locks and applying settles.
-3. The SDK opens a second stream, which reaches another gateway, and reclaims its locks there. New settles go to the new
-   stream. The SDK then closes the old one.
+3. The SDK closes the stream, which waits for the settles sent on it to be applied. It then opens another, which
+   reaches another gateway, and reclaims its locks there. Settles made in between wait for the new stream.
 4. The gateway exits once its streams have closed, or when its shutdown timeout runs out.
 
 After sending `Draining`, a gateway returns nothing when that stream ends, even if the client closes it: those locks
@@ -84,8 +84,8 @@ outlive the gateway, because settling and renewing both go through it (`dapr.io/
 
 `StopAsync` keeps its meaning, and now tells the server first with a new `Stopping` frame:
 
-1. The server stops delivering, and at once returns every message whose handler hasn't started. This isn't counted as a
-   delivery.
+1. The frame lists the locks still to be settled. The server stops delivering, and at once returns every other message.
+   This isn't counted as a delivery.
 2. Running handlers finish and settle, for up to `DrainTimeout`. The server keeps renewing their locks.
 3. The SDK closes the stream. Handlers still running after `DrainTimeout` are cancelled, and their messages returned.
 
@@ -208,7 +208,7 @@ DaprMQ the gateway does, for as long as it believes the stream is open.
    - The consumer reconnects while handlers run, and reclaims exactly the locks it hasn't settled.
    - An ack made while disconnected is sent on the new stream.
    - After `LockTtl` without a connection, handlers are cancelled with `STREAM_LOST`.
-   - `Draining` moves the locks, and frames from the old stream are then ignored.
+   - `Draining` closes the stream, and the next one reclaims the locks at once.
 3. **SDK integration tests.** QC-06 gets stricter: with a brief break, every message is handled exactly once. Add one
    test for a gateway rollout and one for a consumer stopping during it.
 
@@ -233,6 +233,6 @@ DaprMQ the gateway does, for as long as it believes the stream is open.
 3. **How many clients reconnect at once?** A gateway that stops moves all its streams together.
    - *Agreed (2026-12-30):* a short random delay before each reconnect, and measure it with the KEDA load test.
 4. **Does a new stream always reach another gateway?** An SDK that reuses its connection would come back to the gateway
-   that is stopping.
+   that is stopping. *.NET does reach another one: the stopping gateway ends the HTTP/2 connection (QC-09).*
    - *Agreed (2026-12-30):* test it for each SDK before phase 2. One that does reuse its connection opens a new one for the
      handover.

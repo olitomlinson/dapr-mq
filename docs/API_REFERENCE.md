@@ -595,9 +595,14 @@ A managed consume loop for a plain queue, gRPC only: `rpc Consume(stream Consume
 2. The server renews each one before it dequeues anything. It then counts against `prefetch_count` and is settled on the new stream, as if delivered there. Its `delivery_count` doesn't change.
 3. A lock the queue no longer holds gets a `LockLost` frame.
 
-The cost is a slower recovery from a crash, which the server can't tell from a dropped connection: the items wait for their locks to expire. So does an item written to the stream that never reached the client. An item the server had dequeued but not yet written goes back at once either way. The .NET SDK's `QueueConsumer` reclaims its locks; the other SDKs don't yet.
+The cost is a slower recovery from a crash, which the server can't tell from a dropped connection: the items wait for their locks to expire. So does an item written to the stream that never reached the client. An item the server had dequeued but not yet written goes back at once either way. The .NET SDK's `QueueConsumer` reclaims its locks and sends `Stopping`; the other SDKs don't yet.
 
 A client that vanishes without closing its connection is noticed by an unanswered ping, within about 20 seconds by default (`gateway.keepAlive` in the [Helm chart](../helm/README.md)). A proxy that answers pings itself hides this.
+
+**Shutting down.** Either side can wind a stream down without losing work:
+
+- **The client is stopping.** It sends `Stopping { running_lock_ids }`, naming the items its handlers are still working on or whose settles it isn't sure arrived. The server delivers nothing more and at once returns every other unsettled item, which doesn't count as a delivery. It goes on renewing and settling the rest until the client closes the stream.
+- **The server is stopping,** for example in a rollout. A stream opened with `keep_locks_on_break` gets a `Draining` frame and no more items. The client closes it, opens another and reclaims its locks there with `held_locks`: closing a draining stream leaves the locks held. Other streams carry on until the server's shutdown timeout cuts them off (`gateway.shutdownTimeoutSeconds` in the Helm chart), and their items are then returned. A stopping server refuses new streams with `UNAVAILABLE`.
 
 **Lost locks.** When an unsettled item's lock is lost, the server sends `LockLost { lock_id, reason }` and the stream carries on. The item may be delivered again, here or to another consumer, and settling the lost delivery fails, so a handler still working on it should stop. `reason` is one of:
 

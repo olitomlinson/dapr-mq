@@ -439,4 +439,62 @@ public class DaprMQClientConsumeTests
         Assert.Equal(held[0].Text, yielded[0].Text);
         Assert.Equal(["L1", "L2", "L3"], written.Skip(1).Select(r => r.Ack.LockId));
     }
+
+    [Fact(Timeout = 5000)]
+    public async Task ConsumeAsync_Stopping_TellsTheServerWhatIsStillRunning_AndKeepsTheStreamOpen()
+    {
+        var (client, requests, responses) = CreateClientWithFakeStream();
+        responses.Add(Delivered("L1"));
+        using var stop = new CancellationTokenSource();
+        var options = new ConsumeOptions { Stopping = new ConsumeStop(stop.Token, () => ["L1"]) };
+
+        await foreach (var delivery in client.ConsumeAsync("q", options))
+        {
+            stop.Cancel();
+            await delivery.AckAsync(CancellationToken.None);
+            responses.Complete();
+        }
+
+        var written = requests.WrittenSoFar;
+        Assert.Equal(["L1"], written[1].Stopping.RunningLockIds);
+        Assert.Equal("L1", written[2].Ack.LockId);
+    }
+
+    [Fact]
+    public async Task ConsumeAsync_AlreadyStopping_SaysSoRightAfterStart()
+    {
+        var (client, requests, responses) = CreateClientWithFakeStream();
+        responses.Complete();
+        var options = new ConsumeOptions { Stopping = new ConsumeStop(new CancellationToken(true), () => []) };
+
+        await foreach (var _ in client.ConsumeAsync("q", options)) { }
+
+        Assert.Equal([ConsumeRequest.PayloadOneofCase.Start, ConsumeRequest.PayloadOneofCase.Stopping],
+            requests.WrittenSoFar.Select(r => r.PayloadCase));
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task ConsumeAsync_ServerDraining_ClosesAndEndsTheStream()
+    {
+        var (client, requests, responses) = CreateClientWithFakeStream();
+        responses.Add(Delivered("L1"));
+        responses.Add(new ConsumeResponse { Draining = new ConsumeDraining() });
+        var closing = Task.Run(async () =>
+        {
+            while (!requests.Completed)
+            {
+                await Task.Delay(5);
+            }
+            responses.Complete(); // the server ends the stream only once the client has closed it
+        });
+
+        var deliveries = 0;
+        await foreach (var _ in client.ConsumeAsync("q", new ConsumeOptions { KeepLocksOnBreak = true }))
+        {
+            deliveries++;
+        }
+        await closing.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(1, deliveries);
+    }
 }
