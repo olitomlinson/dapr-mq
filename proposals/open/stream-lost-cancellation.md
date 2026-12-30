@@ -16,7 +16,8 @@ This is the same situation as a lost lock, but no `LockLost` frame can report it
 is what broke. The SDK does see the read fail, and today only uses that to reconnect. That has two costs:
 
 1. **Wasted, duplicated work.** Every handler on the stream runs to the end for a result it can't ack, while its
-   message is handled again elsewhere. For a session, two consumers can be working on the same session at once.
+   message is handled again elsewhere. This includes sessions. The server still gives the session to one consumer at a
+   time, but it can't stop the previous holder's handler, whose side effects can then interleave with the new holder's.
 2. **The consumer stops.** All five `QueueConsumer`s wait for every running handler to return before they reopen the
    stream. With ten handlers, nine finished and one with 20 minutes to go, the consumer takes no messages for
    20 minutes. `MaxAutoLockRenewalDuration` doesn't help, since it only limits lock renewal.
