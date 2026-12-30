@@ -1,7 +1,7 @@
 # Per-queue ack aggregator in the gateway
 
 **Status:** proposed. Follows the KEDA load tests of 2026-10-18 (`examples/keda/test/load.sh`) and
-[docs/issues/lock-sweep-reads-are-unbounded.md](../../docs/issues/lock-sweep-reads-are-unbounded.md).
+[docs/issues/resolved/lock-sweep-reads-are-unbounded.md](../../docs/issues/resolved/lock-sweep-reads-are-unbounded.md).
 
 ## Context
 
