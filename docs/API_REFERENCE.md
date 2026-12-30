@@ -597,7 +597,7 @@ A managed consume loop for a plain queue, gRPC only: `rpc Consume(stream Consume
 | `NOT_STARTED` | `RENEW_STARTED`, and no `Started` frame named the lock | Once the lock expires |
 | `LOCK_NOT_FOUND`, `LOCK_EXPIRED` | The queue no longer held the lock when it came to be renewed, for example because another client dead-lettered it | At that renewal |
 
-The frame isn't a guarantee: it can arrive after the item has been redelivered, and a broken stream can't carry it. Handlers still need to be idempotent. The SDKs don't act on it yet.
+The frame isn't a guarantee: it can arrive after the item has been redelivered, and a broken stream can't carry it. Handlers still need to be idempotent. The .NET SDK's `QueueConsumer` cancels the handler; the other SDKs don't act on it yet.
 
 **Errors.** A rejected settle (for example `LOCK_NOT_FOUND` after a lock was lost) comes back as a `SettleFailed { lock_id, error_code, message }` frame, and the stream carries on. An `Error { error_code, message }` frame ends the stream, for example `INVALID_ARGUMENT` when the first frame isn't `Start` or `queue_id` is empty.
 

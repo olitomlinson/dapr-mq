@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Threading.Channels;
 using DaprMQ.Client.Exceptions;
 using Grpc.Core;
 
@@ -63,6 +64,15 @@ public record SessionMessageContext(
     /// <summary>With ObjectClaimToken: whether the payload was sent as text rather than bytes, so the fetched bytes can be handed on in their form.</summary>
     public bool? PayloadIsText { get; init; }
     public string? ContentType { get; init; }
+
+    /// <summary>
+    /// SESSION_LOST once the session's lease is lost, or null while it's held. Once it's set, the
+    /// handler's token is cancelled too: another consumer may already hold the session, and this delivery
+    /// won't be settled.
+    /// </summary>
+    public string? LockLostReason => LostReason?.Invoke();
+
+    internal Func<string?>? LostReason { get; init; }
 
     internal Func<CancellationToken, Task<PayloadStream>>? Opener { get; init; }
 
@@ -188,6 +198,7 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
             // The stream is closed when stopping begins if the slot is idle, otherwise once the
             // running message is settled - closing it under a handler would lose that message's ack.
             using var streamCts = new CancellationTokenSource();
+            await using var lease = new LockLossToken(_handlerCts.Token);
             var gate = new object();
             var handling = false;
             using var stopping = stopToken.Register(() =>
@@ -201,13 +212,20 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
                 }
             });
 
+            // Read on its own task, so a lost session is seen while a handler runs. The server's
+            // prefetch window bounds what waits here.
+            var deliveries = Channel.CreateUnbounded<SessionDelivery>();
+            var reading = ReadStreamAsync(deliveries.Writer, lease, streamCts.Token);
+
             try
             {
-                await foreach (var delivery in _client.ConsumeSessionAsync(
-                    _queueId, _options.TargetSessionId, _options.LeaseSeconds, _options.PrefetchCount, streamCts.Token,
-                    sessionIdleTimeoutSeconds: _options.SessionIdleTimeoutSeconds))
+                await foreach (var delivery in deliveries.Reader.ReadAllAsync())
                 {
                     sessionWasClaimed = true;
+                    if (lease.LostReason != null)
+                    {
+                        break; // prefetched, and gone with its session
+                    }
                     lock (gate)
                     {
                         handling = !stopToken.IsCancellationRequested;
@@ -217,7 +235,7 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
                         break; // stopping: don't start another message, even a prefetched one
                     }
 
-                    var abandon = await HandleDeliveryAsync(delivery);
+                    var abandon = await HandleDeliveryAsync(delivery, lease);
                     lock (gate)
                     {
                         handling = false;
@@ -246,6 +264,10 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
                 // immediately rather than backing off as if the claim itself had failed.
             }
 
+            // Closes the stream if it's still open, and waits for the server to apply what was sent.
+            streamCts.Cancel();
+            await reading;
+
             if (stopToken.IsCancellationRequested)
             {
                 break;
@@ -270,10 +292,39 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
         }
     }
 
-    /// <summary>Runs the handler and settles the message; returns whether to abandon the session.</summary>
-    private async Task<bool> HandleDeliveryAsync(SessionDelivery delivery)
+    /// <summary>
+    /// Passes one ConsumeSessionAsync stream's deliveries, and then how it ended, to the slot's loop, and
+    /// cancels the lease's token as soon as the session is lost. Never throws.
+    /// </summary>
+    private async Task ReadStreamAsync(ChannelWriter<SessionDelivery> deliveries, LockLossToken lease, CancellationToken ct)
     {
-        var ct = _handlerCts.Token;
+        try
+        {
+            await foreach (var delivery in _client.ConsumeSessionAsync(
+                _queueId, _options.TargetSessionId, _options.LeaseSeconds, _options.PrefetchCount, ct,
+                sessionIdleTimeoutSeconds: _options.SessionIdleTimeoutSeconds))
+            {
+                deliveries.TryWrite(delivery);
+            }
+            deliveries.TryComplete();
+        }
+        catch (Exception ex)
+        {
+            if (ex is SessionLostException)
+            {
+                lease.Lose("SESSION_LOST");
+            }
+            deliveries.TryComplete(ex);
+        }
+    }
+
+    /// <summary>
+    /// Runs the handler and settles the message, unless the session was lost; returns whether to abandon
+    /// the session.
+    /// </summary>
+    private async Task<bool> HandleDeliveryAsync(SessionDelivery delivery, LockLossToken lease)
+    {
+        var ct = lease.Token;
         var context = new SessionMessageContext(_queueId, delivery.SessionId, delivery.LockId, delivery.Text, delivery.Bytes, delivery.Priority,
             delivery.ExpiryAt, delivery.ExpiryTtlSeconds, delivery.OriginalExpiryTtlSeconds)
         {
@@ -282,6 +333,7 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
             PayloadSize = delivery.PayloadSize,
             PayloadIsText = delivery.PayloadIsText,
             ContentType = delivery.ContentType,
+            LostReason = () => lease.LostReason,
             Opener = delivery.OpenPayloadAsync
         };
         try
@@ -290,9 +342,9 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
         }
         catch (Exception)
         {
-            if (_stopCts.IsCancellationRequested)
+            if (_stopCts.IsCancellationRequested || lease.LostReason != null)
             {
-                return true; // stopping: leave it unsettled to return with the session
+                return true; // leave it unsettled: it returns, or has returned, with the session
             }
 
             switch (_options.OnHandlerException)
@@ -309,6 +361,11 @@ public sealed class SessionQueueConsumer : IAsyncDisposable
                     await delivery.DeadLetterAsync(ct);
                     return false;
             }
+        }
+
+        if (lease.LostReason != null)
+        {
+            return true;
         }
 
         await delivery.AckAsync(ct);

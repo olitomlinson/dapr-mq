@@ -44,6 +44,9 @@ public class QueueConsumerTests
             DeadLetterAsync = _ => Settle("deadletter", lockId)
         });
 
+        /// <summary>Deliveries the consumer hasn't read off the stream yet.</summary>
+        public int Unread => _deliveries.Reader.Count;
+
         /// <summary>The stream breaks, as when the gateway goes away.</summary>
         public void Break() => _deliveries.Writer.TryComplete(new IOException("stream broke"));
 
@@ -389,6 +392,104 @@ public class QueueConsumerTests
 
         Assert.True(cancelled.Task.IsCompleted);
         Assert.Empty(stream.Settled); // left unsettled: the server returns it when the stream closes
+    }
+
+    [Fact]
+    public async Task LockLost_CancelsOnlyThatHandler_SaysWhy_AndLeavesItsMessageUnsettled()
+    {
+        var stream = new FakeStream();
+        var (client, opened) = ClientOver(stream);
+        var contexts = new ConcurrentDictionary<string, QueueMessageContext>();
+        var cancelled = new ConcurrentQueue<string>();
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumer = Consumer(client.Object, new QueueConsumerOptions { MaxConcurrentHandlers = 2 }, async (ctx, ct) =>
+        {
+            contexts[ctx.LockId] = ctx;
+            try
+            {
+                await finish.Task.WaitAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled.Enqueue(ctx.LockId);
+                throw;
+            }
+        });
+
+        await consumer.StartAsync();
+        stream.Deliver("L1");
+        stream.Deliver("L2");
+        await WaitUntilAsync(() => contexts.Count == 2);
+        Assert.Null(contexts["L1"].LockLostReason);
+        opened[0].OnLockLost!("L1", "RENEWAL_LIMIT");
+        await WaitUntilAsync(() => !cancelled.IsEmpty);
+        finish.SetResult();
+        await WaitUntilAsync(() => !stream.Settled.IsEmpty);
+        await consumer.StopAsync();
+
+        Assert.Equal(["L1"], cancelled);
+        Assert.Equal("RENEWAL_LIMIT", contexts["L1"].LockLostReason);
+        Assert.Null(contexts["L2"].LockLostReason);
+        Assert.Equal([("ack", "L2")], stream.Settled); // a cancelled handler's message isn't nacked
+    }
+
+    [Fact]
+    public async Task LockLost_WhileWaitingForAHandler_IsNeverStarted()
+    {
+        var stream = new FakeStream();
+        var (client, opened) = ClientOver(stream);
+        var handled = new ConcurrentQueue<string>();
+        var finishFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumer = Consumer(client.Object, new QueueConsumerOptions { MaxConcurrentHandlers = 1, MaxActiveMessages = 3 }, async (ctx, _) =>
+        {
+            handled.Enqueue(ctx.LockId);
+            if (ctx.LockId == "L1")
+            {
+                await finishFirst.Task;
+            }
+        });
+
+        await consumer.StartAsync();
+        stream.Deliver("L1");
+        stream.Deliver("L2");
+        stream.Deliver("L3");
+        await WaitUntilAsync(() => stream.Unread == 0); // read while the only handler is busy
+        await Task.Delay(50);
+        opened[0].OnLockLost!("L2", "NOT_STARTED");
+        finishFirst.SetResult();
+        await WaitUntilAsync(() => stream.Settled.Count == 2);
+        await consumer.StopAsync();
+
+        Assert.Equal(["L1", "L3"], handled);
+        Assert.Equal(["L1", "L3"], stream.Started);
+    }
+
+    [Fact]
+    public async Task LockLost_HandlerThatFinishesAnyway_IsNotSettled()
+    {
+        var stream = new FakeStream();
+        var (client, opened) = ClientOver(stream);
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumer = Consumer(client.Object, new QueueConsumerOptions(), async (ctx, _) =>
+        {
+            if (ctx.LockId == "L1")
+            {
+                running.SetResult();
+                await finish.Task; // ignores its token
+            }
+        });
+
+        await consumer.StartAsync();
+        stream.Deliver("L1");
+        await running.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        opened[0].OnLockLost!("L1", "LOCK_NOT_FOUND");
+        finish.SetResult();
+        stream.Deliver("L2");
+        await WaitUntilAsync(() => stream.Settled.Any(s => s.LockId == "L2"));
+        await consumer.StopAsync();
+
+        Assert.Equal([("ack", "L2")], stream.Settled);
     }
 
     [Fact]

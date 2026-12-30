@@ -5,7 +5,7 @@ using DaprMQ.IntegrationTests.Fixtures;
 
 namespace DaprMQ.Client.IntegrationTests;
 
-/// <summary>QC-01..QC-06 from sdks/testing/INTEGRATION_TESTS.md - the managed QueueConsumer.</summary>
+/// <summary>QC-01..QC-07 from sdks/testing/INTEGRATION_TESTS.md - the managed QueueConsumer.</summary>
 [Collection(DaprMQClientCollection.Name)]
 public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
 {
@@ -157,6 +157,43 @@ public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(f
         // Well inside the 300 s lock, so only the stream's close can have returned them.
         var back = await client.DequeueLockedAsync(queueId, count: 10, allowCompetingConsumers: true);
         Assert.Equal([2, 3], back!.Items.Select(i => Seq(i.DecodeJson<JsonElement>())));
+    }
+
+    [Fact]
+    public async Task QC07_HandlerPastTheRenewalLimit_IsCancelled_AndTheMessageIsRedelivered()
+    {
+        var client = CreateClient();
+        var queueId = NewQueueId();
+        await EnqueueSeqAsync(client, queueId, firstSeq: 1, count: 1);
+        var reasons = new ConcurrentQueue<string?>();
+        var deliveryCounts = new ConcurrentQueue<int>();
+
+        await using (var consumer = new QueueConsumer(client, queueId,
+            new QueueConsumerOptions { LockTtl = TimeSpan.FromSeconds(2), MaxAutoLockRenewalDuration = TimeSpan.FromSeconds(1) },
+            async (ctx, ct) =>
+            {
+                deliveryCounts.Enqueue(ctx.DeliveryCount);
+                if (ctx.DeliveryCount > 1)
+                {
+                    return;
+                }
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                finally
+                {
+                    reasons.Enqueue(ctx.LockLostReason);
+                }
+            }))
+        {
+            await consumer.StartAsync();
+            await WaitForAsync(() => deliveryCounts.Count == 2, "the message to be redelivered once its handler was cancelled");
+        }
+
+        Assert.Equal(["RENEWAL_LIMIT"], reasons);
+        Assert.Equal([1, 2], deliveryCounts);
+        Assert.Null(await client.DequeueLockedAsync(queueId, allowCompetingConsumers: true));
     }
 
     [Fact]

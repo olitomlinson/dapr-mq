@@ -652,6 +652,9 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                         throw MapSessionError(response.Error.ErrorCode, response.Error.Message);
 
                     case global::DaprMQ.ApiServer.Grpc.ConsumeSessionResponse.PayloadOneofCase.SessionLost:
+                        // Nothing sent on a lost session can still be applied, so don't wait for the server to
+                        // finish: a handler may be waiting to hear it should stop.
+                        drainCts.Cancel();
                         throw new SessionLostException(response.SessionLost.Message);
                 }
             }
@@ -802,6 +805,10 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                     case global::DaprMQ.ApiServer.Grpc.ConsumeResponse.PayloadOneofCase.SettleFailed:
                         var failed = response.SettleFailed;
                         options.OnSettleFailed?.Invoke(failed.LockId, MapLockError(failed.ErrorCode, failed.Message));
+                        break;
+
+                    case global::DaprMQ.ApiServer.Grpc.ConsumeResponse.PayloadOneofCase.LockLost:
+                        options.OnLockLost?.Invoke(response.LockLost.LockId, response.LockLost.Reason);
                         break;
 
                     case global::DaprMQ.ApiServer.Grpc.ConsumeResponse.PayloadOneofCase.Error:

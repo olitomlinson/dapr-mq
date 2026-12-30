@@ -262,6 +262,12 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     // Blobs of items this turn finished with; their deletion is scheduled once the turn commits.
     private readonly List<BlobRef> _blobsToReap = new();
 
+    /// <summary>
+    /// Plain queue only: locks settled by this activation whose bucket index entry the sweep hasn't
+    /// dropped yet. Lets the sweep drop them without a read; see RememberSettled.
+    /// </summary>
+    private readonly HashSet<string> _settledLocks = new();
+
     private const int MaxSegmentSize = PayloadStoreConfig.SegmentItems;
     private const int MinLockTtlSeconds = 1;
     private const int MaxLockTtlSeconds = 300;
@@ -372,13 +378,30 @@ public class QueueActor : Actor, IQueueActor, IRemindable
     }
 
     /// <summary>
+    /// Records that a lock's removal has been committed, so the sweep can drop its bucket index entry
+    /// without looking the lock up. That lookup is always a store read (the SDK evicts a removed key on
+    /// save) and leaves a "not found" entry in the actor's cache for the rest of the activation.
+    ///
+    /// Call it only after the save succeeds: the sweep drops these ids unchecked, so remembering a lock
+    /// that still exists would strand its item. Losing the set on deactivation is harmless - the sweep
+    /// reads any id it doesn't find here. A no-op on a session actor, which prunes its own index.
+    /// </summary>
+    private void RememberSettled(string lockId)
+    {
+        if (!IsSessionActor())
+        {
+            _settledLocks.Add(lockId);
+        }
+    }
+
+    /// <summary>
     /// Removes a lock id from a *session* actor's index, staged (no save).
     ///
     /// Deliberately not done for the bucketed (plain-queue) index. There, settling is the hot path and
     /// a bucket can hold every lock created in one TTL window - with a bulk dequeue that is thousands
     /// of ids, so rewriting the list on each settle is O(n) per ack and O(n^2) over a batch, which is
     /// enough to stall the actor. Instead the bucketed index is an over-approximation maintained
-    /// solely by the sweep, which already skips ids whose lock has gone. Settling stays O(1).
+    /// solely by the sweep, which already skips ids whose lock has gone (see RememberSettled). Settling stays O(1).
     ///
     /// A session's index can't use that trick: it has no expiry bucket to age out, so under a
     /// long-lived lease it would accumulate an entry per message ever delivered. Its length is bounded
@@ -800,20 +823,24 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             var unread = new List<string>();
             var ids = bucketState.Value;
 
-            for (int i = 0; i < ids.Count; i++)
+            foreach (var lockId in ids)
             {
-                string lockId = ids[i];
+                // Known to be gone, so there is nothing to read and nothing to charge to the budget.
+                if (_settledLocks.Remove(lockId))
+                {
+                    continue;
+                }
 
                 if (budget <= 0)
                 {
-                    // Out of budget: everything not yet examined stays for the next operation, ahead
+                    // Out of budget: every id that needs a read stays for the next operation, ahead
                     // of the survivors so that operation starts where this one stopped.
-                    unread.AddRange(ids.Skip(i));
-                    break;
+                    unread.Add(lockId);
+                    continue;
                 }
 
-                // Every read counts, not just a restore: after a burst most ids in a due bucket are
-                // for locks already settled, and without this one sweep would read them all.
+                // Every read counts, not just a restore: a lock settled by an earlier activation still
+                // has to be looked up, and without this one sweep could read a whole bucket of them.
                 budget--;
 
                 var lockState = await StateManager.TryGetStateAsync<LockState>($"{lockId}-lock");
@@ -1227,6 +1254,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         var metadata = await GetMetadataAsync();
         await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - 1) });
         await SaveStateAndReapAsync();
+        RememberSettled(lockId);
 
         Logger.LogWarning(
             "Lock {LockId} exceeded MaxDeliveryCount {MaxDeliveryCount}; dead-lettered",
@@ -2434,6 +2462,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         await SetMetadataAsync(metadata with { LockCount = metadata.LockCount - settledIds.Count });
 
         await SaveStateAndReapAsync();
+        settledIds.ForEach(RememberSettled);
 
         Logger.LogDebug("Acknowledged {Count} lock(s)", settledIds.Count);
 
@@ -2775,6 +2804,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         await SetMetadataAsync(metadata with { LockCount = metadata.LockCount - 1 });
 
         await SaveStateAndReapAsync();
+        RememberSettled(lockId);
 
         return dlqActorId;
     }
@@ -2869,6 +2899,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - 1) });
                 await DropExpiredAsync([lockData.Blob]);
                 await SaveStateAndReapAsync();
+                RememberSettled(lockId);
 
                 return new NackResponse
                 {
@@ -2917,6 +2948,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - 1) });
 
             await SaveStateAndReapAsync();
+            RememberSettled(lockId);
 
             Logger.LogDebug("Nacked lock {LockId}; item returned to its original position", lockId);
 

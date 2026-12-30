@@ -19,8 +19,9 @@ public class LockConfig
 
     /// <summary>
     /// Maximum number of lock index entries a single operation's expiry sweep reads, so one Dequeue
-    /// can't stall behind a very large backlog. Every entry counts - expired, still live, or already
-    /// settled - since each is a state read. Any remainder is picked up by the next operation.
+    /// can't stall behind a very large backlog. Every entry read counts, whether its lock turns
+    /// out to be expired, still live or gone; a lock settled since the actor activated is dropped without a
+    /// read, so it doesn't. Any remainder is picked up by the next operation.
     /// </summary>
     public required int SweepBatchSize { get; init; }
 }

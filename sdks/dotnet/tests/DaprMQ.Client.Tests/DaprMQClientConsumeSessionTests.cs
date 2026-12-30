@@ -136,6 +136,44 @@ public class DaprMQClientConsumeSessionTests
     }
 
     [Fact]
+    public async Task ConsumeSessionAsync_SessionLostFrame_ThrowsWithoutWaitingForTheServerToFinish()
+    {
+        // The server releases the session before it ends the call, which can be slow just when leases
+        // are lapsing. Nothing sent on a lost session can still be applied, so there's nothing to wait for.
+        var responses = new LostThenOpenReader();
+        var client = ClientFor(new AsyncDuplexStreamingCall<ConsumeSessionRequest, ConsumeSessionResponse>(
+            new FakeClientStreamWriter<ConsumeSessionRequest>(), responses, Task.FromResult(new Metadata()),
+            () => Status.DefaultSuccess, () => new Metadata(), () => { }));
+
+        await Assert.ThrowsAsync<SessionLostException>(async () =>
+        {
+            await foreach (var _ in client.ConsumeSessionAsync("q", null, 30, 10)) { }
+        });
+
+        Assert.False(responses.WaitedForTheServer, "The SDK waited for the server to end a lost session's call");
+    }
+
+    /// <summary>Reads SessionLost, then nothing: the server hasn't ended the call.</summary>
+    private sealed class LostThenOpenReader : IAsyncStreamReader<ConsumeSessionResponse>
+    {
+        private bool _read;
+
+        public bool WaitedForTheServer { get; private set; }
+        public ConsumeSessionResponse Current { get; } = new() { SessionLost = new SessionLost { Message = "lease lost" } };
+
+        public async Task<bool> MoveNext(CancellationToken cancellationToken)
+        {
+            if (!_read)
+            {
+                return _read = true;
+            }
+            WaitedForTheServer |= !cancellationToken.IsCancellationRequested;
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return false;
+        }
+    }
+
+    [Fact]
     public async Task ConsumeSessionAsync_SessionDrainedFrame_EndsEnumerationWithoutException()
     {
         var (client, _, responses) = CreateClientWithFakeStream();
