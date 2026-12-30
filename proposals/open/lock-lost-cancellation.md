@@ -99,7 +99,7 @@ and with session leases that lapse when renewals queue behind a busy coordinator
 ### Not doing
 
 - **Exactly-once.** The frame can arrive after the handler has already done its side effects, and a
-  broken stream can't deliver it at all. Handlers still need to be idempotent. This only cuts down
+  broken stream can't deliver it at all (see [surviving-disconnects.md](surviving-disconnects.md)). Handlers still need to be idempotent. This only cuts down
   wasted and duplicated work.
 - **Forcing a handler to stop.** Cancellation is cooperative in every SDK but Python. CPU-bound code,
   or calls that don't take the token, keep running. In Python, code between two `await`s does.
