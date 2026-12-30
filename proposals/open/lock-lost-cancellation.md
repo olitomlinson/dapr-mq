@@ -1,5 +1,8 @@
 # Cancel a handler when its message's lock is lost
 
+**Status:** proposed. Revised 2026-12-27 after checking how the Azure Service Bus .NET SDK handles a lost lock
+(see [How Service Bus does it](#how-service-bus-does-it)).
+
 ## Context
 
 A handler has no way to know that its message's lock has gone.
@@ -56,21 +59,40 @@ and with session leases that lapse when renewals queue behind a busy coordinator
 3. **`ConsumeSession` needs no new frame.** `SessionLost` already means every lock in the session is
    gone.
 
-A client that doesn't know frame 4 ignores it, as protobuf does for an unknown `oneof` case, and
-behaves as today.
-
 ### SDKs
 
-1. **One cancellation token per message,** linked to the consumer's shutdown token. The handler gets
-   that token (as `ct` in .NET), so handlers that already respect it stop without any change.
+1. **Per-message cancellation, in each language's own form,** linked to the consumer's shutdown. A
+   handler that respects it stops when the lock goes. This is a deliberate break, made pre-v1: a
+   handler that reads cancellation as shutdown now also sees it on lock loss, and the release notes
+   say so.
+
+   | SDK | What the handler gets | Lock loss | Cleanup that must still run |
+   |---|---|---|---|
+   | .NET | `CancellationToken ct`, as today | Cancels a per-message `CancellationTokenSource` linked to shutdown | Pass `CancellationToken.None` |
+   | Go | `ctx context.Context`, as today | Cancels a per-message `context.WithCancel` | Use `context.WithoutCancel(ctx)` |
+   | TypeScript | `signal: AbortSignal`, as today | Aborts a per-message `AbortController` linked to the stop signal | Don't pass the signal |
+   | Java | New: `context.cancellation()`, with `isCancelled()`, `onCancel(Runnable)` and `lockLostReason()` | Cancels the token; **no thread interrupt** | Don't check the token |
+   | Python | No token: the handler is an asyncio task, as today | `task.cancel()`, raising `CancelledError` at the next `await` | `asyncio.shield`, or `try/finally` |
+
+   - **.NET, Go and TypeScript** already pass the standard type, which HTTP clients, drivers and gRPC
+     accept, so passing it down stops the handler's own calls.
+   - **Java** has no standard token, and JDBC, most HTTP clients and gRPC blocking stubs take none, so
+     the SDK adds its own on the context. Lock loss doesn't interrupt the thread: an interrupt is
+     ignored by most blocking calls, often swallowed, and closes an NIO channel it lands in, which
+     can break a connection shared with other work. Shutdown keeps its interrupt after the drain
+     timeout, as today. A handler blocked in a call that doesn't check the token isn't stopped by a
+     lost lock.
+   - **Python** cancels the task, as shutdown already does. That is asyncio's standard cancellation,
+     and httpx, asyncpg and grpc.aio honour it. A token parameter would be one that no library takes.
+     So Python is the one SDK where lock loss stops a handler without its cooperation.
 2. **`Consume`:** a `lock_lost` frame cancels that message's token. This follows the same pattern as
    `settle_failed`: a callback on `ConsumeOptions` (`OnLockLost`, next to `OnSettleFailed`) that
    `QueueConsumer` maps from lock ID to token. A prefetched message whose lock is lost before its
    handler starts is dropped instead of started.
 3. **Sessions:** the SDK reads the session stream on its own task, separate from the handler. On
    `SessionLost` it cancels every token in that session, then ends the slot's stream as today.
-4. **Why a token was cancelled:** the message context gets `LockLostReason` (null while the lock is
-   held), so a handler can tell "someone else has this message" from "we're shutting down", which it
+4. **Why it was cancelled:** the message context gets `LockLostReason` (`lock_lost_reason` in Python,
+   `lockLostReason()` in Java; null while the lock is held), so a handler can tell "someone else has this message" from "we're shutting down", which it
    checks with the consumer's own stopping state.
 5. **All five SDKs** (.NET, Python, TypeScript, Java, Go), in the same release as the server change.
 
@@ -79,18 +101,55 @@ behaves as today.
 - **Exactly-once.** The frame can arrive after the handler has already done its side effects, and a
   broken stream can't deliver it at all. Handlers still need to be idempotent. This only cuts down
   wasted and duplicated work.
-- **Forcing a handler to stop.** Cancellation is cooperative. CPU-bound code, or calls that don't
-  take a token, keep running.
+- **Forcing a handler to stop.** Cancellation is cooperative in every SDK but Python. CPU-bound code,
+  or calls that don't take the token, keep running. In Python, code between two `await`s does.
 - **Changing the settle path.** An ack after a lost lock still fails with `settle_failed`, exactly as
   today, which also covers the race where the lock lapses a moment before the frame arrives.
+- **Cancelling before redelivery.** Expired locks are swept lazily, at the next dequeue, and the
+  frame waits for the renewal loop's next tick. Another consumer can be handed the item before the
+  first handler is cancelled. The proposal shortens the overlap; it doesn't remove it.
+- **Non-streaming consumers.** `DequeueLocked` with a manual ack over HTTP, and the HTTP sinks, get
+  no signal. They still learn of the loss when the settle fails.
+
+### Trade-off: stopping partway
+
+A handler cancelled halfway can leave a side effect half done, where today it would have finished
+and only its ack would fail. For an idempotent handler this costs nothing, since the redelivery
+finishes the work. Cleanup that must run after cancellation uses the last column of the SDK table
+above.
 
 ## Alternatives considered
 
 | Alternative | Why not |
 |---|---|
-| A separate lock-lost signal (an event or a second token), leaving the handler's token for shutdown only. Azure Service Bus does this, I believe, with `MessageLockLostAsync` and `SessionLockLostAsync`; worth confirming. | Handlers would have to opt in to something new, so existing ones get no benefit. A single token plus `LockLostReason` gives the same information, and every handler that already respects `ct` benefits. Revisit if users need to keep working after a lock loss, for example to clean up. |
+| A separate lock-lost signal (an event or a second token), leaving the handler's token for shutdown only, as Azure Service Bus does ([below](#how-service-bus-does-it)) | Every handler would have to opt in, and one that doesn't keeps doing the wasted, duplicated work this proposal is for. Service Bus's reason, not changing what existing handlers see, doesn't apply before v1. A single token plus `LockLostReason` gives the same information. Revisit if users need to keep working after a lock loss more often than `CancellationToken.None` on cleanup calls covers. |
 | The SDK works out lock loss locally, from `lock_expires_at` and the renewal cap | The client can't see server-side renewals or `ExtendLockBatch` outcomes, so it would cancel healthy handlers or miss real losses. |
 | Report loss at the moment renewal stops, rather than at expiry | Cancels a handler that could still finish and ack inside the remaining lock TTL. |
+
+## How Service Bus does it
+
+From `Azure.Messaging.ServiceBus` on `main` (`ProcessMessageEventArgs.cs`, `ProcessSessionMessageEventArgs.cs`,
+`ReceiverManager.cs`, `SessionReceiverManager.cs`), checked 2026-12-27. The events were added in 7.16.0
+(2023-08).
+
+- **The handler's `CancellationToken` is the processor's,** cancelled only by `StopProcessingAsync`.
+  Lock loss doesn't touch it.
+- **`MessageLockLostAsync`** on `ProcessMessageEventArgs` is raised from an internal per-message
+  token, which is cancelled:
+  - when `LockedUntil` passes, by a timer that each successful renewal resets;
+  - on a non-transient renewal failure, straight away. Transient failures are retried.
+
+  `MessageLockLostEventArgs` carries the message and `LockLostException`, null for plain expiry. It
+  is registered only while the handler runs, skipped once the message is settled, and raised at most
+  once.
+- **At `MaxAutoLockRenewalDuration`** the renewal loop just stops. Nothing is raised then; the event
+  fires when the last renewed lock expires. This proposal reports at the same moment.
+- **`SessionLockLostAsync`** works the same way for the session lock, and carries
+  `SessionLockedUntil`. The session handler's token is documented as cancelled on session lock loss,
+  but in the code only indirectly: a later receive or settle has to throw `SessionLockLost` first.
+
+So this proposal matches Service Bus on when a loss is reported, and differs on how: one token
+instead of an opt-in event.
 
 ## Tests (TDD order, per CLAUDE.md)
 
@@ -107,7 +166,11 @@ behaves as today.
    - Shutdown still cancels every handler.
    - A prefetched lost message isn't started.
    - `SessionQueueConsumer` cancels the running handlers on `SessionLost`.
-4. **Other SDKs:** the same cases in each SDK's consumer tests.
+4. **Other SDKs:** the same cases in each SDK's consumer tests, plus:
+   - **Java:** lock loss cancels `context.cancellation()` and doesn't interrupt the handler thread;
+     shutdown past the drain timeout still interrupts.
+   - **Python:** lock loss cancels only the affected handler's task, and the consumer doesn't treat
+     that `CancelledError` as its own shutdown.
 
 ## Open questions
 
