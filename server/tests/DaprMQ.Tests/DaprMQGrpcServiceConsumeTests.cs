@@ -27,6 +27,9 @@ public class DaprMQGrpcServiceConsumeTests
 
         public void Complete() => _channel.Writer.TryComplete();
 
+        /// <summary>The connection drops, rather than the client closing the stream.</summary>
+        public void Break() => _channel.Writer.TryComplete(new IOException("connection reset"));
+
         public async Task<bool> MoveNext(CancellationToken cancellationToken)
         {
             if (await _channel.Reader.WaitToReadAsync(cancellationToken))
@@ -56,8 +59,16 @@ public class DaprMQGrpcServiceConsumeTests
 
         public WriteOptions? WriteOptions { get; set; }
 
+        /// <summary>Writes after this many fail, as they do once the connection has gone.</summary>
+        public int FailAfter { get; init; } = int.MaxValue;
+
         public async Task WriteAsync(T message)
         {
+            if (_written.Count >= FailAfter)
+            {
+                throw new IOException("connection reset");
+            }
+
             if (Interlocked.Increment(ref _writing) > 1)
             {
                 ConcurrentWriteSeen = true;
@@ -95,13 +106,15 @@ public class DaprMQGrpcServiceConsumeTests
         };
 
     private static ConsumeRequest Start(int prefetchCount = 5, int lockTtlSeconds = 30, bool competing = true,
-        ConsumeLockRenewal renewal = ConsumeLockRenewal.RenewDelivered, int maxRenewalSeconds = 0) =>
+        ConsumeLockRenewal renewal = ConsumeLockRenewal.RenewDelivered, int maxRenewalSeconds = 0,
+        bool keepLocksOnBreak = false, params ConsumeHeldLock[] held) =>
         new()
         {
             Start = new ConsumeStart
             {
                 QueueId = "q", PrefetchCount = prefetchCount, LockTtlSeconds = lockTtlSeconds, AllowCompetingConsumers = competing,
-                LockRenewal = renewal, MaxRenewalSeconds = maxRenewalSeconds
+                LockRenewal = renewal, MaxRenewalSeconds = maxRenewalSeconds,
+                KeepLocksOnBreak = keepLocksOnBreak, HeldLocks = { held }
             }
         };
 
@@ -723,6 +736,120 @@ public class DaprMQGrpcServiceConsumeTests
         await task;
 
         Assert.Equal(new[] { "lock-1", "lock-3" }, nacked.OrderBy(id => id));
+    }
+
+    [Theory]
+    [InlineData(true, true, false)]  // a break leaves the locks to be reclaimed
+    [InlineData(true, false, true)]  // closing always returns the items
+    [InlineData(false, true, true)]  // a consumer that can't reclaim gets them returned
+    public async Task Consume_StreamEnd_ReturnsItemsUnlessItBrokeAndTheConsumerKeepsItsLocks(bool keep, bool breaks, bool returned)
+    {
+        SetupDequeue([Item("lock-1"), Item("lock-2")]);
+        var nacked = SetupNack();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 2, keepLocksOnBreak: keep));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => Delivered(writer).Count() == 2);
+        if (breaks) reader.Break(); else reader.Complete();
+        await task;
+
+        Assert.Equal(returned ? ["lock-1", "lock-2"] : [], nacked.Order());
+    }
+
+    [Fact]
+    public async Task Consume_BreaksPartWayThroughABatch_ReturnsTheItemsTheClientNeverSaw()
+    {
+        // The client can't reclaim what it was never sent, so waiting out those locks would help nobody.
+        SetupDequeue([Item("lock-1"), Item("lock-2"), Item("lock-3")]);
+        var nacked = SetupNack();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse> { FailAfter = 1 };
+        reader.Add(Start(prefetchCount: 3, keepLocksOnBreak: true));
+
+        await Assert.ThrowsAsync<IOException>(() => CreateService().Consume(reader, writer, _mockContext.Object));
+
+        Assert.Equal(["lock-2", "lock-3"], nacked.Order());
+    }
+
+    [Fact]
+    public async Task Consume_HeldLocks_AreRenewedFirst_CountAgainstTheWindow_AndSettleHere()
+    {
+        var requests = SetupDequeue();
+        var acked = SetupAck();
+        SetupNack();
+        var extends = SetupExtend();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 3, renewal: ConsumeLockRenewal.RenewStarted, held:
+            [new ConsumeHeldLock { LockId = "lock-1", StartedSecondsAgo = 5 }, new ConsumeHeldLock { LockId = "lock-2" }]));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => !requests.IsEmpty);
+        reader.Add(new ConsumeRequest { Ack = new ConsumeAck { LockId = "lock-1" } });
+        await WaitUntilAsync(() => !acked.IsEmpty);
+        reader.Complete();
+        await task;
+
+        Assert.Equal(["lock-1", "lock-2"], Assert.Single(extends).LockIds.Order()); // one not started is checked too
+        Assert.Equal(1, requests.First().Count);
+        Assert.Equal(["lock-1"], acked);
+        Assert.DoesNotContain(writer.Written, r => r.PayloadCase == ConsumeResponse.PayloadOneofCase.SettleFailed);
+        Assert.Empty(Lost(writer));
+    }
+
+    [Fact]
+    public async Task Consume_HeldLockTheQueueNoLongerHas_IsReportedLost()
+    {
+        SetupDequeue();
+        SetupNack();
+        SetupExtend(id => id == "lock-1" ? "LOCK_EXPIRED" : "EXTENDED");
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 2, held: [new ConsumeHeldLock { LockId = "lock-1" }, new ConsumeHeldLock { LockId = "lock-2" }]));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => Lost(writer).Count > 0);
+        reader.Complete();
+        await task;
+
+        var lost = Assert.Single(Lost(writer));
+        Assert.Equal(("lock-1", "LOCK_EXPIRED"), (lost.LockId, lost.Reason));
+    }
+
+    [Fact]
+    public async Task Consume_HeldLock_KeepsItsRenewalLimitFromWhenItsHandlerStarted()
+    {
+        SetupDequeue();
+        SetupNack();
+        var extends = SetupExtend();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 1, lockTtlSeconds: 1, renewal: ConsumeLockRenewal.RenewStarted, maxRenewalSeconds: 30,
+            held: [new ConsumeHeldLock { LockId = "lock-1", StartedSecondsAgo = 60 }]));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => Lost(writer).Count > 0);
+        reader.Complete();
+        await task;
+
+        Assert.Single(extends); // the reclaim itself, then no more
+        Assert.Equal("RENEWAL_LIMIT", Assert.Single(Lost(writer)).Reason);
+    }
+
+    [Theory]
+    [InlineData(1001, "l")]
+    [InlineData(1, "")]
+    public async Task Consume_InvalidHeldLocks_EndsWithError(int count, string prefix)
+    {
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(held: Enumerable.Range(0, count).Select(i => new ConsumeHeldLock { LockId = prefix == "" ? "" : prefix + i }).ToArray()));
+
+        await CreateService().Consume(reader, writer, _mockContext.Object).WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.Equal("INVALID_ARGUMENT", Assert.Single(writer.Written).Error?.ErrorCode);
     }
 
     [Fact]

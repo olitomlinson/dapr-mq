@@ -69,6 +69,10 @@ spec:
           value: {{ .Values.blobStore.inlineMaxBytes | int64 | quote }}
         - name: DAPRMQ_SEGMENT_MAX_BYTES
           value: {{ .Values.segmentMaxBytes | default 2097152 | int64 | quote }}
+        - name: DAPRMQ_KEEPALIVE_PING_DELAY_SECONDS
+          value: {{ .Values.gateway.keepAlive.pingDelaySeconds | int64 | quote }}
+        - name: DAPRMQ_KEEPALIVE_PING_TIMEOUT_SECONDS
+          value: {{ .Values.gateway.keepAlive.pingTimeoutSeconds | int64 | quote }}
         - name: DAPRMQ_INLINE_DELIVERY_MAX_BYTES
           value: {{ .Values.blobStore.inlineDeliveryMaxBytes | int64 | quote }}
         - name: DAPRMQ_OBJECT_MAX_BYTES

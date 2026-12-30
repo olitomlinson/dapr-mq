@@ -1349,8 +1349,9 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     /// Managed consume loop for a plain (non-session) queue: keeps up to prefetch_count locked items
     /// delivered, refills as Ack/Nack/DeadLetter frames settle them, and renews the locks of every
     /// delivered-but-unsettled item shortly before each expires (see RenewAt) for as long as the
-    /// stream is open, so the client never calls ExtendLock. When the stream ends, every item still outstanding is nacked straight back to its
-    /// position rather than waiting out its lock.
+    /// stream is open, so the client never calls ExtendLock. When the client closes the stream, every item
+    /// still outstanding is nacked straight back to its position rather than waiting out its lock. When the
+    /// stream breaks, a client that asked to keep its locks reclaims them on its next stream instead.
     /// </summary>
     public override async Task Consume(
         IAsyncStreamReader<ConsumeRequest> requestStream,
@@ -1391,6 +1392,11 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             await WriteAsync(Error("INVALID_ARGUMENT", "queue_id is required"));
             return;
         }
+        if (start.HeldLocks.Count > MaxSettleBatchSize || start.HeldLocks.Any(l => string.IsNullOrWhiteSpace(l.LockId)))
+        {
+            await WriteAsync(Error("INVALID_ARGUMENT", $"held_locks takes at most {MaxSettleBatchSize} locks, each with a lock_id"));
+            return;
+        }
 
         var prefetchCount = Math.Clamp(start.PrefetchCount > 0 ? start.PrefetchCount : 1, 1, 1000);
         var lockTtlSeconds = Math.Clamp(start.LockTtlSeconds > 0 ? start.LockTtlSeconds : 30, 1, 300);
@@ -1399,9 +1405,15 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
         _logger.LogDebug("gRPC Consume request for queue {QueueId}, prefetch={Prefetch}", start.QueueId, prefetchCount);
 
-        // Locks delivered and not yet settled: renewed while the stream is open (see LockRenewalPolicy),
-        // nacked when it ends.
+        // Locks delivered and not yet settled: renewed while the stream is open (see LockRenewalPolicy).
+        // When it ends they're nacked, or left for the client to reclaim. The ones it's reclaiming now
+        // from an earlier stream join them, due for renewal at once, which finds any it has lost.
         var outstanding = new ConcurrentDictionary<string, OutstandingLock>();
+        foreach (var held in start.HeldLocks)
+        {
+            outstanding[held.LockId] = OutstandingLock.Reclaimed(held.HasStartedSecondsAgo ? UnixNow() - Math.Max(held.StartedSecondsAgo, 0) : null);
+        }
+        var closedByClient = false;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
 
         // Released when settles drain the window to half full, so the poll loop refills while the
@@ -1475,6 +1487,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
                     settles.Writer.TryWrite(req);
                 }
+                closedByClient = true; // a connection that breaks throws instead
             }
             catch (OperationCanceledException)
             {
@@ -1601,9 +1614,13 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 }
 
                 idleWait = PollInterval;
+                // All of them before any is written, so a stream that ends part-way still accounts for the rest.
                 foreach (var item in dequeueResult.Items)
                 {
                     outstanding[item.LockId] = new OutstandingLock(item.LockExpiresAt);
+                }
+                foreach (var item in dequeueResult.Items)
+                {
                     var payload = await _payloads.DeliverAsync(start.QueueId, item, context.CancellationToken);
                     var delivered = new ConsumeDelivered
                     {
@@ -1623,6 +1640,10 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     if (item.OriginalExpiryTtlSeconds is int originalExpiryTtlSeconds) delivered.OriginalExpiryTtlSeconds = originalExpiryTtlSeconds;
                     CopyProperties(item.ApplicationProperties, delivered.ApplicationProperties);
                     await WriteAsync(new ConsumeResponse { Delivered = delivered });
+                    if (outstanding.TryGetValue(item.LockId, out var sent))
+                    {
+                        sent.Delivered = true;
+                    }
                 }
             }
         }
@@ -1643,9 +1664,12 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 _logger.LogWarning(ex, "Error awaiting Consume reader or settler for queue {QueueId}", start.QueueId);
             }
 
-            // Return what the client never settled to its position now, not when its lock lapses.
-            await Task.WhenAll(outstanding.Keys.Select(async lockId =>
+            // Return what the client never settled to its position now, not when its lock lapses. After a
+            // break, a client that reclaims its locks keeps them, except on items it was never sent.
+            var keepLocks = start.KeepLocksOnBreak && !closedByClient;
+            await Task.WhenAll(outstanding.Where(l => !keepLocks || !l.Value.Delivered).Select(async l =>
             {
+                var lockId = l.Key;
                 using var settleCts = new CancellationTokenSource(SettleTimeout);
                 try
                 {
@@ -1772,7 +1796,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     private sealed record LockRenewalPolicy(bool StartedOnly, int MaxSeconds)
     {
         public bool Renews(OutstandingLock held, double now) =>
-            !StartedOnly || (held.StartedAt is { } startedAt && (MaxSeconds == 0 || now - startedAt < MaxSeconds));
+            !StartedOnly || held.Reclaiming || (held.StartedAt is { } startedAt && (MaxSeconds == 0 || now - startedAt < MaxSeconds));
     }
 
     /// <summary>One delivered, unsettled lock: its expiry, its next renewal (see RenewAt), and when a handler started it.</summary>
@@ -1783,6 +1807,15 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         public double ExpiresAt { get; private set; } = expiresAt;
         public double RenewAt { get; private set; } = DaprMQGrpcService.RenewAt(expiresAt);
         public double? StartedAt { get; private set; }
+
+        /// <summary>Whether the client was sent the item, on this stream or an earlier one.</summary>
+        public volatile bool Delivered;
+
+        /// <summary>Held from an earlier stream, and not yet checked with the queue: the next renewal does that.</summary>
+        public bool Reclaiming { get; private set; }
+
+        public static OutstandingLock Reclaimed(double? startedAt) =>
+            new(UnixNow()) { StartedAt = startedAt, Reclaiming = true, Delivered = true };
 
         public void MarkStarted()
         {
@@ -1798,6 +1831,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             {
                 ExpiresAt = expiresAt;
                 RenewAt = DaprMQGrpcService.RenewAt(expiresAt);
+                Reclaiming = false;
             }
         }
 

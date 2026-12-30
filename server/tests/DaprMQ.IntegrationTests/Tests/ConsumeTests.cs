@@ -4,6 +4,7 @@ using System.Text.Json;
 using Grpc.Core;
 using Grpc.Net.Client;
 using DaprMQ.IntegrationTests.Fixtures;
+using DaprMQ.IntegrationTests.Infrastructure;
 using DaprMQ.ApiServer.Models;
 using DaprMQ.ApiServer.Grpc;
 using GrpcService = DaprMQ.ApiServer.Grpc.DaprMQ;
@@ -20,10 +21,10 @@ public class ConsumeTests(DaprTestFixture fixture)
 {
     private string NewQueueId() => $"{fixture.QueueId}-consume-{Guid.NewGuid():N}";
 
-    private GrpcService.DaprMQClient CreateGrpcClient()
+    private GrpcService.DaprMQClient CreateGrpcClient(string? url = null)
     {
         AppContext.SetSwitch("System.Net.Http.SocketsHttpHandler.Http2UnencryptedSupport", true);
-        var channel = GrpcChannel.ForAddress(fixture.GrpcUrl, new GrpcChannelOptions
+        var channel = GrpcChannel.ForAddress(url ?? fixture.GrpcUrl, new GrpcChannelOptions
         {
             HttpHandler = new SocketsHttpHandler()
         });
@@ -208,6 +209,94 @@ public class ConsumeTests(DaprTestFixture fixture)
         // Well inside the 300s lock: the item is back because the stream nacked it on the way out.
         var dequeue = await fixture.ApiClient.PostAsync($"/queue/{queueId}/dequeue", null);
         Assert.Equal(HttpStatusCode.OK, dequeue.StatusCode);
+    }
+
+    private async Task<HttpResponseMessage> DequeueCompetingAsync(string queueId) =>
+        await fixture.ApiClient.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"/queue/{queueId}/dequeue")
+        {
+            Headers = { { "daprmq-require-ack", "true" }, { "daprmq-allow-competing-consumers", "true" } }
+        });
+
+    [Fact]
+    public async Task Consume_BrokenConnection_KeepsTheLock_AndANewStreamReclaimsAndAcksIt()
+    {
+        var queueId = NewQueueId();
+        await EnqueueAsync(queueId, new { seq = 1 });
+        await using var proxy = new TcpProxy(fixture.GrpcUrl);
+
+        using var broken = CreateGrpcClient(proxy.Url).Consume();
+        var start = Start(queueId, prefetchCount: 1);
+        start.Start.KeepLocksOnBreak = true;
+        await broken.RequestStream.WriteAsync(start);
+        var delivered = (await NextAsync(broken)).Delivered;
+        proxy.BreakConnections();
+        await Task.Delay(TimeSpan.FromSeconds(2)); // long enough for the server to see the break
+
+        using (var other = await DequeueCompetingAsync(queueId))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, other.StatusCode); // still ours
+        }
+
+        using var call = CreateGrpcClient().Consume();
+        start.Start.HeldLocks.Add(new ConsumeHeldLock { LockId = delivered.LockId, StartedSecondsAgo = 2 });
+        await call.RequestStream.WriteAsync(start);
+        await call.RequestStream.WriteAsync(new ConsumeRequest { Ack = new ConsumeAck { LockId = delivered.LockId } });
+        await call.RequestStream.CompleteAsync();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Assert.False(await call.ResponseStream.MoveNext(cts.Token), "Expected no frames: the ack was accepted and nothing was redelivered");
+        using var after = await fixture.ApiClient.PostAsync($"/queue/{queueId}/dequeue", null);
+        Assert.Equal(HttpStatusCode.NoContent, after.StatusCode);
+    }
+
+    [Fact]
+    public async Task Consume_ReclaimingALockThatExpired_ReportsItLost()
+    {
+        var queueId = NewQueueId();
+        await EnqueueAsync(queueId, new { seq = 1 });
+        await using var proxy = new TcpProxy(fixture.GrpcUrl);
+
+        using var broken = CreateGrpcClient(proxy.Url).Consume();
+        var start = Start(queueId, prefetchCount: 1, lockTtlSeconds: 2);
+        start.Start.KeepLocksOnBreak = true;
+        await broken.RequestStream.WriteAsync(start);
+        var delivered = (await NextAsync(broken)).Delivered;
+        proxy.BreakConnections();
+        await Task.Delay(TimeSpan.FromSeconds(4));
+
+        using var call = CreateGrpcClient().Consume();
+        start.Start.HeldLocks.Add(new ConsumeHeldLock { LockId = delivered.LockId });
+        await call.RequestStream.WriteAsync(start);
+
+        Assert.Equal(delivered.LockId, (await NextLockLostAsync(call)).LockId);
+        await call.RequestStream.CompleteAsync();
+    }
+
+    [Fact]
+    public async Task Consume_ConnectionGoesSilent_ServerNoticesAndStopsRenewing()
+    {
+        // Nothing closes, so only an unanswered ping tells the server: 10s to send it, 10s to give up.
+        var queueId = NewQueueId();
+        await EnqueueAsync(queueId, new { seq = 1 });
+        await using var proxy = new TcpProxy(fixture.GrpcUrl);
+
+        using var silent = CreateGrpcClient(proxy.Url).Consume();
+        var start = Start(queueId, prefetchCount: 1, lockTtlSeconds: 2);
+        start.Start.KeepLocksOnBreak = true;
+        await silent.RequestStream.WriteAsync(start);
+        await NextAsync(silent);
+        proxy.GoSilent();
+
+        var deadline = DateTime.UtcNow.AddSeconds(35);
+        var status = HttpStatusCode.NoContent;
+        while (status != HttpStatusCode.OK && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(500);
+            using var response = await DequeueCompetingAsync(queueId);
+            status = response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, status);
     }
 
     [Fact]
