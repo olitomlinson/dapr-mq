@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261230T142717Z_python_ci-ubuntu-latest_queue-drain-slow",
+  "timestampUtc": "2026-12-30T14:27:17.177195+00:00",
+  "sdk": {
+    "name": "python",
+    "version": "0.0.0a0",
+    "runtime": "CPython 3.12.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "a832d7dcb7c6923ab2a86b3f3bf13e25ed1dd2aa",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 1,
+    "schedulerReplicas": 3,
+    "loadBalancer": false,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "pr",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain-slow",
+    "key": "queue:3000@100ms/active100",
+    "params": {
+      "messages": 3000,
+      "settleMs": 100,
+      "maxActiveMessages": 100,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 0,
+      "tailMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 0.35941928699998016,
+    "wallClockSeconds": 5.708174127000007,
+    "messagesPerSecond": 525.5621032669308,
+    "idealSeconds": 3.0,
+    "efficiency": 0.5255621032669308,
+    "timeToFirstMessageSeconds": 0.020558293000021877,
+    "peakConcurrentHandlers": 100,
+    "deliveryLatencyMs": {
+      "count": 3000,
+      "mean": 2902.019333333333,
+      "p50": 2913,
+      "p95": 5548,
+      "p99": 5676,
+      "max": 5679
+    },
+    "messagesHandled": 3000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 8
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        600,
+        750,
+        300,
+        463,
+        500,
+        387
+      ],
+      "busyHandlers": [
+        64.275,
+        71.032,
+        34.59,
+        46.743,
+        45.247,
+        38.754
+      ]
+    }
+  }
+}
