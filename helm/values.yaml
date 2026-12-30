@@ -114,6 +114,12 @@ gateway:
   httpPort: 8080
   grpcPort: 8081
 
+  # A gRPC connection quiet for pingDelaySeconds is pinged, and dropped if it doesn't answer within
+  # pingTimeoutSeconds. Until then the gateway goes on renewing a vanished client's locks.
+  keepAlive:
+    pingDelaySeconds: 10
+    pingTimeoutSeconds: 10
+
   # Resource limits and requests
   resources:
     requests:

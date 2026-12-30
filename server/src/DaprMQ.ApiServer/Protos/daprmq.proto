@@ -757,6 +757,23 @@ message ConsumeStart {
   // With RENEW_STARTED: stop renewing a started lock this many seconds after it started (0 = no
   // limit), so a stuck handler can't hold its item forever. Service Bus's MaxAutoLockRenewalDuration.
   int32 max_renewal_seconds = 6;
+
+  // If the stream breaks, leave its locks to run until they expire, so this consumer can open a new
+  // stream and reclaim them with held_locks. When false, a break returns the items at once. Closing
+  // the stream always returns them at once.
+  bool keep_locks_on_break = 7;
+
+  // Locks this consumer still holds from a stream that ended (at most 1000). Each is renewed and joins
+  // this stream as if delivered on it; one the queue no longer holds gets a LockLost.
+  repeated ConsumeHeldLock held_locks = 8;
+}
+
+message ConsumeHeldLock {
+  string lock_id = 1;
+
+  // How long ago a handler started the item, so max_renewal_seconds counts from then. Unset if no
+  // handler has.
+  optional int32 started_seconds_ago = 2;
 }
 
 enum ConsumeLockRenewal {

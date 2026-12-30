@@ -1,19 +1,20 @@
 using System.Net;
 using System.Net.Sockets;
 
-namespace DaprMQ.Client.IntegrationTests.Infrastructure;
+namespace DaprMQ.IntegrationTests.Infrastructure;
 
 /// <summary>
-/// Forwards a local port to the server so a test can break every open connection (QC-06) without
-/// restarting a container, which would re-map its host ports.
+/// Forwards a local port to the server so a test can break or silently cut every open connection
+/// without restarting a container, which would re-map its host ports.
 /// </summary>
-internal sealed class TcpProxy : IAsyncDisposable
+public sealed class TcpProxy : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly Uri _target;
     private readonly CancellationTokenSource _cts = new();
     private readonly List<TcpClient> _open = [];
     private readonly Task _accepting;
+    private volatile bool _silent;
 
     public TcpProxy(string targetUrl)
     {
@@ -42,6 +43,12 @@ internal sealed class TcpProxy : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Discards everything sent either way from now on and closes nothing, as when a node or its network
+    /// disappears: neither end is told.
+    /// </summary>
+    public void GoSilent() => _silent = true;
+
     private async Task AcceptAsync()
     {
         try
@@ -65,11 +72,19 @@ internal sealed class TcpProxy : IAsyncDisposable
         }
     }
 
-    private static async Task PipeAsync(TcpClient from, TcpClient to)
+    private async Task PipeAsync(TcpClient from, TcpClient to)
     {
         try
         {
-            await from.GetStream().CopyToAsync(to.GetStream());
+            var buffer = new byte[81920];
+            int read;
+            while ((read = await from.GetStream().ReadAsync(buffer)) > 0)
+            {
+                if (!_silent)
+                {
+                    await to.GetStream().WriteAsync(buffer.AsMemory(0, read));
+                }
+            }
         }
         catch (Exception)
         {

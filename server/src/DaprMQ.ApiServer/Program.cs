@@ -43,8 +43,16 @@ var propertiesConfig = new ApplicationPropertiesConfig
     MaxBytes = builder.Configuration.GetValue("DAPRMQ_PROPERTIES_MAX_BYTES", 64 * 1024)
 };
 
+// A client that disappears without closing its connection leaves its streams open, and the server goes on
+// renewing their locks. Pinging a quiet connection, and dropping one that doesn't answer, ends them.
+var keepAlivePingDelay = TimeSpan.FromSeconds(builder.Configuration.GetValue("DAPRMQ_KEEPALIVE_PING_DELAY_SECONDS", 10));
+var keepAlivePingTimeout = TimeSpan.FromSeconds(builder.Configuration.GetValue("DAPRMQ_KEEPALIVE_PING_TIMEOUT_SECONDS", 10));
+
 builder.WebHost.UseKestrel(options =>
 {
+    options.Limits.Http2.KeepAlivePingDelay = keepAlivePingDelay;
+    options.Limits.Http2.KeepAlivePingTimeout = keepAlivePingTimeout;
+
     // Properties at the cap, percent-encoded, as enqueue-stream headers: past Kestrel's 32 KiB default.
     options.Limits.MaxRequestHeadersTotalSize = Math.Max(options.Limits.MaxRequestHeadersTotalSize,
         ApplicationPropertyHeaders.MaxHeaderBytes(propertiesConfig));

@@ -579,7 +579,7 @@ See [design/scheduled-delivery.md](design/scheduled-delivery.md) for how it work
 
 A managed consume loop for a plain queue, gRPC only: `rpc Consume(stream ConsumeRequest) returns (stream ConsumeResponse)`. Instead of polling `DequeueLocked`, the client opens one stream and the server pushes locked items to it.
 
-1. The client sends `Start { queue_id, prefetch_count, lock_ttl_seconds, allow_competing_consumers, lock_renewal, max_renewal_seconds }` first. `prefetch_count` (1-1000, default 1) is how many delivered-but-unsettled items the stream holds; `lock_ttl_seconds` is 1-300, default 30. `lock_renewal` and `max_renewal_seconds` choose which locks are renewed (see **Locks**).
+1. The client sends `Start { queue_id, prefetch_count, lock_ttl_seconds, allow_competing_consumers, lock_renewal, max_renewal_seconds, keep_locks_on_break, held_locks }` first. `prefetch_count` (1-1000, default 1) is how many delivered-but-unsettled items the stream holds; `lock_ttl_seconds` is 1-300, default 30. `lock_renewal` and `max_renewal_seconds` choose which locks are renewed (see **Locks**), and the last two let a consumer survive a dropped connection (see **Dropped connections**).
 2. The server sends a `Delivered { lock_id, payload | payload_raw, content_type, priority, lock_expires_at, delivery_count, expiry_at, expiry_ttl_seconds, original_expiry_ttl_seconds }` frame per item. `delivery_count` counts this delivery: 1 is the first, 2 the first redelivery after a nack or a lapsed lock. The last three are optional; see [Message Expiry](#message-expiry).
 3. The client settles each item with an `Ack`, `Nack` or `DeadLetter` frame carrying its `lock_id`. When settles bring the window down to half, the server dequeues more.
 
@@ -587,7 +587,17 @@ A managed consume loop for a plain queue, gRPC only: `rpc Consume(stream Consume
 
 - `RENEW_DELIVERED` (the default): every delivered, unsettled item.
 - `RENEW_STARTED`: only items the client has reported with a `Started { lock_ids }` frame, the way Service Bus renews only messages a handler is processing. An item never reported started runs out its lock and goes back to the queue, which counts as a delivery (its `delivery_count` goes up), and its slot in the window is refilled. So a `prefetch_count` well above what the client handles within the TTL makes items cycle until they're dead-lettered without ever being handled, as with Service Bus prefetch: keep it near the number of concurrent handlers. A started item's lock is renewed until `max_renewal_seconds` after it started (0 = no limit), Service Bus's `MaxAutoLockRenewalDuration`. A `Started` for a lock that has already lapsed gets `SettleFailed` with `LOCK_EXPIRED`.
- When the stream ends, the server nacks every item still unsettled, so each goes back to its original position straight away; if the server itself goes away, the locks lapse after `lock_ttl_seconds` as usual.
+ When the client closes the stream, the server nacks every item still unsettled, so each goes back to its original position straight away. If the server itself goes away, the locks lapse after `lock_ttl_seconds` as usual.
+
+**Dropped connections.** By default a broken stream is treated like a closed one: its unsettled items go back at once. With `keep_locks_on_break`, the server leaves their locks to run instead, so the client can carry on with them:
+
+1. It opens a new stream, on any gateway, and lists the locks it still holds in `held_locks`, each `{ lock_id, started_seconds_ago }` (at most 1000). `started_seconds_ago` is when a handler started the item, so `max_renewal_seconds` still counts from then; leave it out if none has.
+2. The server renews each one before it dequeues anything. It then counts against `prefetch_count` and is settled on the new stream, as if delivered there. Its `delivery_count` doesn't change.
+3. A lock the queue no longer holds gets a `LockLost` frame.
+
+The cost is a slower recovery from a crash, which the server can't tell from a dropped connection: the items wait for their locks to expire. An item the server had dequeued but not yet written to the stream goes back at once either way.
+
+A client that vanishes without closing its connection is noticed by an unanswered ping, within about 20 seconds by default (`gateway.keepAlive` in the [Helm chart](../helm/README.md)). A proxy that answers pings itself hides this.
 
 **Lost locks.** When an unsettled item's lock is lost, the server sends `LockLost { lock_id, reason }` and the stream carries on. The item may be delivered again, here or to another consumer, and settling the lost delivery fails, so a handler still working on it should stop. `reason` is one of:
 

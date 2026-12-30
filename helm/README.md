@@ -239,6 +239,8 @@ Raising it doesn't raise the SDKs' 16 MiB receive limit, so an item over that ca
 | `gateway.replicaCount` | Number of gateway replicas | `3` |
 | `gateway.httpPort` | HTTP REST API port (always exposed) | `8080` |
 | `gateway.grpcPort` | gRPC API port (always exposed) | `8081` |
+| `gateway.keepAlive.pingDelaySeconds` | Ping a gRPC connection that has been quiet this long (at least 1) | `10` |
+| `gateway.keepAlive.pingTimeoutSeconds` | Drop it if the ping isn't answered within this (at least 1) | `10` |
 | `gateway.resources.*` | Resource limits (same as worker) | See values.yaml |
 
 ### Autoscaling Configuration
