@@ -108,8 +108,8 @@ redelivered at once. With this change they wait for their locks to expire, up to
 queue without competing consumers, everyone waits.
 
 A consumer that shuts down properly is not affected, which is why sections 3 and 4 belong with section 2. Crashes should
-be rare, and rollouts are not. Azure Service Bus has the same cost ([below](#how-service-bus-does-it)). A user who needs faster recovery can lower `LockTtl`, which also
-leaves less time to reconnect.
+be rare, and rollouts are not. Azure Service Bus has the same cost ([below](#how-service-bus-does-it)). A user who needs
+faster recovery can lower `LockTtl`, which also leaves less time to reconnect.
 
 ## How Service Bus does it
 
@@ -192,7 +192,8 @@ follows the tests. We haven't run them, and the documentation doesn't promise th
 
 1. **Does a crash need a shorter wait than `LockTtl`?** The gateway could shorten the locks when a stream breaks, to 15
    seconds for example.
-   - *Recommendation:* start without it. It would also cut the time a healthy consumer has to reconnect.
+   - *Decided (2026-12-30):* no. Waiting up to `LockTtl` after a crash is acceptable. A shorter wait would also cut the
+     time a healthy consumer has to reconnect.
 2. **Should the SDKs send gRPC keepalive pings?** None does today, so a connection that goes silent can go unnoticed on
    both sides, and the locks may expire before the client tries to reconnect.
    - *Recommendation:* yes, in phase 1. Reclaiming only works if the break is noticed in time.
