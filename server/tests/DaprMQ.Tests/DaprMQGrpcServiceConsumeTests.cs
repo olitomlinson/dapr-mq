@@ -173,7 +173,7 @@ public class DaprMQGrpcServiceConsumeTests
         return nacked;
     }
 
-    private ConcurrentQueue<ActorModels.ExtendLockBatchRequest> SetupExtend()
+    private ConcurrentQueue<ActorModels.ExtendLockBatchRequest> SetupExtend(Func<string, string>? outcome = null)
     {
         var extends = new ConcurrentQueue<ActorModels.ExtendLockBatchRequest>();
         _queue.Setup(i => i.InvokeMethodAsync<ActorModels.ExtendLockBatchRequest, ActorModels.ExtendLockBatchResponse>(
@@ -182,7 +182,7 @@ public class DaprMQGrpcServiceConsumeTests
             .ReturnsAsync((ActorId _, string _, ActorModels.ExtendLockBatchRequest req, CancellationToken _) => new ActorModels.ExtendLockBatchResponse
             {
                 Success = true,
-                Results = req.LockIds.Select(id => new ActorModels.ExtendLockResult { LockId = id, Outcome = "EXTENDED", NewExpiresAt = UnixNow() + req.TtlSeconds }).ToList()
+                Results = req.LockIds.Select(id => new ActorModels.ExtendLockResult { LockId = id, Outcome = outcome?.Invoke(id) ?? "EXTENDED", NewExpiresAt = UnixNow() + req.TtlSeconds }).ToList()
             });
         return extends;
     }
@@ -570,6 +570,119 @@ public class DaprMQGrpcServiceConsumeTests
         await task;
 
         Assert.Empty(extends);
+    }
+
+    private static List<ConsumeLockLost> Lost(FakeServerStreamWriter<ConsumeResponse> writer) =>
+        writer.Written.Where(r => r.PayloadCase == ConsumeResponse.PayloadOneofCase.LockLost).Select(r => r.LockLost).ToList();
+
+    [Fact]
+    public async Task Consume_RenewStarted_LockLapsesWithNoHandlerStarted_ReportsItLostOnceItExpires()
+    {
+        var item = Item("lock-1", expiresIn: 1);
+        SetupDequeue([item]);
+        SetupNack();
+        SetupExtend();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 1, lockTtlSeconds: 1, renewal: ConsumeLockRenewal.RenewStarted));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => Lost(writer).Count > 0);
+        var reportedAt = UnixNow();
+        reader.Complete();
+        await task;
+
+        var lost = Assert.Single(Lost(writer));
+        Assert.Equal("lock-1", lost.LockId);
+        Assert.Equal("NOT_STARTED", lost.Reason);
+        Assert.True(reportedAt >= item.LockExpiresAt, "Reported lost while the lock was still valid");
+    }
+
+    [Fact]
+    public async Task Consume_RenewStarted_HandlerRunsPastMaxRenewalSeconds_ReportsTheLockLostOnceItExpires()
+    {
+        // Renewal stops 1s in; the lock runs to 3s, and until then the handler can still settle.
+        var item = Item("lock-1", expiresIn: 3);
+        SetupDequeue([item]);
+        SetupNack();
+        SetupExtend();
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 1, lockTtlSeconds: 3, renewal: ConsumeLockRenewal.RenewStarted, maxRenewalSeconds: 1));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => Delivered(writer).Any());
+        reader.Add(Started("lock-1"));
+        await WaitUntilAsync(() => Lost(writer).Count > 0, timeoutMs: 6000);
+        var reportedAt = UnixNow();
+        reader.Complete();
+        await task;
+
+        var lost = Assert.Single(Lost(writer));
+        Assert.Equal("lock-1", lost.LockId);
+        Assert.Equal("RENEWAL_LIMIT", lost.Reason);
+        Assert.True(reportedAt >= item.LockExpiresAt, "Reported lost while the lock was still valid");
+    }
+
+    [Theory]
+    [InlineData("LOCK_NOT_FOUND")]
+    [InlineData("LOCK_EXPIRED")]
+    public async Task Consume_RenewalFindsALockGone_ReportsOnlyThatLockLost(string outcome)
+    {
+        SetupDequeue([Item("lock-1", expiresIn: 2), Item("lock-2", expiresIn: 2)]);
+        SetupNack();
+        SetupExtend(id => id == "lock-1" ? outcome : "EXTENDED");
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 2, lockTtlSeconds: 2));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await WaitUntilAsync(() => Lost(writer).Count > 0);
+        reader.Complete();
+        await task;
+
+        var lost = Assert.Single(Lost(writer));
+        Assert.Equal("lock-1", lost.LockId);
+        Assert.Equal(outcome, lost.Reason);
+        Assert.False(writer.ConcurrentWriteSeen);
+    }
+
+    [Fact]
+    public async Task Consume_LockSettledWhileItsRenewalRuns_IsNotReportedLost()
+    {
+        // The ack beats the renewal to the actor, so the renewal finds no lock: settled, not lost.
+        SetupDequeue([Item("lock-1", expiresIn: 1)]);
+        var acked = SetupAck();
+        SetupNack();
+        var renewing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishRenewal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _queue.Setup(i => i.InvokeMethodAsync<ActorModels.ExtendLockBatchRequest, ActorModels.ExtendLockBatchResponse>(
+                It.IsAny<ActorId>(), "ExtendLockBatch", It.IsAny<ActorModels.ExtendLockBatchRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                renewing.TrySetResult();
+                await finishRenewal.Task;
+                return new ActorModels.ExtendLockBatchResponse
+                {
+                    Success = true,
+                    Results = [new ActorModels.ExtendLockResult { LockId = "lock-1", Outcome = "LOCK_NOT_FOUND" }]
+                };
+            });
+        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
+        var writer = new FakeServerStreamWriter<ConsumeResponse>();
+        reader.Add(Start(prefetchCount: 1, lockTtlSeconds: 1));
+
+        var task = CreateService().Consume(reader, writer, _mockContext.Object);
+        await renewing.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        reader.Add(new ConsumeRequest { Ack = new ConsumeAck { LockId = "lock-1" } });
+        await WaitUntilAsync(() => acked.Count == 1);
+        var dequeues = _dequeueTimes.Count;
+        finishRenewal.SetResult();
+        await WaitUntilAsync(() => _dequeueTimes.Count > dequeues); // the loop has moved past the renewal
+        reader.Complete();
+        await task;
+
+        Assert.Empty(Lost(writer));
     }
 
     [Fact]

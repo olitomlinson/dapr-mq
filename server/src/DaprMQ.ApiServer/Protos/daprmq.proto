@@ -792,6 +792,10 @@ message ConsumeResponse {
 
     // Terminal - no further messages follow (for example, the first message wasn't Start).
     ConsumeError error = 3;
+
+    // Not terminal: an unsettled item's lock is gone. The item may be delivered again, here or to
+    // another consumer, and settling this delivery will fail.
+    ConsumeLockLost lock_lost = 4;
   }
 }
 
@@ -835,6 +839,15 @@ message ConsumeSettleFailed {
   string lock_id = 1;
   string error_code = 2;
   string message = 3;
+}
+
+message ConsumeLockLost {
+  string lock_id = 1;
+
+  // RENEWAL_LIMIT: renewal stopped at max_renewal_seconds, and the lock has since expired.
+  // NOT_STARTED: under RENEW_STARTED, the lock expired with no Started frame for it.
+  // LOCK_NOT_FOUND, LOCK_EXPIRED: the queue no longer held the lock when it came to be renewed.
+  string reason = 2;
 }
 
 message ConsumeError {

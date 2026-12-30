@@ -589,6 +589,16 @@ A managed consume loop for a plain queue, gRPC only: `rpc Consume(stream Consume
 - `RENEW_STARTED`: only items the client has reported with a `Started { lock_ids }` frame, the way Service Bus renews only messages a handler is processing. An item never reported started runs out its lock and goes back to the queue, which counts as a delivery (its `delivery_count` goes up), and its slot in the window is refilled. So a `prefetch_count` well above what the client handles within the TTL makes items cycle until they're dead-lettered without ever being handled, as with Service Bus prefetch: keep it near the number of concurrent handlers. A started item's lock is renewed until `max_renewal_seconds` after it started (0 = no limit), Service Bus's `MaxAutoLockRenewalDuration`. A `Started` for a lock that has already lapsed gets `SettleFailed` with `LOCK_EXPIRED`.
  When the stream ends, the server nacks every item still unsettled, so each goes back to its original position straight away; if the server itself goes away, the locks lapse after `lock_ttl_seconds` as usual.
 
+**Lost locks.** When an unsettled item's lock is lost, the server sends `LockLost { lock_id, reason }` and the stream carries on. The item may be delivered again, here or to another consumer, and settling the lost delivery fails, so a handler still working on it should stop. `reason` is one of:
+
+| `reason` | Meaning | Sent |
+|---|---|---|
+| `RENEWAL_LIMIT` | `max_renewal_seconds` passed, so renewal stopped | Once the lock expires; until then the item can still be settled |
+| `NOT_STARTED` | `RENEW_STARTED`, and no `Started` frame named the lock | Once the lock expires |
+| `LOCK_NOT_FOUND`, `LOCK_EXPIRED` | The queue no longer held the lock when it came to be renewed, for example because another client dead-lettered it | At that renewal |
+
+The frame isn't a guarantee: it can arrive after the item has been redelivered, and a broken stream can't carry it. Handlers still need to be idempotent. The SDKs don't act on it yet.
+
 **Errors.** A rejected settle (for example `LOCK_NOT_FOUND` after a lock was lost) comes back as a `SettleFailed { lock_id, error_code, message }` frame, and the stream carries on. An `Error { error_code, message }` frame ends the stream, for example `INVALID_ARGUMENT` when the first frame isn't `Start` or `queue_id` is empty.
 
 **Ordering.** With `prefetch_count` 1 and `allow_competing_consumers` false, items are delivered strictly in queue order. Above 1, a nacked item comes back after the items already in flight.

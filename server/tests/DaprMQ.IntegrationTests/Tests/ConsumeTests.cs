@@ -132,6 +132,62 @@ public class ConsumeTests(DaprTestFixture fixture)
         }
     }
 
+    /// <summary>The next lock_lost frame, skipping any other (a lapsed item can be redelivered first).</summary>
+    private static async Task<ConsumeLockLost> NextLockLostAsync(AsyncDuplexStreamingCall<ConsumeRequest, ConsumeResponse> call)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (await call.ResponseStream.MoveNext(cts.Token))
+        {
+            if (call.ResponseStream.Current.PayloadCase == ConsumeResponse.PayloadOneofCase.LockLost)
+            {
+                return call.ResponseStream.Current.LockLost;
+            }
+        }
+        throw new InvalidOperationException("Consume stream ended without a lock_lost frame");
+    }
+
+    [Fact]
+    public async Task Consume_HandlerRunsPastTheRenewalLimit_IsToldItsLockIsLost()
+    {
+        var queueId = NewQueueId();
+        await EnqueueAsync(queueId, new { seq = 1 });
+
+        using var call = CreateGrpcClient().Consume();
+        var start = Start(queueId, prefetchCount: 1, lockTtlSeconds: 2);
+        start.Start.LockRenewal = ConsumeLockRenewal.RenewStarted;
+        start.Start.MaxRenewalSeconds = 1;
+        await call.RequestStream.WriteAsync(start);
+
+        var delivered = (await NextAsync(call)).Delivered;
+        await call.RequestStream.WriteAsync(new ConsumeRequest { Started = new ConsumeStarted { LockIds = { delivered.LockId } } });
+
+        var lost = await NextLockLostAsync(call);
+
+        Assert.Equal(delivered.LockId, lost.LockId);
+        Assert.Equal("RENEWAL_LIMIT", lost.Reason);
+        await call.RequestStream.CompleteAsync();
+    }
+
+    [Fact]
+    public async Task Consume_LockRemovedByAnotherClient_IsReportedLostAtTheNextRenewal()
+    {
+        var queueId = NewQueueId();
+        await EnqueueAsync(queueId, new { seq = 1 });
+
+        using var call = CreateGrpcClient().Consume();
+        await call.RequestStream.WriteAsync(Start(queueId, prefetchCount: 1, lockTtlSeconds: 4));
+        var delivered = (await NextAsync(call)).Delivered;
+
+        var deadLetter = await fixture.ApiClient.PostAsJsonAsync($"/queue/{queueId}/deadletter", new ApiDeadLetterRequest(delivered.LockId));
+        Assert.Equal(HttpStatusCode.OK, deadLetter.StatusCode);
+
+        var lost = await NextLockLostAsync(call);
+
+        Assert.Equal(delivered.LockId, lost.LockId);
+        Assert.Equal("LOCK_NOT_FOUND", lost.Reason);
+        await call.RequestStream.CompleteAsync();
+    }
+
     [Fact]
     public async Task Consume_DisconnectReturnsOutstandingItemsStraightAway()
     {
