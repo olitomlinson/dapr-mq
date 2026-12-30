@@ -225,8 +225,10 @@ DaprMQ the gateway does, for as long as it believes the stream is open.
      a silent one. A shorter wait would also cut the time a healthy consumer has to reconnect.
 2. **Are 10 seconds and 10 seconds the right ping settings?** Shorter ones notice a dead client sooner, but cost traffic on
    idle connections and can drop a client that is only slow.
-   - *Recommendation:* start there, make both configurable on the gateway, and check them under load.
+   - *Agreed (2026-12-30):* start there, make both configurable on the gateway, and check them under load.
 3. **How many clients reconnect at once?** A gateway that stops moves all its streams together.
-   - *Recommendation:* a short random delay before each reconnect, and measure it with the KEDA load test.
+   - *Agreed (2026-12-30):* a short random delay before each reconnect, and measure it with the KEDA load test.
 4. **Does a new stream always reach another gateway?** An SDK that reuses its connection would come back to the gateway
-   that is stopping. Check this for each SDK before phase 2.
+   that is stopping.
+   - *Agreed (2026-12-30):* test it for each SDK before phase 2. One that does reuse its connection opens a new one for the
+     handover.
