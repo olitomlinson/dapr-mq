@@ -1,0 +1,166 @@
+# Surviving disconnects and rollouts
+
+**Status:** proposed (2026-12-30). Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
+
+## Context
+
+A consumer settles a message on the stream that delivered it, and the server returns every unsettled message as soon as
+that stream ends, for whatever reason. So a dropped connection or a gateway restart has the same effect as a crash:
+
+- **The work is lost.** Handlers carry on, but can't ack. Their messages are redelivered, and the side effects run twice.
+- **The consumer stalls.** All five `QueueConsumer`s wait for every running handler before they reopen the stream. One
+  handler with 20 minutes left means 20 minutes without new messages.
+- **Healthy messages move towards the dead-letter queue.** Each return counts as a delivery, so enough rollouts can
+  dead-letter a message whose handler never failed.
+
+Neither side has a complete shutdown process:
+
+| | Today | Gap |
+|---|---|---|
+| **Consumer** | `StopAsync` starts no more handlers, and waits up to `DrainTimeout` for the running ones to settle | The server isn't told. It keeps delivering, and messages no handler will start stay locked until the last handler ends |
+| **Gateway** | Nothing for streams | It never tells its clients. Streams keep running, and taking new messages, until the host cuts them off |
+
+## Proposal
+
+**A lock belongs to the consumer, not to the connection. A broken stream leaves its locks alone, the consumer reconnects
+and reclaims them, and both sides announce a planned shutdown.**
+
+### 1. Closing and breaking are different
+
+- **The client closes the stream** (half-close): the server returns what's unsettled straight away, as today.
+- **The stream breaks:** the server returns nothing. Each lock runs until its expiry, as if nothing had happened.
+
+### 2. The consumer reconnects and reclaims
+
+When a stream breaks, the SDK reopens it at once, without waiting for handlers. Its `Start` frame lists the locks it
+still holds, whether their handlers are running or waiting:
+
+```proto
+message ConsumeStart {
+  // ...
+  // Locks this consumer still holds from a stream that ended. Checked and renewed before anything is delivered.
+  repeated ConsumeHeldLock held_locks = 7;
+}
+
+message ConsumeHeldLock {
+  string lock_id = 1;
+  // How long ago its handler started, so max_renewal_seconds still counts from there. Unset if it hasn't.
+  optional int32 started_seconds_ago = 2;
+}
+```
+
+- The server passes them to `ExtendLockBatch`. Each lock that is still held joins the new stream: it is renewed, it counts
+  against `prefetch_count`, and it is settled there.
+- Each lock that is gone gets a `LockLost` frame, which cancels its handler as it does today.
+- An ack made while disconnected waits for the new stream. An ack that was sent just before the break may or may not
+  have been applied, so the SDK sends it again. `LOCK_NOT_FOUND` then most likely means the first one worked.
+- If the SDK can't reconnect within `LockTtl` of the break, every lock has expired. It cancels those handlers with the
+  reason `STREAM_LOST`, and keeps trying to reconnect.
+
+Reclaiming doesn't count as a delivery. With `StrictOrder` or no competing consumers, order holds, because the lock is
+never released and so nobody else can take a message in between.
+
+**How long there is to reconnect.** Locks are renewed 10 seconds before they expire, so at the default 60-second
+`LockTtl` a running handler's lock has between 10 and 60 seconds left at the moment of the break.
+
+### 3. Graceful termination: the gateway
+
+When a gateway is told to stop, it hands its streams over while it is still running:
+
+1. It reports `NOT_SERVING`, and fails its readiness probe, so no new streams arrive.
+2. It stops dequeuing and sends a new `Draining` frame on every stream. It keeps renewing locks and applying settles.
+3. The SDK opens a second stream, which reaches another gateway, and reclaims its locks there. New settles go to the new
+   stream. The SDK then closes the old one.
+4. The gateway exits once its streams have closed, or when its shutdown timeout runs out.
+
+After sending `Draining`, a gateway returns nothing when that stream ends, even if the client closes it: those locks
+may already be on the new stream. No handler notices any of this. If the handover doesn't finish in time, the stream
+breaks and section 2 applies.
+
+The Helm chart needs a termination grace period longer than the gateway's shutdown timeout. The Dapr sidecar must also
+outlive the gateway, because settling and renewing both go through it (`dapr.io/block-shutdown-duration`).
+
+### 4. Graceful termination: the consumer
+
+`StopAsync` keeps its meaning, and now tells the server first with a new `Stopping` frame:
+
+1. The server stops delivering, and at once returns every message whose handler hasn't started. This isn't counted as a
+   delivery.
+2. Running handlers finish and settle, for up to `DrainTimeout`. The server keeps renewing their locks.
+3. The SDK closes the stream. Handlers still running after `DrainTimeout` are cancelled, and their messages returned.
+
+If the gateway goes away while a consumer is stopping, the consumer still reconnects and reclaims, then sends
+`Stopping` on the new stream, so a rollout of both at once loses no work.
+
+An application has to call `StopAsync` when it gets `SIGTERM`. `DrainTimeout` must also be shorter than the pod's
+termination grace period: both default to 30 seconds, so the SDK docs should say to raise the second.
+
+### 5. Sessions
+
+The same applies, with the lease in place of the locks. The lease is held by the coordinator actor and not by the
+connection, so another gateway can take it over. `SessionAssigned` gains a resume token, and `ConsumeSessionStart` sends
+it back with the held locks. If the lease has lapsed, the server answers `SessionLost`, as today.
+
+## The cost: crashes take longer to recover from
+
+The server can't tell a crashed consumer from a dropped connection. Today a crashed consumer's messages are
+redelivered at once. With this change they wait for their locks to expire, up to `LockTtl` (60 seconds by default). On a
+queue without competing consumers, everyone waits.
+
+A consumer that shuts down properly is not affected, which is why sections 3 and 4 belong with section 2. Crashes should
+be rare, and rollouts are not. Azure Service Bus makes the same choice for queues: a message's lock outlasts the
+connection, and its SDK can settle after reconnecting. A user who needs faster recovery can lower `LockTtl`, which also
+leaves less time to reconnect.
+
+## Not doing
+
+- **Exactly-once.** A consumer that is away for longer than its locks last still overlaps with the next one. Handlers
+  still need to be idempotent.
+- **Resuming after the consumer process restarts.** The handlers are gone, so there is nothing to resume.
+- **Worker rollouts.** Streams end at the gateway. Calls to an actor that is moving are already retried.
+
+## Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| Cancel handlers as soon as the stream breaks (the first version of this proposal) | Stops the wasted work, but still loses it, and still redelivers on every rollout. |
+| Settle over HTTP after a break | Acks would work, but nothing would renew the locks, report them lost or count them against the window. |
+| Only the gateway handover, with breaks handled as today | Covers planned rollouts, but not a dropped connection, a lost node or a proxy that restarts. |
+
+## Tests (TDD order, per CLAUDE.md)
+
+1. **Integration (gRPC).**
+   - Break a connection under an unsettled item. It isn't redelivered; a new stream reclaims it and acks it.
+   - Reclaiming doesn't raise `delivery_count`. A lock that has expired gets `LockLost`.
+   - Half-closing still returns items at once.
+   - After `Stopping`, items not started are back in the queue at once with the same `delivery_count`.
+   - Stop one of two gateways with a handler running. Its message is handled once, and acked through the other.
+2. **SDK unit tests.**
+   - The consumer reconnects while handlers run, and reclaims exactly the locks it hasn't settled.
+   - An ack made while disconnected is sent on the new stream.
+   - After `LockTtl` without a connection, handlers are cancelled with `STREAM_LOST`.
+   - `Draining` moves the locks, and frames from the old stream are then ignored.
+3. **SDK integration tests.** QC-06 gets stricter: with a brief break, every message is handled exactly once. Add one
+   test for a gateway rollout and one for a consumer stopping during it.
+
+## Phases
+
+1. **Server and .NET, queues: reclaim** (sections 1 and 2). A consumer asks for it in `Start`. Without that, a break
+   returns its items as today, so the SDKs that can't reclaim yet don't wait out locks for nothing.
+2. **Server, Helm and .NET: graceful termination** (sections 3 and 4).
+3. **Go, TypeScript, Python and Java,** one PR each, with that SDK's lock-lost change. Then reclaiming becomes the only
+   behaviour, and the setting in `Start` goes.
+4. **Sessions** (section 5), server and all SDKs.
+
+## Open questions
+
+1. **Does a crash need a shorter wait than `LockTtl`?** The gateway could shorten the locks when a stream breaks, to 15
+   seconds for example.
+   - *Recommendation:* start without it. It would also cut the time a healthy consumer has to reconnect.
+2. **Should the SDKs send gRPC keepalive pings?** None does today, so a connection that goes silent can go unnoticed on
+   both sides, and the locks may expire before the client tries to reconnect.
+   - *Recommendation:* yes, in phase 1. Reclaiming only works if the break is noticed in time.
+3. **How many clients reconnect at once?** A gateway that stops moves all its streams together.
+   - *Recommendation:* a short random delay before each reconnect, and measure it with the KEDA load test.
+4. **Does a new stream always reach another gateway?** An SDK that reuses its connection would come back to the gateway
+   that is stopping. Check this for each SDK before phase 2.
