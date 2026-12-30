@@ -1536,7 +1536,10 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             {
                 cts.Token.ThrowIfCancellationRequested();
 
-                await RenewDueLocksAsync(actorId, outstanding, renewal, lockTtlSeconds, cts.Token);
+                foreach (var (lockId, reason) in await RenewDueLocksAsync(actorId, outstanding, renewal, lockTtlSeconds, cts.Token))
+                {
+                    await WriteAsync(new ConsumeResponse { LockLost = new ConsumeLockLost { LockId = lockId, Reason = reason } });
+                }
 
                 var capacity = prefetchCount - outstanding.Count;
                 if (capacity <= 0)
@@ -1818,16 +1821,17 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     /// <summary>
     /// Renews the outstanding locks that are due (see RenewAt) and that the policy renews, to
     /// lockTtlSeconds from now, in batches of up to 1000, and schedules each one's next renewal from its
-    /// new expiry. A lock the actor no longer has is dropped from the set: its item is already on its way
-    /// back to the queue, and the client learns that when it tries to settle it. So is a lock the policy
-    /// doesn't renew once it has lapsed, which frees its slot for a refill. A failed call retries those
-    /// locks a second later.
+    /// new expiry. A lock the actor no longer has is dropped from the set, and so is a lock the policy
+    /// doesn't renew once it has lapsed (until then its handler can still settle it), which frees its slot
+    /// for a refill. Returns the locks dropped, with why, for the client's LockLost frames; a lock that a
+    /// settle removed first isn't one of them. A failed call retries those locks a second later.
     /// </summary>
-    private async Task RenewDueLocksAsync(
+    private async Task<List<(string LockId, string Reason)>> RenewDueLocksAsync(
         ActorId actorId, ConcurrentDictionary<string, OutstandingLock> outstanding, LockRenewalPolicy renewal, int lockTtlSeconds, CancellationToken cancellationToken)
     {
         var now = UnixNow();
         var due = new List<string>();
+        var lost = new List<(string LockId, string Reason)>();
         foreach (var (lockId, held) in outstanding)
         {
             if (renewal.Renews(held, now))
@@ -1839,7 +1843,9 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             }
             else if (held.ExpiresAt <= now && outstanding.TryRemove(lockId, out _))
             {
-                _logger.LogDebug("Lock {LockId} lapsed unrenewed on Consume stream for queue {QueueId}", lockId, actorId);
+                var reason = held.StartedAt == null ? "NOT_STARTED" : "RENEWAL_LIMIT";
+                lost.Add((lockId, reason));
+                _logger.LogDebug("Lock {LockId} lapsed unrenewed on Consume stream for queue {QueueId}: {Reason}", lockId, actorId, reason);
             }
         }
 
@@ -1863,9 +1869,9 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                             held.Renewed(renewed.NewExpiresAt > 0 ? renewed.NewExpiresAt : UnixNow() + lockTtlSeconds);
                         }
                     }
-                    else
+                    else if (outstanding.TryRemove(renewed.LockId, out _))
                     {
-                        outstanding.TryRemove(renewed.LockId, out _);
+                        lost.Add((renewed.LockId, renewed.Outcome));
                         _logger.LogWarning("Lock {LockId} lost on Consume stream for queue {QueueId}: {Outcome}", renewed.LockId, actorId, renewed.Outcome);
                     }
                 }
@@ -1883,6 +1889,8 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 }
             }
         }
+
+        return lost;
     }
 
     /// <summary>A proto map as the actor's ApplicationProperties: null when empty, so an item without any stores nothing.</summary>
