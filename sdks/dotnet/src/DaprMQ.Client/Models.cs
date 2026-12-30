@@ -245,6 +245,13 @@ public record ConsumeOptions
     /// example <see cref="Exceptions.LockNotFoundException"/> once the lock was lost). The stream carries on.
     /// </summary>
     public Action<string, Exceptions.DaprMQException>? OnSettleFailed { get; init; }
+
+    /// <summary>
+    /// Called from the stream's reader with the lock id and a reason when an unsettled item's lock is lost:
+    /// RENEWAL_LIMIT, NOT_STARTED, LOCK_NOT_FOUND or LOCK_EXPIRED. The item may be delivered again, and
+    /// settling this delivery will fail. The stream carries on.
+    /// </summary>
+    public Action<string, string>? OnLockLost { get; init; }
 }
 
 /// <summary>

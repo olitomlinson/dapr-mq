@@ -188,7 +188,7 @@ await foreach (var delivery in client.ConsumeAsync("my-queue", options, ct))
 }
 ```
 
-A rejected settle doesn't end the stream: it goes to `OnSettleFailed`. Leaving the loop, or cancelling `ct`, half-closes the stream: the server applies the settles already sent and returns every unsettled item straight away. Settling afterwards throws `StreamClosedException`.
+A rejected settle doesn't end the stream: it goes to `OnSettleFailed`. Nor does losing an unsettled item's lock: `OnLockLost` gets the lock id and the [reason](../../../docs/API_REFERENCE.md#consume-grpc-stream), and settling that delivery will fail. Leaving the loop, or cancelling `ct`, half-closes the stream: the server applies the settles already sent and returns every unsettled item straight away. Settling afterwards throws `StreamClosedException`.
 
 `QueueConsumer` is the recommended way to run a long-lived consumer. It runs your handler over the stream and reopens it with backoff if it breaks:
 
@@ -211,7 +211,7 @@ Stopping - `StopAsync()` - stops handing out messages, lets running handlers fin
 | `MaxActiveMessages` | `MaxConcurrentHandlers`, or 100 when handlers are unlimited | The stream's prefetch count: messages locked to this consumer, handled or waiting. Above the handler count, the extra messages wait in the buffer, locked |
 | `MaxConcurrentHandlers` | 1 | 0 = unlimited, bounded by `MaxActiveMessages` |
 | `LockTtl` | 60 s | |
-| `MaxAutoLockRenewalDuration` | 5 min | The server renews a message's lock from when its handler starts until it's settled, up to this long. `TimeSpan.Zero` is no limit |
+| `MaxAutoLockRenewalDuration` | 5 min | The server renews a message's lock from when its handler starts until it's settled, up to this long. A handler still running when the lock then expires is cancelled (see **Lost locks**). `TimeSpan.Zero` is no limit |
 | `AllowCompetingConsumers` | `true` | Replicas share the queue |
 | `StrictOrder` | `false` | Queue order even after a nack: a window of 1, one handler, no competing consumers |
 | `OnHandlerError` | `Nack` | Or `DeadLetter` |
@@ -219,7 +219,14 @@ Stopping - `StopAsync()` - stops handing out messages, lets running handlers fin
 | `MinBackoffSeconds` / `MaxBackoffSeconds` | 1 / 60 | Seconds before reopening a broken stream; doubles per break, resets after a delivery |
 | `DrainTimeout` | 30 s | |
 
-The defaults follow Azure Service Bus's processor: one handler (`MaxConcurrentCalls = 1`), no prefetch beyond what handlers hold (`PrefetchCount = 0`) and a 60-second lock. Locks are renewed the same way too, from the point a handler starts a message. A prefetched message that is still waiting for a handler isn't renewed: if no handler reaches it within `LockTtl`, its lock runs out and it goes back to the queue, counting as a delivery. If a handler then picks up that stale copy, its ack fails (`OnSettleFailed`).
+The defaults follow Azure Service Bus's processor: one handler (`MaxConcurrentCalls = 1`), no prefetch beyond what handlers hold (`PrefetchCount = 0`) and a 60-second lock. Locks are renewed the same way too, from the point a handler starts a message. A prefetched message that is still waiting for a handler isn't renewed: if no handler reaches it within `LockTtl`, its lock runs out and it goes back to the queue, counting as a delivery, and the consumer drops its copy without starting a handler.
+
+**Lost locks.** If a message's lock is lost while its handler runs, the handler's `ct` is cancelled, because another consumer may already have the message. `ctx.LockLostReason` says why, and is null when `ct` was cancelled by shutdown instead. The consumer doesn't settle that delivery, whatever the handler does, and `OnHandlerError` doesn't apply.
+
+- Service Bus differs here: it leaves the handler's token alone and raises `MessageLockLostAsync`.
+- Pass `CancellationToken.None` to cleanup that must still run.
+- Cancellation can arrive after the message has been redelivered, or not at all if the stream breaks, so handlers still need to be idempotent.
+- A handler that ignores `ct` keeps its handler slot until it returns.
 
 To prefetch, set `MaxActiveMessages` above `MaxConcurrentHandlers`, but keep it below what the consumer can handle within `LockTtl`. Service Bus suggests at most about `LockTtl ÷ 3 × messages handled per second`.
 
@@ -265,7 +272,9 @@ await consumer.StartAsync();
 await consumer.StopAsync(); // stops claiming, lets in-flight handlers settle, closes streams
 ```
 
-`StopAsync` stops claiming sessions and closes idle streams at once. A handler that is running finishes and its message is settled (acked, or per `OnHandlerException`) before its stream closes; prefetched messages not yet handled return with their session. The handler's token is cancelled only if handlers are still running after `DrainTimeout` (default 30 s). `StopAsync` returns once every stream has closed, so the sessions are released by then. Cancelling the token passed to `StartAsync` stops the consumer the same way. Closing a `ConsumeSessionAsync` stream (cancelling its token, or leaving the `await foreach`) half-closes it: settlements already sent are applied before the session is released, and the call is cancelled only if the server hasn't ended it within 5 s.
+`StopAsync` stops claiming sessions and closes idle streams at once. A handler that is running finishes and its message is settled (acked, or per `OnHandlerException`) before its stream closes; prefetched messages not yet handled return with their session. Stopping cancels the handler's token only if handlers are still running after `DrainTimeout` (default 30 s). `StopAsync` returns once every stream has closed, so the sessions are released by then. Cancelling the token passed to `StartAsync` stops the consumer the same way. Closing a `ConsumeSessionAsync` stream (cancelling its token, or leaving the `await foreach`) half-closes it: settlements already sent are applied before the session is released, and the call is cancelled only if the server hasn't ended it within 5 s.
+
+If the session's lease is lost, the running handler's token is cancelled and `context.LockLostReason` is `SESSION_LOST`. Its message isn't settled and `OnHandlerException` doesn't apply; prefetched messages are dropped, and the slot claims another session.
 
 `OnHandlerException` is one of `DeadLetterMessage` (default), `NackMessage` (return the item to the front of the session for redelivery - counts toward the server's max delivery count, past which it is dead-lettered), `AbandonSession`, or `Both`. Session ordering holds only at the default prefetch of 1: with a larger prefetch, items already delivered are handled before a nacked item comes back.
 
