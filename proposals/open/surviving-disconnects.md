@@ -221,8 +221,8 @@ DaprMQ the gateway does, for as long as it believes the stream is open.
 
 1. **Does a crash need a shorter wait than `LockTtl`?** The gateway could shorten the locks when a stream breaks, to 15
    seconds for example.
-   - *Decided (2026-12-30):* no. Waiting up to `LockTtl` after a crash is acceptable. A shorter wait would also cut the
-     time a healthy consumer has to reconnect.
+   - *Decided (2026-12-30):* no. Waiting up to `LockTtl` after a crash is acceptable, and so is about 80 seconds after
+     a silent one. A shorter wait would also cut the time a healthy consumer has to reconnect.
 2. **Are 10 seconds and 10 seconds the right ping settings?** Shorter ones notice a dead client sooner, but cost traffic on
    idle connections and can drop a client that is only slow.
    - *Recommendation:* start there, make both configurable on the gateway, and check them under load.
