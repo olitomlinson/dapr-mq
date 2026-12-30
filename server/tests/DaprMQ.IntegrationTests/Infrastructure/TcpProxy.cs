@@ -14,7 +14,8 @@ public sealed class TcpProxy : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly List<TcpClient> _open = [];
     private readonly Task _accepting;
-    private volatile bool _silent;
+    private int _accepted;
+    private volatile int _silentUpTo;
 
     public TcpProxy(string targetUrl)
     {
@@ -24,6 +25,9 @@ public sealed class TcpProxy : IAsyncDisposable
     }
 
     public string Url => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
+
+    /// <summary>How many connections have been accepted so far.</summary>
+    public int Accepted => Volatile.Read(ref _accepted);
 
     /// <summary>Drops every connection open now; new ones are still accepted.</summary>
     public void BreakConnections()
@@ -44,10 +48,10 @@ public sealed class TcpProxy : IAsyncDisposable
     }
 
     /// <summary>
-    /// Discards everything sent either way from now on and closes nothing, as when a node or its network
-    /// disappears: neither end is told.
+    /// Discards everything sent either way on the connections open now and closes nothing, as when a node or
+    /// its network disappears: neither end is told. New connections work.
     /// </summary>
-    public void GoSilent() => _silent = true;
+    public void GoSilent() => _silentUpTo = Accepted;
 
     private async Task AcceptAsync()
     {
@@ -63,8 +67,9 @@ public sealed class TcpProxy : IAsyncDisposable
                     _open.Add(inbound);
                     _open.Add(outbound);
                 }
-                _ = PipeAsync(inbound, outbound);
-                _ = PipeAsync(outbound, inbound);
+                var connection = Interlocked.Increment(ref _accepted);
+                _ = PipeAsync(connection, inbound, outbound);
+                _ = PipeAsync(connection, outbound, inbound);
             }
         }
         catch (Exception) when (_cts.IsCancellationRequested)
@@ -72,7 +77,7 @@ public sealed class TcpProxy : IAsyncDisposable
         }
     }
 
-    private async Task PipeAsync(TcpClient from, TcpClient to)
+    private async Task PipeAsync(int connection, TcpClient from, TcpClient to)
     {
         try
         {
@@ -80,7 +85,7 @@ public sealed class TcpProxy : IAsyncDisposable
             int read;
             while ((read = await from.GetStream().ReadAsync(buffer)) > 0)
             {
-                if (!_silent)
+                if (connection > _silentUpTo)
                 {
                     await to.GetStream().WriteAsync(buffer.AsMemory(0, read));
                 }

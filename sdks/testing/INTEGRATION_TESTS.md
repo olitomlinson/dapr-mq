@@ -130,6 +130,7 @@ Legend: ✅ implemented and passing · ⬜ not yet · 🚫 permanently out of sc
 | QC-05 | `stop` drains running handlers, which ack; messages not started are back in the queue straight away | ✅ | ✅ | ✅ | ✅ | ✅ |
 | QC-06 | A stream broken mid-run reconnects, and every message is handled at least once (see notes) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | QC-07 | A handler that outlives lock renewal is cancelled with reason `RENEWAL_LIMIT`, and its message is redelivered with `deliveryCount` 2 | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
+| QC-08 | A connection that breaks, or goes silent, under a running handler: the consumer reconnects without waiting for it, and its message is handled once and acked (see notes) | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **SessionQueueConsumer (high-level)** | | | | | | |
 | K-01 | Handler success auto-acks; queue ends empty | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | K-02 | Multi-session: per-session FIFO preserved and slow session doesn't stall fast one (`MaxConcurrentSessions` ≥ 2) | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -162,7 +163,8 @@ Topics/pub-sub, HTTP sink, and large-object offload are server features with no 
 - Scenarios relying on TTL expiry (L-02, L-03, S-08) should use the shortest TTL the server accepts and poll with a timeout rather than fixed sleeps. One exception, found while implementing the .NET column:
   - **C-01/C-03**, and any consumer test asserting on post-consumption queue state, must let the server apply the last Ack/DeadLetter before the stream is torn down. Those are fire-and-forget frames on the request stream, so breaking out of the loop immediately after writing one can close the call before it lands. Pairing a short `sessionIdleTimeoutSeconds` with enumerating to the stream's natural end is the reliable shape - the server only ends the stream once nothing is outstanding.
 
-- **QC-06** breaks the stream with a local TCP proxy between the client and the server's gRPC port: the test drops every proxied connection mid-run, and the consumer reconnects through the proxy. Restarting the server container would re-map its host ports, so the client could not reach it again. The server sees the connection abort and returns the stream's unsettled messages, so they are redelivered without waiting out their lock TTL.
+- **QC-06** breaks the stream with a local TCP proxy between the client and the server's gRPC port: the test drops every proxied connection mid-run, and the consumer reconnects through the proxy. Restarting the server container would re-map its host ports, so the client could not reach it again. The server sees the connection abort and returns the stream's unsettled messages, so they are redelivered without waiting out their lock TTL. The .NET consumer reclaims its locks instead, so its test expects every message to be handled exactly once.
+- **QC-08** queues its second message only once the consumer has reconnected. Until the server notices a silent connection it goes on delivering to it, and such a message comes back only when its lock expires.
 
 - Claiming a session immediately after another consumer disconnects or stops can see `SessionLocked`: the release happens as the server tears the stream down, slightly after the client-side call returns. Poll through it rather than asserting on the first attempt.
 

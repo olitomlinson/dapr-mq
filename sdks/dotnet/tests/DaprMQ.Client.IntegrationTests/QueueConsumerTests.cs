@@ -3,10 +3,11 @@ using System.Collections.Concurrent;
 using DaprMQ.Client.IntegrationTests.Infrastructure;
 using DaprMQ.IntegrationTests.Fixtures;
 using DaprMQ.IntegrationTests.Infrastructure;
+using Grpc.Net.Client;
 
 namespace DaprMQ.Client.IntegrationTests;
 
-/// <summary>QC-01..QC-07 from sdks/testing/INTEGRATION_TESTS.md - the managed QueueConsumer.</summary>
+/// <summary>QC-01..QC-08 from sdks/testing/INTEGRATION_TESTS.md - the managed QueueConsumer.</summary>
 [Collection(DaprMQClientCollection.Name)]
 public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(fixture)
 {
@@ -198,30 +199,83 @@ public class QueueConsumerTests(DaprTestFixture fixture) : IntegrationTestBase(f
     }
 
     [Fact]
-    public async Task QC06_BrokenStream_Reconnects_AndEveryMessageIsHandledAtLeastOnce()
+    public async Task QC06_BrokenStream_Reconnects_AndEveryMessageIsHandledExactlyOnce()
     {
         await using var proxy = new TcpProxy(Fixture.GrpcUrl);
         using var channel = SharedGrpcChannel.Create(proxy.Url);
         var client = new DaprMQClient(Fixture.ApiClient, channel);
         var queueId = NewQueueId();
-        await EnqueueSeqAsync(client, queueId, firstSeq: 1, count: 20);
-        var handled = new ConcurrentDictionary<int, int>();
+        await EnqueueSeqAsync(client, queueId, firstSeq: 1, count: 40);
+        var handled = new ConcurrentQueue<int>();
 
         await using (var consumer = new QueueConsumer(client, queueId,
-            new QueueConsumerOptions { MaxActiveMessages = 5, MaxConcurrentHandlers = 2 },
+            new QueueConsumerOptions { MaxActiveMessages = 5, MaxConcurrentHandlers = 2, LockTtl = TimeSpan.FromSeconds(20) },
             async (ctx, ct) =>
             {
                 await Task.Delay(50, ct);
-                handled.AddOrUpdate(Seq(ctx.DecodeJson<JsonElement>()), 1, (_, n) => n + 1);
+                handled.Enqueue(Seq(ctx.DecodeJson<JsonElement>()));
             }))
         {
             await consumer.StartAsync();
-            await WaitForAsync(() => handled.Count >= 5, "some messages to be handled before the break");
-            proxy.BreakConnections();
-            await WaitForAsync(() => handled.Count == 20, "every message to be handled after reconnecting");
+            foreach (var soFar in new[] { 5, 20 })
+            {
+                await WaitForAsync(() => handled.Count >= soFar, "some messages to be handled before the break");
+                proxy.BreakConnections();
+            }
+            // A message lost on its way here when the connection broke comes back only when its lock expires.
+            await WaitForAsync(() => handled.Count >= 40, "every message to be handled after reconnecting", timeoutSeconds: 60);
         }
 
-        Assert.Equal(Enumerable.Range(1, 20), handled.Keys.Order());
+        Assert.Equal(Enumerable.Range(1, 40), handled.Order());
         Assert.Null(await client.DequeueLockedAsync(queueId, allowCompetingConsumers: true));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // nothing is told: only the client's keepalive pings notice
+    public async Task QC08_ConnectionLostUnderAHandler_ItCarriesOn_AndItsMessageIsAckedOnce(bool silently)
+    {
+        await using var proxy = new TcpProxy(Fixture.GrpcUrl);
+        AppContext.SetSwitch("System.Net.Http.SocketsHttpHandler.Http2UnencryptedSupport", true);
+        using var channel = GrpcChannel.ForAddress(proxy.Url, new GrpcChannelOptions { HttpHandler = DaprMQClient.CreateGrpcHandler(), DisposeHttpClient = true });
+        var client = new DaprMQClient(Fixture.ApiClient, channel);
+        var queueId = NewQueueId();
+        await EnqueueSeqAsync(client, queueId, firstSeq: 1, count: 1);
+        var contexts = new ConcurrentQueue<QueueMessageContext>();
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using (var consumer = new QueueConsumer(client, queueId, new QueueConsumerOptions { MaxConcurrentHandlers = 2 },
+            async (ctx, ct) =>
+            {
+                contexts.Enqueue(ctx);
+                if (contexts.Count == 1)
+                {
+                    await finish.Task.WaitAsync(ct);
+                }
+            }))
+        {
+            await consumer.StartAsync();
+            await WaitForAsync(() => contexts.Count == 1, "the message to be handled");
+            if (silently)
+            {
+                proxy.GoSilent();
+            }
+            else
+            {
+                proxy.BreakConnections();
+            }
+
+            await WaitForAsync(() => proxy.Accepted == 2, "the consumer to reconnect under the running handler", timeoutSeconds: 25);
+
+            // Another message arrives over the new stream while the first is still being handled.
+            await EnqueueSeqAsync(client, queueId, firstSeq: 2, count: 1);
+            await WaitForAsync(() => contexts.Count == 2, "the new stream to deliver under the running handler");
+            finish.SetResult();
+        }
+
+        Assert.Equal([1, 2], contexts.Select(c => Seq(c.DecodeJson<JsonElement>())));
+        Assert.Null(contexts.First().LockLostReason);
+        // Neither queued nor locked: the ack was applied.
+        Assert.Null(await client.DequeueLockedAsync(queueId));
     }
 }

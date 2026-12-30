@@ -399,4 +399,44 @@ public class DaprMQClientConsumeTests
         Assert.Equal(new Dictionary<string, string> { ["tenant"] = "acme" }, deliveries[0].ApplicationProperties);
         Assert.Empty(deliveries[1].ApplicationProperties);
     }
+
+    [Fact]
+    public async Task ConsumeAsync_HeldLocks_AreReclaimedInTheStartFrame_AndYieldedAgainToSettleOnThisStream()
+    {
+        var (first, firstRequests, firstResponses) = CreateClientWithFakeStream();
+        firstResponses.Add(Delivered("L1", deliveryCount: 2));
+        firstResponses.Add(Delivered("L2"));
+        firstResponses.Complete();
+        var held = new List<QueueDelivery>();
+        await foreach (var delivery in first.ConsumeAsync("q", new ConsumeOptions { PrefetchCount = 2, KeepLocksOnBreak = true }))
+        {
+            held.Add(delivery);
+        }
+        Assert.True(firstRequests.WrittenSoFar[0].Start.KeepLocksOnBreak);
+
+        var (second, requests, responses) = CreateClientWithFakeStream();
+        responses.Add(Delivered("L3"));
+        responses.Complete();
+        var options = new ConsumeOptions
+        {
+            PrefetchCount = 3,
+            HeldLocks = [new HeldLock(held[0], TimeSpan.FromSeconds(7.9)), new HeldLock(held[1])]
+        };
+        var yielded = new List<QueueDelivery>();
+        await foreach (var delivery in second.ConsumeAsync("q", options))
+        {
+            yielded.Add(delivery);
+            await delivery.AckAsync(CancellationToken.None);
+        }
+
+        var written = requests.WrittenSoFar;
+        Assert.False(written[0].Start.KeepLocksOnBreak);
+        Assert.Equal(["L1", "L2"], written[0].Start.HeldLocks.Select(l => l.LockId));
+        Assert.Equal(7, written[0].Start.HeldLocks[0].StartedSecondsAgo);
+        Assert.False(written[0].Start.HeldLocks[1].HasStartedSecondsAgo);
+        Assert.Equal(["L1", "L2", "L3"], yielded.Select(d => d.LockId));
+        Assert.Equal(2, yielded[0].DeliveryCount);
+        Assert.Equal(held[0].Text, yielded[0].Text);
+        Assert.Equal(["L1", "L2", "L3"], written.Skip(1).Select(r => r.Ack.LockId));
+    }
 }
