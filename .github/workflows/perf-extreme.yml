@@ -20,7 +20,8 @@ name: Performance (extreme)
 # drain, and fails unless every message is still handled, in order.
 #
 # On the nightly schedule no inputs are given, so every input below is read with its default as a
-# fallback.
+# fallback. The on/off inputs test for the schedule instead: a missing input is null, and null
+# equals false in an expression, so `inputs.x != false` would turn everything off.
 
 on:
   schedule:
@@ -136,7 +137,7 @@ jobs:
   dotnet:
     name: .NET SDK
     needs: build-image
-    if: (inputs.dotnet != false)
+    if: (github.event_name == 'schedule' || inputs.dotnet)
     runs-on: ${{ (inputs.runner || 'ubuntu-latest') }}
     timeout-minutes: 360
     steps:
@@ -177,7 +178,7 @@ jobs:
   python:
     name: Python SDK
     needs: build-image
-    if: (inputs.python != false)
+    if: (github.event_name == 'schedule' || inputs.python)
     runs-on: ${{ (inputs.runner || 'ubuntu-latest') }}
     timeout-minutes: 360
     steps:
@@ -228,7 +229,7 @@ jobs:
   typescript:
     name: TypeScript SDK
     needs: build-image
-    if: (inputs.typescript != false)
+    if: (github.event_name == 'schedule' || inputs.typescript)
     runs-on: ${{ (inputs.runner || 'ubuntu-latest') }}
     timeout-minutes: 360
     steps:
@@ -281,7 +282,7 @@ jobs:
   java:
     name: Java SDK
     needs: build-image
-    if: (inputs.java != false)
+    if: (github.event_name == 'schedule' || inputs.java)
     runs-on: ${{ (inputs.runner || 'ubuntu-latest') }}
     timeout-minutes: 360
     steps:
@@ -329,7 +330,7 @@ jobs:
 
   k8s-throughput:
     name: Kubernetes throughput (KEDA)
-    if: (inputs.k8s_throughput != false)
+    if: (github.event_name == 'schedule' || inputs.k8s_throughput)
     runs-on: ${{ (inputs.runner || 'ubuntu-latest') }}
     timeout-minutes: 300
     steps:
@@ -355,7 +356,7 @@ jobs:
           REPLICAS: ${{ (inputs.k8s_replicas || '2,5,10,20') }}
           MESSAGES: ${{ (inputs.k8s_messages || '100000') }}
           REPEATS: ${{ (inputs.k8s_repeats || '1') }}
-          FAST: ${{ (inputs.k8s_fast_scale_up != false) && '--fast-scale-up' || '' }}
+          FAST: ${{ (github.event_name == 'schedule' || inputs.k8s_fast_scale_up) && '--fast-scale-up' || '' }}
           ENV_LABEL: ci-k8s-${{ (inputs.runner || 'ubuntu-latest') }}
         run: |
           set -o pipefail
@@ -379,7 +380,7 @@ jobs:
           REPLICAS: ${{ (inputs.k8s_replicas || '2,5,10,20') }}
           MESSAGES: ${{ (inputs.k8s_messages || '100000') }}
           REPEATS: ${{ (inputs.k8s_repeats || '1') }}
-          FAST: ${{ (inputs.k8s_fast_scale_up != false) && '--fast-scale-up' || '' }}
+          FAST: ${{ (github.event_name == 'schedule' || inputs.k8s_fast_scale_up) && '--fast-scale-up' || '' }}
           SESSION_ARGS: ${{ inputs.k8s_session_args }}
           ENV_LABEL: ci-k8s-${{ (inputs.runner || 'ubuntu-latest') }}
         run: |
@@ -400,12 +401,12 @@ jobs:
       # Short sessions, 10,000 of 10: the same backlog, ten times the claims, so the session
       # coordinator rather than the consumers is the limit (k8s-session-drain-10per-r<N>).
       - name: Short-session throughput runs
-        if: ${{ !cancelled() && (inputs.k8s_short_sessions != false) }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.k8s_short_sessions) }}
         env:
           REPLICAS: ${{ (inputs.k8s_short_replicas || '10,20') }}
           MESSAGES: ${{ (inputs.k8s_messages || '100000') }}
           REPEATS: ${{ (inputs.k8s_repeats || '1') }}
-          FAST: ${{ (inputs.k8s_fast_scale_up != false) && '--fast-scale-up' || '' }}
+          FAST: ${{ (github.event_name == 'schedule' || inputs.k8s_fast_scale_up) && '--fast-scale-up' || '' }}
           ENV_LABEL: ci-k8s-${{ (inputs.runner || 'ubuntu-latest') }}
         run: |
           set -o pipefail
@@ -440,7 +441,7 @@ jobs:
   # Not a performance run: a correctness check that runs on its own cluster and publishes nothing.
   k8s-failover:
     name: Kubernetes failover (session coordinator moves mid-drain)
-    if: (inputs.k8s_failover != false)
+    if: (github.event_name == 'schedule' || inputs.k8s_failover)
     runs-on: ${{ (inputs.runner || 'ubuntu-latest') }}
     timeout-minutes: 90
     steps:
@@ -495,5 +496,5 @@ jobs:
 
       - uses: ./sdks/testing/actions/publish-perf-results
         with:
-          push: ${{ (inputs.publish != false) }}
+          push: ${{ (github.event_name == 'schedule' || inputs.publish) }}
           message: "Perf extreme: ${{ github.sha }} (${{ (inputs.api_replicas || '3') }} replicas)"
