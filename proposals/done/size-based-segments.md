@@ -1,7 +1,7 @@
 # Size-based segments
 
-**Status:** proposed. Builds on the transport limits in #154 and the size refusals in #155. Mostly for deployments that
-run with large payload offload turned off ([large-payload-offload.md](../done/large-payload-offload.md)).
+**Status:** implemented (2026-12-21): the topic relay cap in #157, the rest in #158. Builds on the transport limits in #154 and the size refusals in #155. Mostly for deployments that
+run with large payload offload turned off ([large-payload-offload.md](large-payload-offload.md)).
 
 ## Context
 
@@ -105,12 +105,13 @@ measured again.
 
 1. **Is 2 MiB the right default?** It should cut write volume for 10 to 64 KiB items at the cost of more keys. Measure with
    the perf suite at 1, 2 and 4 MiB to confirm it.
-   - *Chosen for now:* 2 MiB. At 1 MiB an ordinary 10 KB message would already close segments early.
+   - *Resolved:* yes, the perf comparison confirmed 2 MiB. At 1 MiB an ordinary 10 KB message would already close segments
+     early. [TUNING.md](../../docs/TUNING.md#segmentmaxbytes) says when to change it.
 2. **Can the default sidecar limit come down?** The 8 MiB `TurnInlineMaxBytes` becomes the largest part of a save. Lowering
    that as well could bring us close to Dapr's own 4 MiB default, with smaller dequeue batches.
    - *Recommendation:* leave it until this has been measured.
 3. **Should the relay fix go first?** It is small, independent of segments, and can blacklist a healthy subscriber.
-   - *Recommendation:* yes, as its own PR.
+   - *Resolved:* yes, in #157.
 
 ## Phases
 
