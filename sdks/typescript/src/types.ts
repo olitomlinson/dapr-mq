@@ -192,14 +192,9 @@ export interface ConsumeOptions {
   /** With renewOnlyStarted, how long after an item starts its lock is renewed. 0/unset = no limit. */
   maxAutoLockRenewalMs?: number;
   /**
-   * If the stream breaks, or its server shuts down, leaves its locks to run until they expire, so the
-   * next stream can reclaim them with `heldLocks`. Default false: the server returns the items at once.
-   * Closing the stream always returns them.
-   */
-  keepLocksOnBreak?: boolean;
-  /**
-   * Locks still held from a stream that broke (at most 1000). The loop hands them out again first, and
-   * they are settled on this stream. One the queue no longer holds goes to `onLockLost`.
+   * Locks still held from a stream that broke, or whose server shut down (at most 1000). They are left to
+   * run until they expire; closing a stream returns its items at once instead. The loop hands
+   * them out again first, and they are settled on this stream. One the queue no longer holds goes to `onLockLost`.
    */
   heldLocks?: HeldLock[];
   /** Lets this stream hold locks while other consumers hold theirs. Default false: one lock holder at a time. */

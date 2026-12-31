@@ -165,7 +165,6 @@ func NewQueueConsumer(client *Client, queueID string, handler QueueHandler, opti
 		// As Service Bus's processor: only messages in a handler are renewed.
 		RenewOnlyStarted:           true,
 		MaxAutoLockRenewalDuration: o.MaxAutoLockRenewalDuration,
-		KeepLocksOnBreak:           true,
 	}
 	if o.StrictOrder {
 		stream.PrefetchCount, stream.AllowCompetingConsumers, o.MaxConcurrentHandlers = 1, false, 1

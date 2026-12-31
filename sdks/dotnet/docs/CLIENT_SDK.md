@@ -201,7 +201,7 @@ await foreach (var delivery in client.ConsumeAsync("my-queue", options, ct))
 
 A rejected settle doesn't end the stream: it goes to `OnSettleFailed`. Nor does losing an unsettled item's lock: `OnLockLost` gets the lock id and the [reason](../../../docs/API_REFERENCE.md#consume-grpc-stream), and settling that delivery will fail. Leaving the loop, or cancelling `ct`, half-closes the stream: the server applies the settles already sent and returns every unsettled item straight away. Settling afterwards throws `StreamClosedException`.
 
-If the connection breaks, the server returns the unsettled items too, unless you set `KeepLocksOnBreak`. You can then pass the deliveries you still hold as `HeldLocks` on the next call: it yields them again first, and you settle those new copies. `QueueConsumer` does all this for you.
+If the connection breaks, or its server shuts down, the server doesn't return the unsettled items: they stay locked until their locks expire. To carry on with them, pass the deliveries you still hold as `HeldLocks` on the next call: it yields them again first, and you settle those new copies. `QueueConsumer` does all this for you.
 
 `QueueConsumer` is the recommended way to run a long-lived consumer. It runs your handler over the stream, and keeps its messages if the connection breaks (see **Dropped connections**):
 

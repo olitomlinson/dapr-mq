@@ -203,7 +203,7 @@ func TestConsumeReclaimsHeldLocksAndReceivesThemAgainFirst(t *testing.T) {
 
 	second := newQueueScript()
 	client = newGRPCClient(t, &fakeServer{consumeQueue: second.serve(queueDelivered("L3", `{"n":3}`, 1))}, nil)
-	stream, err := client.Consume(bg, "q", &ConsumeOptions{PrefetchCount: 3, KeepLocksOnBreak: true,
+	stream, err := client.Consume(bg, "q", &ConsumeOptions{PrefetchCount: 3,
 		HeldLocks: []HeldLock{{Delivery: d1, StartedAt: time.Now().Add(-7900 * time.Millisecond)}, {Delivery: d2}}})
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +211,7 @@ func TestConsumeReclaimsHeldLocksAndReceivesThemAgainFirst(t *testing.T) {
 	defer stream.Close()
 
 	start := <-second.start
-	if !start.KeepLocksOnBreak || len(start.HeldLocks) != 2 || start.HeldLocks[0].LockId != "L1" || start.HeldLocks[0].GetStartedSecondsAgo() != 7 ||
+	if len(start.HeldLocks) != 2 || start.HeldLocks[0].LockId != "L1" || start.HeldLocks[0].GetStartedSecondsAgo() != 7 ||
 		start.HeldLocks[1].LockId != "L2" || start.HeldLocks[1].StartedSecondsAgo != nil {
 		t.Fatalf("start = %+v", start)
 	}
@@ -236,7 +236,7 @@ func TestConsumeEndsWithEOFWhenTheServerIsDraining(t *testing.T) {
 	script := newQueueScript()
 	client := newGRPCClient(t, &fakeServer{consumeQueue: script.serve(queueDelivered("L1", `{}`, 1),
 		&pb.ConsumeResponse{Payload: &pb.ConsumeResponse_Draining{Draining: &pb.ConsumeDraining{}}})}, nil)
-	stream, err := client.Consume(bg, "q", &ConsumeOptions{KeepLocksOnBreak: true})
+	stream, err := client.Consume(bg, "q", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -160,7 +160,7 @@ async def test_opens_the_stream_with_the_defaults() -> None:
 
     opened = client.opened[0]
     assert (opened["prefetch_count"], opened["lock_ttl_seconds"], opened["allow_competing_consumers"]) == (100, 30, True)
-    assert (opened["renew_only_started"], opened["max_auto_lock_renewal_seconds"], opened["keep_locks_on_break"]) == (True, 300, True)
+    assert (opened["renew_only_started"], opened["max_auto_lock_renewal_seconds"]) == (True, 300)
 
 
 async def test_the_window_defaults_to_the_handler_count() -> None:

@@ -206,7 +206,6 @@ describe("QueueConsumer", () => {
       allowCompetingConsumers: true,
       renewOnlyStarted: true,
       maxAutoLockRenewalMs: 300_000,
-      keepLocksOnBreak: true,
     });
   });
 

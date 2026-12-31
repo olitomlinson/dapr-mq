@@ -111,14 +111,14 @@ public class DaprMQGrpcServiceConsumeTests
 
     private static ConsumeRequest Start(int prefetchCount = 5, int lockTtlSeconds = 30, bool competing = true,
         ConsumeLockRenewal renewal = ConsumeLockRenewal.RenewDelivered, int maxRenewalSeconds = 0,
-        bool keepLocksOnBreak = false, params ConsumeHeldLock[] held) =>
+        params ConsumeHeldLock[] held) =>
         new()
         {
             Start = new ConsumeStart
             {
                 QueueId = "q", PrefetchCount = prefetchCount, LockTtlSeconds = lockTtlSeconds, AllowCompetingConsumers = competing,
                 LockRenewal = renewal, MaxRenewalSeconds = maxRenewalSeconds,
-                KeepLocksOnBreak = keepLocksOnBreak, HeldLocks = { held }
+                HeldLocks = { held }
             }
         };
 
@@ -753,16 +753,15 @@ public class DaprMQGrpcServiceConsumeTests
     }
 
     [Theory]
-    [InlineData(true, true, false)]  // a break leaves the locks to be reclaimed
-    [InlineData(true, false, true)]  // closing always returns the items
-    [InlineData(false, true, true)]  // a consumer that can't reclaim gets them returned
-    public async Task Consume_StreamEnd_ReturnsItemsUnlessItBrokeAndTheConsumerKeepsItsLocks(bool keep, bool breaks, bool returned)
+    [InlineData(true, false)]  // a break leaves the locks to be reclaimed
+    [InlineData(false, true)]  // closing returns the items
+    public async Task Consume_StreamEnd_ReturnsTheItemsUnlessItBroke(bool breaks, bool returned)
     {
         SetupDequeue([Item("lock-1"), Item("lock-2")]);
         var nacked = SetupNack();
         var reader = new FakeAsyncStreamReader<ConsumeRequest>();
         var writer = new FakeServerStreamWriter<ConsumeResponse>();
-        reader.Add(Start(prefetchCount: 2, keepLocksOnBreak: keep));
+        reader.Add(Start(prefetchCount: 2));
 
         var task = CreateService().Consume(reader, writer, _mockContext.Object);
         await WaitUntilAsync(() => Delivered(writer).Count() == 2);
@@ -780,7 +779,7 @@ public class DaprMQGrpcServiceConsumeTests
         var nacked = SetupNack();
         var reader = new FakeAsyncStreamReader<ConsumeRequest>();
         var writer = new FakeServerStreamWriter<ConsumeResponse> { FailAfter = 1 };
-        reader.Add(Start(prefetchCount: 3, keepLocksOnBreak: true));
+        reader.Add(Start(prefetchCount: 3));
 
         await Assert.ThrowsAsync<IOException>(() => CreateService().Consume(reader, writer, _mockContext.Object));
 
@@ -924,7 +923,7 @@ public class DaprMQGrpcServiceConsumeTests
         var nacked = SetupNack();
         var reader = new FakeAsyncStreamReader<ConsumeRequest>();
         var writer = new FakeServerStreamWriter<ConsumeResponse>();
-        reader.Add(Start(prefetchCount: 2, keepLocksOnBreak: true));
+        reader.Add(Start(prefetchCount: 2));
 
         var task = CreateService().Consume(reader, writer, _mockContext.Object);
         await WaitUntilAsync(() => Delivered(writer).Count() == 2);
@@ -939,26 +938,6 @@ public class DaprMQGrpcServiceConsumeTests
 
         Assert.Empty(nacked);
         Assert.Single(writer.Written, r => r.PayloadCase == ConsumeResponse.PayloadOneofCase.Draining);
-    }
-
-    [Fact]
-    public async Task Consume_ServerStopping_AClientThatCantReclaimIsLeftAlone()
-    {
-        SetupDequeue([Item("lock-1")]);
-        var nacked = SetupNack();
-        var reader = new FakeAsyncStreamReader<ConsumeRequest>();
-        var writer = new FakeServerStreamWriter<ConsumeResponse>();
-        reader.Add(Start(prefetchCount: 1));
-
-        var task = CreateService().Consume(reader, writer, _mockContext.Object);
-        await WaitUntilAsync(() => Delivered(writer).Any());
-        _serverStopping.Cancel();
-        await Task.Delay(100);
-        reader.Complete();
-        await task;
-
-        Assert.DoesNotContain(writer.Written, r => r.PayloadCase == ConsumeResponse.PayloadOneofCase.Draining);
-        Assert.Equal(["lock-1"], nacked);
     }
 
     [Fact]

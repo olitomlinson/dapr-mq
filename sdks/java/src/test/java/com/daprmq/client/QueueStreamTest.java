@@ -220,7 +220,6 @@ class QueueStreamTest {
         FakeRequestObserver<ConsumeRequest> earlierRequests = requestObserver;
 
         QueueStream stream = newStream(ConsumeOptions.defaults().withRenewOnlyStarted(true).withMaxAutoLockRenewal(Duration.ofMillis(1500))
-                .withKeepLocksOnBreak(true)
                 .withHeldLocks(List.of(new HeldLock(kept.get(0), Duration.ofMillis(5900)), new HeldLock(kept.get(1), null))));
         responseObserver.onNext(delivered("L2", 1));
         Iterator<QueueDelivery> it = stream.iterator();
@@ -231,7 +230,6 @@ class QueueStreamTest {
         var start = requestObserver.sent.get(0).getStart();
         assertEquals(ConsumeLockRenewal.RENEW_STARTED, start.getLockRenewal());
         assertEquals(2, start.getMaxRenewalSeconds()); // rounded up
-        assertTrue(start.getKeepLocksOnBreak());
         assertEquals(List.of("L1", "L9"), start.getHeldLocksList().stream().map(h -> h.getLockId()).toList());
         assertEquals(5, start.getHeldLocks(0).getStartedSecondsAgo());
         assertFalse(start.getHeldLocks(1).hasStartedSecondsAgo());

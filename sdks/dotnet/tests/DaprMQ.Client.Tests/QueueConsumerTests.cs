@@ -570,7 +570,6 @@ public class QueueConsumerTests
         await WaitUntilAsync(() => second.Settled.Count == 2);
         await consumer.StopAsync();
 
-        Assert.True(opened[0].KeepLocksOnBreak);
         Assert.Equal(["L1", "L2"], opened[1].HeldLocks.Select(h => h.Delivery.LockId));
         Assert.NotNull(opened[1].HeldLocks[0].StartedAgo);
         Assert.Null(opened[1].HeldLocks[1].StartedAgo);

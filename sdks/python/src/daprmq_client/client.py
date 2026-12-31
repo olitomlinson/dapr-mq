@@ -728,7 +728,6 @@ class DaprMQClient:
         allow_competing_consumers: bool = False,
         renew_only_started: bool = False,
         max_auto_lock_renewal_seconds: float = 0,
-        keep_locks_on_break: bool = False,
         held_locks: Sequence[HeldLock] = (),
         on_settle_failed: Callable[[str, DaprMQError], None] | None = None,
         on_lock_lost: Callable[[str, str], None] | None = None,
@@ -752,10 +751,10 @@ class DaprMQClient:
         item's lock is lost: it may be delivered again, and settling this delivery will fail. Both
         callbacks are called as the loop reads the stream, so not while its body is awaiting.
 
-        ``keep_locks_on_break`` leaves the stream's locks to run until they expire if it breaks, or its
-        server shuts down, so the next stream can reclaim them; otherwise the server returns the items at
-        once. ``held_locks`` are the locks to reclaim (at most 1000): the loop hands them out again first,
-        and they are settled on this stream. One the queue no longer holds goes to ``on_lock_lost``.
+        If the stream breaks, or its server shuts down, its locks are left to run until they expire, so the
+        next stream can reclaim them. ``held_locks`` are the locks to reclaim (at most 1000): the loop hands
+        them out again first, and they are settled on this stream. One the queue no longer
+        holds goes to ``on_lock_lost``.
 
         ``stopping`` winds the stream down before ``cancel`` closes it.
 
@@ -827,7 +826,6 @@ class DaprMQClient:
                 allow_competing_consumers=allow_competing_consumers,
                 lock_renewal=daprmq_pb2.RENEW_STARTED if renew_only_started else daprmq_pb2.RENEW_DELIVERED,
                 max_renewal_seconds=math.ceil(max_auto_lock_renewal_seconds),
-                keep_locks_on_break=keep_locks_on_break,
                 held_locks=[
                     daprmq_pb2.ConsumeHeldLock(
                         lock_id=held.delivery.lock_id,

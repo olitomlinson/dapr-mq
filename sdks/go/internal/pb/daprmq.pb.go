@@ -3644,12 +3644,9 @@ type ConsumeStart struct {
 	// With RENEW_STARTED: stop renewing a started lock this many seconds after it started (0 = no
 	// limit), so a stuck handler can't hold its item forever. Service Bus's MaxAutoLockRenewalDuration.
 	MaxRenewalSeconds int32 `protobuf:"varint,6,opt,name=max_renewal_seconds,json=maxRenewalSeconds,proto3" json:"max_renewal_seconds,omitempty"`
-	// If the stream breaks, leave its locks to run until they expire, so this consumer can open a new
-	// stream and reclaim them with held_locks. When false, a break returns the items at once. Closing
-	// the stream always returns them at once.
-	KeepLocksOnBreak bool `protobuf:"varint,7,opt,name=keep_locks_on_break,json=keepLocksOnBreak,proto3" json:"keep_locks_on_break,omitempty"`
-	// Locks this consumer still holds from a stream that ended (at most 1000). Each is renewed and joins
-	// this stream as if delivered on it; one the queue no longer holds gets a LockLost.
+	// Locks this consumer still holds from a stream that ended (at most 1000). If a stream breaks, its locks
+	// are left to run until they expire, so they can be reclaimed here; closing it returns its items at once.
+	// Each is renewed and joins this stream as if delivered on it; one the queue no longer holds gets a LockLost.
 	HeldLocks     []*ConsumeHeldLock `protobuf:"bytes,8,rep,name=held_locks,json=heldLocks,proto3" json:"held_locks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3725,13 +3722,6 @@ func (x *ConsumeStart) GetMaxRenewalSeconds() int32 {
 		return x.MaxRenewalSeconds
 	}
 	return 0
-}
-
-func (x *ConsumeStart) GetKeepLocksOnBreak() bool {
-	if x != nil {
-		return x.KeepLocksOnBreak
-	}
-	return false
 }
 
 func (x *ConsumeStart) GetHeldLocks() []*ConsumeHeldLock {
@@ -4145,7 +4135,6 @@ type ConsumeResponse_LockLost struct {
 type ConsumeResponse_Draining struct {
 	// Not terminal: this server is shutting down, and delivers nothing more here. Close this stream, open
 	// another and reclaim the unsettled locks there with held_locks: closing this one doesn't return them.
-	// Sent only with keep_locks_on_break.
 	Draining *ConsumeDraining `protobuf:"bytes,5,opt,name=draining,proto3,oneof"`
 }
 
@@ -4929,17 +4918,16 @@ const file_daprmq_proto_rawDesc = "" +
 	"deadLetter\x122\n" +
 	"\astarted\x18\x05 \x01(\v2\x16.daprmq.ConsumeStartedH\x00R\astarted\x125\n" +
 	"\bstopping\x18\x06 \x01(\v2\x17.daprmq.ConsumeStoppingH\x00R\bstoppingB\t\n" +
-	"\apayload\"\x8c\x03\n" +
+	"\apayload\"\xe3\x02\n" +
 	"\fConsumeStart\x12\x19\n" +
 	"\bqueue_id\x18\x01 \x01(\tR\aqueueId\x12%\n" +
 	"\x0eprefetch_count\x18\x02 \x01(\x05R\rprefetchCount\x12(\n" +
 	"\x10lock_ttl_seconds\x18\x03 \x01(\x05R\x0elockTtlSeconds\x12:\n" +
 	"\x19allow_competing_consumers\x18\x04 \x01(\bR\x17allowCompetingConsumers\x12=\n" +
 	"\flock_renewal\x18\x05 \x01(\x0e2\x1a.daprmq.ConsumeLockRenewalR\vlockRenewal\x12.\n" +
-	"\x13max_renewal_seconds\x18\x06 \x01(\x05R\x11maxRenewalSeconds\x12-\n" +
-	"\x13keep_locks_on_break\x18\a \x01(\bR\x10keepLocksOnBreak\x126\n" +
+	"\x13max_renewal_seconds\x18\x06 \x01(\x05R\x11maxRenewalSeconds\x126\n" +
 	"\n" +
-	"held_locks\x18\b \x03(\v2\x17.daprmq.ConsumeHeldLockR\theldLocks\"w\n" +
+	"held_locks\x18\b \x03(\v2\x17.daprmq.ConsumeHeldLockR\theldLocksJ\x04\b\a\x10\b\"w\n" +
 	"\x0fConsumeHeldLock\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\x123\n" +
 	"\x13started_seconds_ago\x18\x02 \x01(\x05H\x00R\x11startedSecondsAgo\x88\x01\x01B\x16\n" +

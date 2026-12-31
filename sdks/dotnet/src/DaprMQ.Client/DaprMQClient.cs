@@ -802,7 +802,6 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                         ? global::DaprMQ.ApiServer.Grpc.ConsumeLockRenewal.RenewStarted
                         : global::DaprMQ.ApiServer.Grpc.ConsumeLockRenewal.RenewDelivered,
                     MaxRenewalSeconds = options.MaxAutoLockRenewalDuration > TimeSpan.Zero ? (int)Math.Ceiling(options.MaxAutoLockRenewalDuration.TotalSeconds) : 0,
-                    KeepLocksOnBreak = options.KeepLocksOnBreak,
                     HeldLocks = { options.HeldLocks.Select(ToWire) }
                 }
             });

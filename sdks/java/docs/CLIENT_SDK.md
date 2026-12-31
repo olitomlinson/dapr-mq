@@ -186,7 +186,7 @@ try (QueueStream stream = client.consume("my-queue", options)) {
 
 A rejected settle doesn't end the stream: it goes to `onSettleFailed`. Nor does losing an unsettled item's lock: `onLockLost` gets the lock id and the [reason](../../../docs/API_REFERENCE.md#consume-grpc-stream), and settling that delivery will fail. Both are called as you iterate the stream, on that thread. `close()` half-closes the stream: the server applies the settles already sent and returns every unsettled item straight away; keep iterating to wait for the server to end it. Settling afterwards throws `StreamClosedException`.
 
-If the connection breaks, the server returns the unsettled items too, unless you set `withKeepLocksOnBreak(true)`. You can then pass the deliveries you still hold to the next call with `withHeldLocks(...)`: the stream hands them out again first, and you settle those new copies. `stream.stopping(lockIds)` winds a stream down before you close it: the server returns everything except those locks at once. `QueueConsumer` does all this for you.
+If the connection breaks, or its server shuts down, the server doesn't return the unsettled items: they stay locked until their locks expire. To carry on with them, pass the deliveries you still hold to the next call with `withHeldLocks(...)`: the stream hands them out again first, and you settle those new copies. `stream.stopping(lockIds)` winds a stream down before you close it: the server returns everything except those locks at once. `QueueConsumer` does all this for you.
 
 `QueueConsumer` is the recommended way to run a long-lived consumer. It runs your handler over the stream, and keeps its messages if the connection breaks (see **Dropped connections**):
 

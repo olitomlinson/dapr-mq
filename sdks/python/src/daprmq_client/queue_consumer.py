@@ -103,7 +103,6 @@ class QueueCapableClient(Protocol):
         allow_competing_consumers: bool = False,
         renew_only_started: bool = False,
         max_auto_lock_renewal_seconds: float = 0,
-        keep_locks_on_break: bool = False,
         held_locks: Sequence[HeldLock] = (),
         on_lock_lost: Callable[[str, str], None] | None = None,
         stopping: ConsumeStop | None = None,
@@ -252,7 +251,6 @@ class QueueConsumer:
                 # As Service Bus's processor: only messages in a handler are renewed.
                 renew_only_started=True,
                 max_auto_lock_renewal_seconds=self.options.max_auto_lock_renewal_seconds,
-                keep_locks_on_break=True,
                 held_locks=[
                     HeldLock(m.delivery, None if m.started_at is None else now - m.started_at) for m in reclaiming.values()
                 ],

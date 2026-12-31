@@ -198,7 +198,7 @@ for {
 
 `Receive` is for one goroutine; settle from any. A rejected settle doesn't end the stream: it is reported to `OnSettleFailed` (for example `CodeLockNotFound` after a lost lock). Nor does losing an unsettled item's lock: `OnLockLost` gets the lock id and the [reason](../../../docs/API_REFERENCE.md#consume-grpc-stream), and settling that delivery will fail. `Close()` half-closes: the server applies the settles already sent, returns every unsettled item to its position straight away, then ends the stream. Settling after `Close` returns `ErrStreamClosed`. With `PrefetchCount` 1 and `AllowCompetingConsumers` false, items arrive strictly in queue order.
 
-If the connection breaks, the server returns the unsettled items too, unless you set `KeepLocksOnBreak`. You can then pass the deliveries you still hold as `HeldLocks` on the next call: `Receive` returns them again first, and you settle those new copies. `StopDelivering(stillToSettle)` winds a stream down before you close it: the server returns everything else at once. `QueueConsumer` does all this for you.
+If the connection breaks, or its server shuts down, the server doesn't return the unsettled items: they stay locked until their locks expire. To carry on with them, pass the deliveries you still hold as `HeldLocks` on the next call: `Receive` returns them again first, and you settle those new copies. `StopDelivering(stillToSettle)` winds a stream down before you close it: the server returns everything else at once. `QueueConsumer` does all this for you.
 
 ## Queues: managed consume loop (`QueueConsumer`)
 

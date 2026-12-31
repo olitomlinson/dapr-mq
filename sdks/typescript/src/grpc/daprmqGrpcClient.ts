@@ -85,7 +85,6 @@ export interface ConsumeStartMessage {
   allowCompetingConsumers: boolean;
   lockRenewal?: "RENEW_DELIVERED" | "RENEW_STARTED";
   maxRenewalSeconds?: number;
-  keepLocksOnBreak?: boolean;
   heldLocks?: { lockId: string; startedSecondsAgo?: number }[];
 }
 

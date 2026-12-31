@@ -223,7 +223,6 @@ public sealed class QueueConsumer : IAsyncDisposable
             // for a handler runs out its lock and goes back to the queue.
             RenewOnlyStarted = true,
             MaxAutoLockRenewalDuration = _options.MaxAutoLockRenewalDuration,
-            KeepLocksOnBreak = true,
             Stopping = new ConsumeStop(_stopCts.Token, StillToSettle),
             OnLockLost = OnLockLost
         };

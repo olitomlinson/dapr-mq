@@ -13,8 +13,8 @@ import (
 // QueueStream is a managed consume loop for a plain queue, from [Client.Consume]: the server keeps
 // up to PrefetchCount locked items delivered, refills as they are settled, and renews the lock of
 // every delivered item until it is settled, so the client never extends locks. When the stream
-// ends, the server returns every unsettled item to its position straight away, unless it broke and
-// [ConsumeOptions.KeepLocksOnBreak] is set.
+// is closed, the server returns every unsettled item to its position straight away. If it breaks, or
+// its context is cancelled, their locks are left to run, to be reclaimed with [ConsumeOptions.HeldLocks].
 //
 // Call Receive from one goroutine. Always Close the stream when done.
 type QueueStream struct {
@@ -70,7 +70,6 @@ func (c *Client) Consume(ctx context.Context, queueID string, options *ConsumeOp
 		LockTtlSeconds:          int32(wholeSeconds(options.LockTTL, 30)),
 		AllowCompetingConsumers: options.AllowCompetingConsumers,
 		MaxRenewalSeconds:       int32(wholeSeconds(options.MaxAutoLockRenewalDuration, 0)),
-		KeepLocksOnBreak:        options.KeepLocksOnBreak,
 	}
 	if options.RenewOnlyStarted {
 		start.LockRenewal = pb.ConsumeLockRenewal_RENEW_STARTED
@@ -95,7 +94,7 @@ func (c *Client) Consume(ctx context.Context, queueID string, options *ConsumeOp
 }
 
 // Receive blocks for the next delivery. It returns io.EOF when the server ends the stream cleanly
-// (after Close, or when it is shutting down: see [ConsumeOptions.KeepLocksOnBreak]), a *Error for a terminal error frame, or the context's error after cancellation.
+// (after Close, or when it is shutting down: see [ConsumeOptions.HeldLocks]), a *Error for a terminal error frame, or the context's error after cancellation.
 // Once it returns an error, it keeps returning it.
 func (s *QueueStream) Receive() (*QueueDelivery, error) {
 	if s.finished != nil {

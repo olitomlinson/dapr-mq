@@ -107,8 +107,7 @@ public final class QueueStream implements Iterable<QueueDelivery>, AutoCloseable
                 .setLockTtlSeconds(lockTtlMillis > 0 ? (int) Math.ceil(lockTtlMillis / 1000.0) : 30)
                 .setAllowCompetingConsumers(options.allowCompetingConsumers())
                 .setLockRenewal(options.renewOnlyStarted() ? ConsumeLockRenewal.RENEW_STARTED : ConsumeLockRenewal.RENEW_DELIVERED)
-                .setMaxRenewalSeconds(maxRenewalSeconds(options.maxAutoLockRenewal()))
-                .setKeepLocksOnBreak(options.keepLocksOnBreak());
+                .setMaxRenewalSeconds(maxRenewalSeconds(options.maxAutoLockRenewal()));
         for (HeldLock held : options.heldLocks()) {
             ConsumeHeldLock.Builder lock = ConsumeHeldLock.newBuilder().setLockId(held.delivery().lockId());
             if (held.startedAgo() != null) {
@@ -164,7 +163,10 @@ public final class QueueStream implements Iterable<QueueDelivery>, AutoCloseable
         });
     }
 
-    /** Ends the stream immediately, dropping settlements the server hasn't read yet. */
+    /**
+     * Ends the stream immediately, dropping settlements the server hasn't read yet. Unsettled items stay locked until
+     * their locks expire: {@link #close()} returns them at once.
+     */
     public void cancel() {
         synchronized (lock) {
             closed = true;
