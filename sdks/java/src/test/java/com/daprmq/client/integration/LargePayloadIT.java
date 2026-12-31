@@ -28,7 +28,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -172,7 +171,7 @@ class LargePayloadIT {
         client.enqueue(queueId, List.of(EnqueueItem.json(bigJson()), EnqueueItem.json(Map.of("n", 2))));
 
         List<QueueDelivery> deliveries = new ArrayList<>();
-        try (QueueStream stream = client.consume(queueId, new ConsumeOptions(2, Duration.ofSeconds(30), false, null))) {
+        try (QueueStream stream = client.consume(queueId, ConsumeOptions.defaults().withPrefetchCount(2))) {
             Iterator<QueueDelivery> it = stream.iterator();
             while (deliveries.size() < 2 && it.hasNext()) {
                 deliveries.add(it.next());

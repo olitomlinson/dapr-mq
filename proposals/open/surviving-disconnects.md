@@ -1,6 +1,6 @@
 # Surviving disconnects and rollouts
 
-**Status:** in progress (2026-12-30): phases 1 and 2 are built, and phase 3 for Go and TypeScript. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
+**Status:** in progress (2026-12-30): phases 1 to 3 are built; phase 4 (sessions) remains. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
 
 ## Context
 
@@ -233,6 +233,6 @@ DaprMQ the gateway does, for as long as it believes the stream is open.
 3. **How many clients reconnect at once?** A gateway that stops moves all its streams together.
    - *Agreed (2026-12-30):* a short random delay before each reconnect, and measure it with the KEDA load test.
 4. **Does a new stream always reach another gateway?** An SDK that reuses its connection would come back to the gateway
-   that is stopping. *.NET, Go and TypeScript do reach another one: the stopping gateway ends the HTTP/2 connection (QC-09).*
+   that is stopping. *They all do: the stopping gateway ends the HTTP/2 connection (QC-09).*
    - *Agreed (2026-12-30):* test it for each SDK before phase 2. One that does reuse its connection opens a new one for the
      handover.

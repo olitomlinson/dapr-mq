@@ -60,6 +60,9 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
     private volatile boolean ended;
     private volatile boolean drainExpired;
     private boolean iteratorCreated;
+    private boolean lost; // with onLost, guarded by lostLock
+    private Runnable onLost;
+    private final Object lostLock = new Object();
 
     /** Decouples this class from the generated stub type - lets tests substitute a fake stream. */
     @FunctionalInterface
@@ -83,6 +86,9 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
         StreamObserver<ConsumeSessionResponse> responseObserver = new StreamObserver<>() {
             @Override
             public void onNext(ConsumeSessionResponse value) {
+                if (value.hasSessionLost()) {
+                    sessionLost();
+                }
                 queue.add(value);
             }
 
@@ -119,6 +125,28 @@ public final class SessionStream implements Iterable<SessionDelivery>, AutoClose
         }
         iteratorCreated = true;
         return new StreamIterator();
+    }
+
+    /** Runs {@code callback} as soon as the server says the session is lost, without waiting for the iterator to get there. */
+    void onSessionLost(Runnable callback) {
+        synchronized (lostLock) {
+            if (!lost) {
+                onLost = callback;
+                return;
+            }
+        }
+        callback.run();
+    }
+
+    private void sessionLost() {
+        Runnable callback;
+        synchronized (lostLock) {
+            lost = true;
+            callback = onLost;
+        }
+        if (callback != null) {
+            callback.run();
+        }
     }
 
     /** Ends the stream gracefully - this is itself what releases the session server-side. */

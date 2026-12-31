@@ -5,12 +5,13 @@ import java.util.function.Supplier;
 import java.util.Map;
 
 /**
- * One delivered, locked item from {@code DaprMQClient.consume}. The server renews its lock until
- * it is settled. A rejected settlement arrives later through {@code ConsumeOptions.onSettleFailed};
+ * One delivered, locked item from {@code DaprMQClient.consume}. The server renews its lock. A rejected settlement arrives later through {@code ConsumeOptions.onSettleFailed};
  * the runnables here only send the frame.
  *
  * @param deliveryCount 1 on a first delivery, 2 on the first redelivery after a nack or a lapsed
  *                      lock, and so on.
+ * @param started       Reports that a handler has started the item, so the server renews its lock: needed only
+ *                      with {@code renewOnlyStarted}.
  * @param ack           Acknowledges and permanently removes this item.
  * @param nack          Returns this item to its original position for redelivery (+1 delivery count).
  * @param deadLetter    Moves this item to the dead letter queue.
@@ -24,6 +25,7 @@ public record QueueDelivery(
         int priority,
         double lockExpiresAt,
         int deliveryCount,
+        Runnable started,
         Runnable ack,
         Runnable nack,
         Runnable deadLetter,

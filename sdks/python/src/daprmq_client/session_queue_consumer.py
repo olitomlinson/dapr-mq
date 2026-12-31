@@ -77,6 +77,14 @@ class SessionMessageContext(DeliveredPayload):
     content_type: str = "application/json"
     """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
+    _lost_reason: Callable[[], str | None] = field(default=lambda: None, repr=False, compare=False)
+
+    @property
+    def lock_lost_reason(self) -> str | None:
+        """SESSION_LOST once the session's lease has been lost, None while it is held. Once it is set, the
+        handler is cancelled too: the session may already be with another consumer, and this message won't
+        be settled."""
+        return self._lost_reason()
 
 
 @dataclass
@@ -85,6 +93,13 @@ class _Slot:
     # Closes the slot's current stream: set when stopping begins if the slot is idle, otherwise the
     # slot leaves the stream once the running message is settled.
     close_stream: asyncio.Event = field(default_factory=asyncio.Event)
+    session_lost: bool = False
+    handler: asyncio.Task[None] | None = None
+    """The running handler's own task, which never writes to the stream: cancelling a write would cancel it."""
+
+
+class _SessionAbandoned(Exception):
+    """A handler failed under ABANDON_SESSION or BOTH: ends the slot's current stream early."""
 
 
 class SessionCapableClient(Protocol):
@@ -165,6 +180,8 @@ class SessionQueueConsumer:
         while not self._stop_event.is_set():
             session_was_claimed = False
             slot.close_stream = asyncio.Event()
+            slot.session_lost = False
+            reading: asyncio.Task[None] | None = None
             try:
                 stream = self.client.consume_session(
                     self.queue_id,
@@ -174,19 +191,23 @@ class SessionQueueConsumer:
                     session_idle_timeout_seconds=self.options.session_idle_timeout_seconds,
                     cancel=slot.close_stream,
                 )
-                # aclosing: leaving the loop waits for the stream to close, which releases the session.
-                async with contextlib.aclosing(stream):
-                    async for delivery in stream:
-                        session_was_claimed = True
-                        if self._stop_event.is_set():
-                            break  # stopping: don't start another message, even a prefetched one
-                        slot.handling = True
-                        try:
-                            await self._handle_delivery(delivery)
-                        finally:
-                            slot.handling = False
-                        if self._stop_event.is_set():
-                            break
+                # Read even while a handler runs (the server sends at most prefetch_count), so a lost session is
+                # seen at once.
+                deliveries: asyncio.Queue[SessionDelivery | Exception | None] = asyncio.Queue()
+                reading = asyncio.ensure_future(self._read_session(slot, stream, deliveries))
+                while (delivery := await deliveries.get()) is not None:
+                    if isinstance(delivery, Exception):
+                        raise delivery
+                    session_was_claimed = True
+                    if self._stop_event.is_set() or slot.session_lost:
+                        break  # stopping, or gone with the session: don't start another, even a prefetched one
+                    slot.handling = True
+                    try:
+                        await self._handle_delivery(slot, delivery)
+                    finally:
+                        slot.handling = False
+                    if self._stop_event.is_set():
+                        break
 
                 session_was_claimed = True  # stream ended cleanly after a successful claim (drained)
             except asyncio.CancelledError:
@@ -202,11 +223,16 @@ class SessionQueueConsumer:
             except Exception:
                 if self._stop_event.is_set():
                     break
-                # Any other exception surfacing mid-stream - including a handler exception
-                # re-raised by _handle_delivery under ABANDON_SESSION/BOTH - ends this slot's
+                # Any other exception surfacing mid-stream - including
+                # _handle_delivery's _SessionAbandoned - ends this slot's
                 # current stream early. session_was_claimed is already true by the time the async
                 # for body can raise, so the outer loop below retries immediately rather than
                 # backing off as if the claim itself had failed.
+            finally:
+                # Closing the stream, and waiting for that, releases the session.
+                slot.close_stream.set()
+                if reading is not None:
+                    await reading
 
             if self._stop_event.is_set():
                 break
@@ -222,7 +248,22 @@ class SessionQueueConsumer:
 
             backoff_seconds = min(backoff_seconds * 2, self.options.max_backoff_seconds)
 
-    async def _handle_delivery(self, delivery: SessionDelivery) -> None:
+    async def _read_session(self, slot: _Slot, stream: Any, deliveries: asyncio.Queue[SessionDelivery | Exception | None]) -> None:
+        """Moves a session's deliveries to ``deliveries``, then how its stream ended: None, or an exception."""
+        ended: Exception | None = None
+        try:
+            async with contextlib.aclosing(stream):
+                async for delivery in stream:
+                    deliveries.put_nowait(delivery)
+        except Exception as exc:
+            ended = exc
+            if isinstance(exc, SessionLostError):
+                slot.session_lost = True
+                if slot.handler is not None:
+                    slot.handler.cancel()
+        deliveries.put_nowait(ended)
+
+    async def _handle_delivery(self, slot: _Slot, delivery: SessionDelivery) -> None:
         context = SessionMessageContext(
             queue_id=self.queue_id,
             session_id=delivery.session_id,
@@ -239,19 +280,34 @@ class SessionQueueConsumer:
             payload_is_text=delivery.payload_is_text,
             content_type=delivery.content_type,
             _open_object=delivery._open_object,
+            _lost_reason=lambda: "SESSION_LOST" if slot.session_lost else None,
         )
-        try:
+
+        async def run() -> None:
             await self.handler(context)
-            await delivery.ack()
-        except asyncio.CancelledError:
+
+        slot.handler = handler = asyncio.ensure_future(run())
+        try:
+            await asyncio.wait({handler})
+        except asyncio.CancelledError:  # the drain timeout
+            handler.cancel()
+            await asyncio.wait({handler})
             raise
-        except Exception:
-            if self._stop_event.is_set():
-                raise
-            action = self.options.on_handler_exception
-            if action in (SessionHandlerFailureAction.DEAD_LETTER_MESSAGE, SessionHandlerFailureAction.BOTH):
-                await delivery.dead_letter()
-            if action == SessionHandlerFailureAction.NACK_MESSAGE:
-                await delivery.nack()
-            if action in (SessionHandlerFailureAction.ABANDON_SESSION, SessionHandlerFailureAction.BOTH):
-                raise
+        finally:
+            slot.handler = None
+        failed = handler.cancelled() or handler.exception() is not None
+        if slot.session_lost:
+            return  # no longer this consumer's to settle
+
+        if not failed:
+            await delivery.ack()
+            return
+        if self._stop_event.is_set():
+            return  # left unsettled, to return with the session
+        action = self.options.on_handler_exception
+        if action in (SessionHandlerFailureAction.DEAD_LETTER_MESSAGE, SessionHandlerFailureAction.BOTH):
+            await delivery.dead_letter()
+        if action == SessionHandlerFailureAction.NACK_MESSAGE:
+            await delivery.nack()
+        if action in (SessionHandlerFailureAction.ABANDON_SESSION, SessionHandlerFailureAction.BOTH):
+            raise _SessionAbandoned

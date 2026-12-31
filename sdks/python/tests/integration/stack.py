@@ -13,12 +13,13 @@ from the repo root (default tag `daprmq-api:test`, override with DAPRMQ_API_IMAG
 
 from __future__ import annotations
 
+import itertools
 import os
 import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -136,6 +137,15 @@ class DaprTopology:
 class DaprMQServer:
     http_url: str
     grpc_address: str
+    start_gateway: Callable[[], Gateway]
+    """Adds a gateway (and sidecar) in front of the stack's API server, which hosts the actors. Blocks."""
+
+
+@dataclass(frozen=True)
+class Gateway:
+    grpc_address: str
+    terminate: Callable[[], None]
+    """Terminates it as Kubernetes does: SIGTERM, then up to 45 s to exit. Blocks."""
 
 
 def _world_writable_dir(prefix: str) -> str:
@@ -188,6 +198,52 @@ def start_stack(topology: DaprTopology = DaprTopology(), image: str = API_IMAGE)
         return container
 
     with Network() as network:
+
+        def start_sidecar(aliases: list[str], app_id: str, app_alias: str) -> None:
+            start(
+                DockerContainer(f"ghcr.io/dapr/daprd:{DAPR_VERSION}")
+                .with_network(network)
+                .with_network_aliases(*aliases)
+                .with_volume_mapping(str(COMPONENTS_DIR), "/tmp/dapr-components", "ro")
+                .with_volume_mapping(str(BLOBSTORE_DIR), "/tmp/dapr-blobstore", "ro")
+                .with_command(
+                    f"./daprd --app-id {app_id} --app-channel-address {app_alias} --app-port 5000 "
+                    "--dapr-http-port 3500 --dapr-grpc-port 50001 "
+                    f"--placement-host-address dapr-placement:50005 --scheduler-host-address {topology.scheduler_host_address} "
+                    "--resources-path /tmp/dapr-components --resources-path /tmp/dapr-blobstore "
+                    "--config /tmp/dapr-components/config.yml "
+                    # Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
+                    "--max-body-size 16Mi --log-level info"
+                )
+            )
+
+        gateway_numbers = itertools.count(1)
+
+        def start_gateway() -> Gateway:
+            alias = f"gateway-{next(gateway_numbers)}"
+            sidecar = f"{alias}-sidecar"
+            gateway = start(
+                DockerContainer(image)
+                .with_exposed_ports(5000, 5001)
+                .with_network(network)
+                .with_network_aliases(alias)
+                .with_env("ASPNETCORE_URLS", "http://+:5000")
+                .with_env("REGISTER_ACTORS", "false")
+                .with_env("WORKER_APP_ID", "daprmq-api")
+                .with_env("DAPR_HTTP_ENDPOINT", f"http://{sidecar}:3500")
+                .with_env("DAPR_GRPC_ENDPOINT", f"http://{sidecar}:50001")
+                .with_env("QUEUE_ACTOR_TYPE_NAME", "QueueActor")
+                .with_env("HTTP_SINK_ACTOR_TYPE_NAME", "HttpSinkActor")
+            )
+            start_sidecar([sidecar], "daprmq-gateway", alias)
+            host = gateway.get_container_host_ip()
+            url = f"http://{host}:{gateway.get_exposed_port(5000)}"
+            _wait_for(f"gateway at {url}", lambda: _operations_ready(url))
+            return Gateway(
+                grpc_address=f"{host}:{gateway.get_exposed_port(5001)}",
+                terminate=lambda: gateway.get_wrapped_container().stop(timeout=45),
+            )
+
         try:
             postgres = start(
                 DockerContainer("mirror.gcr.io/library/postgres:16.2-alpine")
@@ -256,22 +312,7 @@ def start_stack(topology: DaprTopology = DaprTopology(), image: str = API_IMAGE)
                         .with_env("DAPRMQ_MIN_EXPIRY_TTL_SECONDS", "1")
                     )
                 )
-                start(
-                    DockerContainer(f"ghcr.io/dapr/daprd:{DAPR_VERSION}")
-                    .with_network(network)
-                    .with_network_aliases(*([sidecar_alias, "dapr-sidecar"] if legacy else [sidecar_alias]))
-                    .with_volume_mapping(str(COMPONENTS_DIR), "/tmp/dapr-components", "ro")
-                    .with_volume_mapping(str(BLOBSTORE_DIR), "/tmp/dapr-blobstore", "ro")
-                    .with_command(
-                        f"./daprd --app-id daprmq-api --app-channel-address {api_alias} --app-port 5000 "
-                        "--dapr-http-port 3500 --dapr-grpc-port 50001 "
-                        f"--placement-host-address dapr-placement:50005 --scheduler-host-address {topology.scheduler_host_address} "
-                        "--resources-path /tmp/dapr-components --resources-path /tmp/dapr-blobstore "
-                        "--config /tmp/dapr-components/config.yml "
-                        # Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
-                        "--max-body-size 16Mi --log-level info"
-                    )
-                )
+                start_sidecar([sidecar_alias, "dapr-sidecar"] if legacy else [sidecar_alias], "daprmq-api", api_alias)
 
             # Every replica on its own, not just through the load balancer (which answers as soon as one is up).
             for api in apis:
@@ -298,6 +339,7 @@ def start_stack(topology: DaprTopology = DaprTopology(), image: str = API_IMAGE)
             yield DaprMQServer(
                 http_url=f"http://{front.get_container_host_ip()}:{front.get_exposed_port(5000)}",
                 grpc_address=f"{front.get_container_host_ip()}:{front.get_exposed_port(5001)}",
+                start_gateway=start_gateway,
             )
         finally:
             for container in reversed(containers):

@@ -16,7 +16,6 @@ import org.testcontainers.DockerClientFactory;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -65,7 +64,7 @@ class ApplicationPropertiesIT {
         assertEquals(Map.of(), locked.items().get(1).applicationProperties());
         locked.items().forEach(i -> client.nack(queueId, i.lockId()));
 
-        try (QueueStream stream = client.consume(queueId, new ConsumeOptions(1, Duration.ofSeconds(30), true, null))) {
+        try (QueueStream stream = client.consume(queueId, ConsumeOptions.defaults().withAllowCompetingConsumers(true))) {
             QueueDelivery delivery = stream.iterator().next();
             assertEquals(PROPS, delivery.applicationProperties());
             delivery.ack().run();

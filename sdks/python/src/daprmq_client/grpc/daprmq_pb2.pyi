@@ -531,40 +531,60 @@ class SessionDrained(_message.Message):
     def __init__(self, session_id: _Optional[str] = ...) -> None: ...
 
 class ConsumeRequest(_message.Message):
-    __slots__ = ("start", "ack", "nack", "dead_letter", "started")
+    __slots__ = ("start", "ack", "nack", "dead_letter", "started", "stopping")
     START_FIELD_NUMBER: _ClassVar[int]
     ACK_FIELD_NUMBER: _ClassVar[int]
     NACK_FIELD_NUMBER: _ClassVar[int]
     DEAD_LETTER_FIELD_NUMBER: _ClassVar[int]
     STARTED_FIELD_NUMBER: _ClassVar[int]
+    STOPPING_FIELD_NUMBER: _ClassVar[int]
     start: ConsumeStart
     ack: ConsumeAck
     nack: ConsumeNack
     dead_letter: ConsumeDeadLetter
     started: ConsumeStarted
-    def __init__(self, start: _Optional[_Union[ConsumeStart, _Mapping]] = ..., ack: _Optional[_Union[ConsumeAck, _Mapping]] = ..., nack: _Optional[_Union[ConsumeNack, _Mapping]] = ..., dead_letter: _Optional[_Union[ConsumeDeadLetter, _Mapping]] = ..., started: _Optional[_Union[ConsumeStarted, _Mapping]] = ...) -> None: ...
+    stopping: ConsumeStopping
+    def __init__(self, start: _Optional[_Union[ConsumeStart, _Mapping]] = ..., ack: _Optional[_Union[ConsumeAck, _Mapping]] = ..., nack: _Optional[_Union[ConsumeNack, _Mapping]] = ..., dead_letter: _Optional[_Union[ConsumeDeadLetter, _Mapping]] = ..., started: _Optional[_Union[ConsumeStarted, _Mapping]] = ..., stopping: _Optional[_Union[ConsumeStopping, _Mapping]] = ...) -> None: ...
 
 class ConsumeStart(_message.Message):
-    __slots__ = ("queue_id", "prefetch_count", "lock_ttl_seconds", "allow_competing_consumers", "lock_renewal", "max_renewal_seconds")
+    __slots__ = ("queue_id", "prefetch_count", "lock_ttl_seconds", "allow_competing_consumers", "lock_renewal", "max_renewal_seconds", "keep_locks_on_break", "held_locks")
     QUEUE_ID_FIELD_NUMBER: _ClassVar[int]
     PREFETCH_COUNT_FIELD_NUMBER: _ClassVar[int]
     LOCK_TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
     ALLOW_COMPETING_CONSUMERS_FIELD_NUMBER: _ClassVar[int]
     LOCK_RENEWAL_FIELD_NUMBER: _ClassVar[int]
     MAX_RENEWAL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    KEEP_LOCKS_ON_BREAK_FIELD_NUMBER: _ClassVar[int]
+    HELD_LOCKS_FIELD_NUMBER: _ClassVar[int]
     queue_id: str
     prefetch_count: int
     lock_ttl_seconds: int
     allow_competing_consumers: bool
     lock_renewal: ConsumeLockRenewal
     max_renewal_seconds: int
-    def __init__(self, queue_id: _Optional[str] = ..., prefetch_count: _Optional[int] = ..., lock_ttl_seconds: _Optional[int] = ..., allow_competing_consumers: _Optional[bool] = ..., lock_renewal: _Optional[_Union[ConsumeLockRenewal, str]] = ..., max_renewal_seconds: _Optional[int] = ...) -> None: ...
+    keep_locks_on_break: bool
+    held_locks: _containers.RepeatedCompositeFieldContainer[ConsumeHeldLock]
+    def __init__(self, queue_id: _Optional[str] = ..., prefetch_count: _Optional[int] = ..., lock_ttl_seconds: _Optional[int] = ..., allow_competing_consumers: _Optional[bool] = ..., lock_renewal: _Optional[_Union[ConsumeLockRenewal, str]] = ..., max_renewal_seconds: _Optional[int] = ..., keep_locks_on_break: _Optional[bool] = ..., held_locks: _Optional[_Iterable[_Union[ConsumeHeldLock, _Mapping]]] = ...) -> None: ...
+
+class ConsumeHeldLock(_message.Message):
+    __slots__ = ("lock_id", "started_seconds_ago")
+    LOCK_ID_FIELD_NUMBER: _ClassVar[int]
+    STARTED_SECONDS_AGO_FIELD_NUMBER: _ClassVar[int]
+    lock_id: str
+    started_seconds_ago: int
+    def __init__(self, lock_id: _Optional[str] = ..., started_seconds_ago: _Optional[int] = ...) -> None: ...
 
 class ConsumeStarted(_message.Message):
     __slots__ = ("lock_ids",)
     LOCK_IDS_FIELD_NUMBER: _ClassVar[int]
     lock_ids: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, lock_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ConsumeStopping(_message.Message):
+    __slots__ = ("running_lock_ids",)
+    RUNNING_LOCK_IDS_FIELD_NUMBER: _ClassVar[int]
+    running_lock_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, running_lock_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ConsumeAck(_message.Message):
     __slots__ = ("lock_id",)
@@ -585,14 +605,22 @@ class ConsumeDeadLetter(_message.Message):
     def __init__(self, lock_id: _Optional[str] = ...) -> None: ...
 
 class ConsumeResponse(_message.Message):
-    __slots__ = ("delivered", "settle_failed", "error")
+    __slots__ = ("delivered", "settle_failed", "error", "lock_lost", "draining")
     DELIVERED_FIELD_NUMBER: _ClassVar[int]
     SETTLE_FAILED_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    LOCK_LOST_FIELD_NUMBER: _ClassVar[int]
+    DRAINING_FIELD_NUMBER: _ClassVar[int]
     delivered: ConsumeDelivered
     settle_failed: ConsumeSettleFailed
     error: ConsumeError
-    def __init__(self, delivered: _Optional[_Union[ConsumeDelivered, _Mapping]] = ..., settle_failed: _Optional[_Union[ConsumeSettleFailed, _Mapping]] = ..., error: _Optional[_Union[ConsumeError, _Mapping]] = ...) -> None: ...
+    lock_lost: ConsumeLockLost
+    draining: ConsumeDraining
+    def __init__(self, delivered: _Optional[_Union[ConsumeDelivered, _Mapping]] = ..., settle_failed: _Optional[_Union[ConsumeSettleFailed, _Mapping]] = ..., error: _Optional[_Union[ConsumeError, _Mapping]] = ..., lock_lost: _Optional[_Union[ConsumeLockLost, _Mapping]] = ..., draining: _Optional[_Union[ConsumeDraining, _Mapping]] = ...) -> None: ...
+
+class ConsumeDraining(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class ConsumeDelivered(_message.Message):
     __slots__ = ("lock_id", "payload", "payload_raw", "priority", "lock_expires_at", "delivery_count", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "payload_is_text", "content_type", "application_properties")
@@ -642,6 +670,14 @@ class ConsumeSettleFailed(_message.Message):
     error_code: str
     message: str
     def __init__(self, lock_id: _Optional[str] = ..., error_code: _Optional[str] = ..., message: _Optional[str] = ...) -> None: ...
+
+class ConsumeLockLost(_message.Message):
+    __slots__ = ("lock_id", "reason")
+    LOCK_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    lock_id: str
+    reason: str
+    def __init__(self, lock_id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class ConsumeError(_message.Message):
     __slots__ = ("error_code", "message")

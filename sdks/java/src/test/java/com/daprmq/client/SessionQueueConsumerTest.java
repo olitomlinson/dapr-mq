@@ -5,6 +5,7 @@ import com.daprmq.grpc.ConsumeSessionRequest;
 import com.daprmq.client.errors.NoSessionsAvailableException;
 import com.daprmq.grpc.ConsumeSessionResponse;
 import com.daprmq.grpc.SessionDelivered;
+import com.daprmq.grpc.SessionLost;
 import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SessionQueueConsumerTest {
@@ -328,5 +330,55 @@ class SessionQueueConsumerTest {
         List<String> acked = new ArrayList<>();
         requestObserver.sent.stream().filter(r -> r.hasAck()).forEach(r -> acked.add(r.getAck().getLockId()));
         assertEquals(List.of("L1"), acked);
+    }
+
+    @Test
+    void aLostSessionCancelsItsHandlersTokenAndSettlesNothingMore() throws InterruptedException {
+        FakeRequestObserver<ConsumeSessionRequest> requestObserver = new FakeRequestObserver<>();
+        AtomicReference<StreamObserver<ConsumeSessionResponse>> responses = new AtomicReference<>();
+        SessionStream stream = new SessionStream(observer -> {
+            responses.set(observer);
+            return requestObserver;
+        }, "q", ConsumeSessionOptions.defaults());
+        for (String lockId : List.of("L1", "L2")) {
+            responses.get().onNext(ConsumeSessionResponse.newBuilder()
+                    .setDelivered(SessionDelivered.newBuilder().setLockId(lockId).setPayload("{}")).build());
+        }
+        AtomicBoolean interrupted = new AtomicBoolean();
+        List<String> handled = new CopyOnWriteArrayList<>();
+        List<String> reasons = new CopyOnWriteArrayList<>();
+        CountDownLatch claimedAgain = new CountDownLatch(1);
+        AtomicBoolean claimed = new AtomicBoolean();
+        SessionQueueConsumer consumer = new SessionQueueConsumer((queueId, options) -> {
+            if (claimed.compareAndSet(false, true)) {
+                return stream;
+            }
+            claimedAgain.countDown();
+            throw new NoSessionsAvailableException("none");
+        }, "q", new SessionQueueConsumerOptions().maxConcurrentSessions(1).prefetchCount(2), ctx -> {
+            handled.add(ctx.lockId());
+            assertNull(ctx.lockLostReason());
+            CountDownLatch cancelled = new CountDownLatch(1);
+            ctx.cancellation().onCancel(cancelled::countDown);
+            responses.get().onNext(ConsumeSessionResponse.newBuilder().setSessionLost(SessionLost.newBuilder().setMessage("lease lost")).build());
+            responses.get().onCompleted();
+            try {
+                cancelled.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                interrupted.set(true);
+            }
+            reasons.add(ctx.lockLostReason());
+            throw new IllegalStateException("gave up"); // onHandlerException doesn't apply
+        });
+        consumer.delay = millis -> Thread.sleep(1);
+
+        consumer.start();
+        assertTrue(claimedAgain.await(3, TimeUnit.SECONDS));
+        consumer.stop();
+
+        assertEquals(List.of("SESSION_LOST"), reasons);
+        assertEquals(List.of("L1"), handled); // L2 went with the session
+        assertFalse(interrupted.get());
+        assertEquals(1, requestObserver.sent.size()); // only Start
     }
 }

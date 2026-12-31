@@ -4,13 +4,18 @@ import com.daprmq.client.errors.DaprMQException;
 import com.daprmq.client.errors.LockNotFoundException;
 import com.daprmq.client.errors.StreamClosedException;
 import com.daprmq.client.errors.ValidationException;
+import com.daprmq.client.types.HeldLock;
 import com.daprmq.client.types.MessageExpiry;
 import com.daprmq.client.types.QueueDelivery;
 import com.daprmq.grpc.ConsumeDelivered;
+import com.daprmq.grpc.ConsumeDraining;
 import com.daprmq.grpc.ConsumeError;
+import com.daprmq.grpc.ConsumeLockLost;
 import com.daprmq.grpc.ConsumeRequest;
 import com.daprmq.grpc.ConsumeResponse;
 import com.daprmq.grpc.ConsumeSettleFailed;
+import com.daprmq.grpc.ConsumeLockRenewal;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -69,7 +74,7 @@ class QueueStreamTest {
 
     @Test
     void sendsTheOptionsOnTheStartFrameWithTheLockTtlRoundedUp() {
-        newStream(new ConsumeOptions(50, Duration.ofMillis(10_200), true, null));
+        newStream(ConsumeOptions.defaults().withPrefetchCount(50).withLockTtl(Duration.ofMillis(10_200)).withAllowCompetingConsumers(true));
 
         var start = requestObserver.sent.get(0).getStart();
         assertEquals(50, start.getPrefetchCount());
@@ -117,7 +122,7 @@ class QueueStreamTest {
     @Test
     void aSettleFailedFrameGoesToTheCallbackAndTheStreamCarriesOn() {
         List<Map.Entry<String, DaprMQException>> failures = new ArrayList<>();
-        QueueStream stream = newStream(new ConsumeOptions(1, Duration.ofSeconds(30), false, (lockId, err) -> failures.add(Map.entry(lockId, err))));
+        QueueStream stream = newStream(ConsumeOptions.defaults().withOnSettleFailed((lockId, err) -> failures.add(Map.entry(lockId, err))));
         responseObserver.onNext(ConsumeResponse.newBuilder()
                 .setSettleFailed(ConsumeSettleFailed.newBuilder().setLockId("L0").setErrorCode("LOCK_NOT_FOUND").setMessage("gone"))
                 .build());
@@ -202,5 +207,77 @@ class QueueStreamTest {
 
         assertEquals(Map.of("tenant", "acme"), it.next().applicationProperties());
         assertEquals(Map.of(), it.next().applicationProperties());
+    }
+
+    @Test
+    void reclaimedLocksComeFirstAndSettleOnTheNewStream() {
+        QueueStream earlier = newStream(ConsumeOptions.defaults());
+        responseObserver.onNext(delivered("L1", 2));
+        responseObserver.onNext(delivered("L9", 1));
+        responseObserver.onCompleted();
+        List<QueueDelivery> kept = new ArrayList<>();
+        earlier.forEach(kept::add);
+        FakeRequestObserver<ConsumeRequest> earlierRequests = requestObserver;
+
+        QueueStream stream = newStream(ConsumeOptions.defaults().withRenewOnlyStarted(true).withMaxAutoLockRenewal(Duration.ofMillis(1500))
+                .withKeepLocksOnBreak(true)
+                .withHeldLocks(List.of(new HeldLock(kept.get(0), Duration.ofMillis(5900)), new HeldLock(kept.get(1), null))));
+        responseObserver.onNext(delivered("L2", 1));
+        Iterator<QueueDelivery> it = stream.iterator();
+        QueueDelivery reclaimed = it.next();
+        reclaimed.started().run();
+        reclaimed.ack().run();
+
+        var start = requestObserver.sent.get(0).getStart();
+        assertEquals(ConsumeLockRenewal.RENEW_STARTED, start.getLockRenewal());
+        assertEquals(2, start.getMaxRenewalSeconds()); // rounded up
+        assertTrue(start.getKeepLocksOnBreak());
+        assertEquals(List.of("L1", "L9"), start.getHeldLocksList().stream().map(h -> h.getLockId()).toList());
+        assertEquals(5, start.getHeldLocks(0).getStartedSecondsAgo());
+        assertFalse(start.getHeldLocks(1).hasStartedSecondsAgo());
+        assertEquals("L1", reclaimed.lockId());
+        assertEquals(2, reclaimed.deliveryCount());
+        assertEquals("L9", it.next().lockId());
+        assertEquals("L2", it.next().lockId());
+        assertEquals(List.of("L1"), requestObserver.sent.get(1).getStarted().getLockIdsList());
+        assertEquals("L1", requestObserver.sent.get(2).getAck().getLockId());
+        assertEquals(1, earlierRequests.sent.size());
+    }
+
+    @Test
+    void aLockLostFrameGoesToTheCallbackAndTheStreamCarriesOn() {
+        List<String> lost = new ArrayList<>();
+        QueueStream stream = newStream(ConsumeOptions.defaults().withOnLockLost((lockId, reason) -> lost.add(lockId + ":" + reason)));
+        responseObserver.onNext(ConsumeResponse.newBuilder()
+                .setLockLost(ConsumeLockLost.newBuilder().setLockId("L0").setReason("RENEWAL_LIMIT")).build());
+        responseObserver.onNext(delivered("L1", 1));
+
+        assertEquals("L1", stream.iterator().next().lockId());
+        assertEquals(List.of("L0:RENEWAL_LIMIT"), lost);
+    }
+
+    @Test
+    void aDrainingServerEndsTheLoopCleanly() {
+        QueueStream stream = newStream(ConsumeOptions.defaults());
+        // The connection going away under the half-close is still a clean end.
+        requestObserver.onHalfClose = () -> responseObserver.onError(Status.UNAVAILABLE.asRuntimeException());
+        responseObserver.onNext(ConsumeResponse.newBuilder().setDraining(ConsumeDraining.getDefaultInstance()).build());
+
+        assertFalse(stream.iterator().hasNext());
+        assertTrue(requestObserver.completed);
+    }
+
+    @Test
+    void stoppingSendsWhatIsStillToSettleAndLeavesTheStreamOpen() {
+        QueueStream stream = newStream(ConsumeOptions.defaults());
+        responseObserver.onNext(delivered("L1", 1));
+        QueueDelivery delivery = stream.iterator().next();
+
+        stream.stopping(List.of("L1"));
+        delivery.ack().run();
+
+        assertEquals(List.of("L1"), requestObserver.sent.get(1).getStopping().getRunningLockIdsList());
+        assertEquals("L1", requestObserver.sent.get(2).getAck().getLockId());
+        assertFalse(requestObserver.completed);
     }
 }
