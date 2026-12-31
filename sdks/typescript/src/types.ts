@@ -150,10 +150,29 @@ export interface QueueDelivery extends MessageExpiry, DeliveredPayload, Applicat
   lockExpiresAt: number;
   /** 1 on a first delivery, 2 on the first redelivery after a nack or a lapsed lock, and so on. */
   deliveryCount: number;
+  /** Reports that a handler has started the item, so the server renews its lock: needed only with `renewOnlyStarted`. */
+  started(): Promise<void>;
   ack(): Promise<void>;
   /** Returns the item to its original position for redelivery (+1 delivery count). */
   nack(): Promise<void>;
   deadLetter(): Promise<void>;
+}
+
+/** A lock kept from a stream that broke, for the next stream to reclaim. */
+export interface HeldLock {
+  delivery: QueueDelivery;
+  /** How long ago its handler started; undefined if none has. */
+  startedAgoMs?: number;
+}
+
+/**
+ * Winds a stream down before it is closed. When `signal` aborts, the server delivers nothing more, and
+ * at once returns every unsettled item except `stillToSettle()` (lock ids), without counting it as a
+ * delivery. The stream stays open to settle those.
+ */
+export interface ConsumeStop {
+  signal: AbortSignal;
+  stillToSettle: () => string[];
 }
 
 export interface ConsumeOptions {
@@ -165,9 +184,35 @@ export interface ConsumeOptions {
    * client disappears without closing the stream.
    */
   lockTtlMs?: number;
+  /**
+   * Renews only the locks of items reported as `started()`. One not started within the lock TTL goes
+   * back to the queue, counting as a delivery. Default false: every delivered item's lock is renewed.
+   */
+  renewOnlyStarted?: boolean;
+  /** With renewOnlyStarted, how long after an item starts its lock is renewed. 0/unset = no limit. */
+  maxAutoLockRenewalMs?: number;
+  /**
+   * If the stream breaks, or its server shuts down, leaves its locks to run until they expire, so the
+   * next stream can reclaim them with `heldLocks`. Default false: the server returns the items at once.
+   * Closing the stream always returns them.
+   */
+  keepLocksOnBreak?: boolean;
+  /**
+   * Locks still held from a stream that broke (at most 1000). The loop hands them out again first, and
+   * they are settled on this stream. One the queue no longer holds goes to `onLockLost`.
+   */
+  heldLocks?: HeldLock[];
   /** Lets this stream hold locks while other consumers hold theirs. Default false: one lock holder at a time. */
   allowCompetingConsumers?: boolean;
   /** Called when the server rejects an ack, nack or dead-letter. The stream carries on. */
   onSettleFailed?: (lockId: string, error: DaprMQError) => void;
+  /**
+   * Called when an unsettled item's lock is lost: it may be delivered again, and settling this delivery
+   * will fail. Like onSettleFailed, called as the loop reads the stream, so not while its body is awaiting.
+   */
+  onLockLost?: (lockId: string, reason: string) => void;
+  /** Winds the stream down before `signal` closes it. */
+  stopping?: ConsumeStop;
+  /** Closes the stream. */
   signal?: AbortSignal;
 }

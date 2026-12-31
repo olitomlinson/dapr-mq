@@ -83,10 +83,16 @@ export interface ConsumeStartMessage {
   prefetchCount: number;
   lockTtlSeconds: number;
   allowCompetingConsumers: boolean;
+  lockRenewal?: "RENEW_DELIVERED" | "RENEW_STARTED";
+  maxRenewalSeconds?: number;
+  keepLocksOnBreak?: boolean;
+  heldLocks?: { lockId: string; startedSecondsAgo?: number }[];
 }
 
 export interface ConsumeRequestMessage {
   start?: ConsumeStartMessage;
+  started?: { lockIds: string[] };
+  stopping?: { runningLockIds: string[] };
   ack?: { lockId: string };
   nack?: { lockId: string };
   deadLetter?: { lockId: string };
@@ -100,9 +106,11 @@ export interface ConsumeDeliveredMessage extends ExpiryFields, PayloadTokenField
 }
 
 export interface ConsumeResponseMessage {
-  payload: "delivered" | "settleFailed" | "error";
+  payload: "delivered" | "settleFailed" | "error" | "lockLost" | "draining";
   delivered?: ConsumeDeliveredMessage;
   settleFailed?: { lockId: string; errorCode: string; message: string };
+  lockLost?: { lockId: string; reason: string };
+  draining?: Record<string, never>;
   error?: { errorCode: string; message: string };
 }
 

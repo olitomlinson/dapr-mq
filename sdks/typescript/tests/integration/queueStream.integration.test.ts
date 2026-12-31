@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import net from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { DaprMQClient } from "../../src/client.js";
 import { QueueConsumer, type QueueMessageContext } from "../../src/queueConsumer.js";
 import type { QueueDelivery } from "../../src/types.js";
@@ -20,24 +20,35 @@ async function waitFor(condition: () => boolean, because: string, timeoutMs = 30
 }
 
 /**
- * Forwards a local port to the server so QC-06 can break every open connection without restarting
- * a container, which would re-map its host ports.
+ * Forwards a local port to the server so a test can break or silently cut every open connection without
+ * restarting a container, which would re-map its host ports.
  */
 class TcpProxy {
+  accepted = 0;
   private readonly sockets = new Set<net.Socket>();
+  /** Connections up to this one have gone silent. */
+  private silentTo = 0;
   private readonly server: net.Server;
 
-  constructor(target: string) {
-    const [host, port] = [target.slice(0, target.lastIndexOf(":")), Number(target.slice(target.lastIndexOf(":") + 1))];
+  /** target is where new connections go. */
+  constructor(public target: string) {
     this.server = net.createServer((inbound) => {
-      const outbound = net.connect(port, host);
-      for (const s of [inbound, outbound]) {
-        this.sockets.add(s);
-        s.on("close", () => this.sockets.delete(s));
-        s.on("error", () => {});
+      const colon = this.target.lastIndexOf(":");
+      const outbound = net.connect(Number(this.target.slice(colon + 1)), this.target.slice(0, colon));
+      const connection = ++this.accepted;
+      for (const [from, to] of [[inbound, outbound], [outbound, inbound]]) {
+        this.sockets.add(from);
+        from.on("data", (chunk) => {
+          if (connection > this.silentTo) {
+            to.write(chunk);
+          }
+        });
+        from.on("close", () => {
+          this.sockets.delete(from);
+          to.destroy();
+        });
+        from.on("error", () => {});
       }
-      inbound.pipe(outbound);
-      outbound.pipe(inbound);
     });
   }
 
@@ -51,6 +62,14 @@ class TcpProxy {
     for (const s of this.sockets) {
       s.resetAndDestroy();
     }
+  }
+
+  /**
+   * Discards everything sent either way on the connections open now and closes nothing, as when a node or
+   * its network disappears: neither end is told. New connections work.
+   */
+  goSilent(): void {
+    this.silentTo = this.accepted;
   }
 
   close(): void {
@@ -241,51 +260,227 @@ describe.skipIf(!dockerAvailable())("Consume stream and QueueConsumer (integrati
     expect(succeeded).toEqual([1, 2, 3, 4, 5]);
   });
 
+  /** Neither queued nor locked. */
+  const assertSettled = async (queueId: string) => expect(await client.dequeueLocked(queueId)).toBeNull();
+
+  const cleanups: (() => Promise<void> | void)[] = [];
+  afterEach(async () => {
+    for (const cleanup of cleanups.splice(0).reverse()) {
+      await cleanup();
+    }
+  }, 60_000);
+
+  const proxiedClient = async (target: string) => {
+    const proxy = new TcpProxy(target);
+    const proxied = new DaprMQClient({ httpBaseUrl: server.httpUrl, grpcAddress: await proxy.start() });
+    cleanups.push(() => {
+      proxied.close();
+      proxy.close();
+    });
+    return { proxy, proxied };
+  };
+
+  const startConsumer = (...args: ConstructorParameters<typeof QueueConsumer>) => {
+    const consumer = new QueueConsumer(...args);
+    consumer.start();
+    cleanups.push(() => consumer.stop());
+    return consumer;
+  };
+
+  /** What handlers finished. */
+  class HandledLog {
+    readonly messages: { seq: number; deliveryCount: number }[] = [];
+    add(ctx: QueueMessageContext): void {
+      this.messages.push({ seq: seqOf(ctx.decodeJson()), deliveryCount: ctx.deliveryCount });
+    }
+    get seqs(): number[] {
+      return this.messages.map((m) => m.seq).sort((a, b) => a - b);
+    }
+  }
+
+  const gate = () => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    return { open, opened };
+  };
+  const aborted = (signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+
   it("QC05_Stop_DrainsRunningHandlers_AndReturnsUnstartedMessagesStraightAway", async () => {
     const queueId = newQueueId();
     await enqueueSeqs(queueId, 1, 2, 3);
-    let started = false;
-    const handled: number[] = [];
+    const finish = gate();
+    const started: number[] = [];
+    let stopped = false;
 
-    const consumer = new QueueConsumer(client, queueId, { maxConcurrentHandlers: 1, maxActiveMessages: 10, lockTtlMs: 300_000 }, async (ctx) => {
-      started = true;
-      await sleep(500);
-      handled.push(seqOf(ctx.decodeJson()));
+    const consumer = startConsumer(client, queueId, { maxConcurrentHandlers: 1, maxActiveMessages: 10, lockTtlMs: 300_000 }, async (ctx) => {
+      started.push(seqOf(ctx.decodeJson()));
+      await finish.opened;
     });
-    consumer.start();
-    await waitFor(() => started, "the first handler to start");
+    await waitFor(() => started.length === 1, "the first handler to start");
+    await sleep(500); // for the other two to be delivered, and wait for the handler
+    const stopping = consumer.stop().then(() => (stopped = true));
+
+    // Another consumer gets them while the handler is still running, and they don't count as delivered.
+    const returned: [number, number][] = [];
+    for await (const delivery of client.consume(queueId, { allowCompetingConsumers: true, signal: AbortSignal.timeout(10_000) })) {
+      returned.push([seqOf(delivery.decodeJson()), delivery.deliveryCount]);
+      await delivery.ack();
+      if (returned.length === 2) {
+        break;
+      }
+    }
+    expect(returned).toEqual([[2, 1], [3, 1]]);
+    expect(stopped).toBe(false);
+
+    finish.open();
+    await stopping;
+    expect(started).toEqual([1]);
+    await assertSettled(queueId);
+  }, 60_000);
+
+  it("QC06_BrokenStream_Reconnects_AndEveryMessageIsHandledExactlyOnce", async () => {
+    const { proxy, proxied } = await proxiedClient(server.grpcAddress);
+    const queueId = newQueueId();
+    await enqueueSeqs(queueId, ...range(1, 40));
+    const handled = new HandledLog();
+
+    const consumer = startConsumer(proxied, queueId, { maxActiveMessages: 5, maxConcurrentHandlers: 2, lockTtlMs: 20_000 }, async (ctx) => {
+      await sleep(50);
+      handled.add(ctx);
+    });
+    for (const soFar of [5, 20]) {
+      await waitFor(() => handled.messages.length >= soFar, "some messages to be handled before the break");
+      proxy.breakConnections();
+    }
+    // A message lost on its way here when the connection broke comes back only when its lock expires.
+    await waitFor(() => handled.messages.length >= 40, "every message to be handled after reconnecting");
     await consumer.stop();
 
-    expect(handled).toEqual([1]);
-    // Well inside the 300 s lock, so only the stream's close can have returned them.
-    const back = await client.dequeueLocked(queueId, { count: 10, allowCompetingConsumers: true });
-    expect(back?.items.map((i) => seqOf(i.decodeJson()))).toEqual([2, 3]);
-  });
+    expect(handled.seqs).toEqual(range(1, 40));
+    await assertSettled(queueId);
+  }, 90_000);
 
-  it("QC06_BrokenStream_Reconnects_AndEveryMessageIsHandledAtLeastOnce", async () => {
-    const proxy = new TcpProxy(server.grpcAddress);
-    const proxied = new DaprMQClient({ httpBaseUrl: server.httpUrl, grpcAddress: await proxy.start() });
+  it("QC07_HandlerPastTheRenewalLimit_IsAborted_AndTheMessageIsRedelivered", async () => {
     const queueId = newQueueId();
-    await enqueueSeqs(queueId, ...range(1, 20));
-    const handled = new Map<number, number>();
+    await enqueueSeqs(queueId, 1);
+    const counts: number[] = [];
+    let reason: string | undefined;
 
-    try {
-      const consumer = new QueueConsumer(proxied, queueId, { maxActiveMessages: 5, maxConcurrentHandlers: 2 }, async (ctx) => {
-        await sleep(50);
-        const seq = seqOf(ctx.decodeJson());
-        handled.set(seq, (handled.get(seq) ?? 0) + 1);
-      });
-      consumer.start();
-      await waitFor(() => handled.size >= 5, "some messages to be handled before the break");
-      proxy.breakConnections();
-      await waitFor(() => handled.size === 20, "every message to be handled after reconnecting");
-      await consumer.stop();
+    const consumer = startConsumer(client, queueId, { lockTtlMs: 2_000, maxAutoLockRenewalMs: 1_000 }, async (ctx, signal) => {
+      counts.push(ctx.deliveryCount);
+      if (ctx.deliveryCount === 1) {
+        await aborted(signal);
+        reason = ctx.lockLostReason;
+        throw new Error("aborted");
+      }
+    });
+    await waitFor(() => counts.length === 2, "the message to be redelivered once its handler was aborted");
+    await consumer.stop();
 
-      expect([...handled.keys()].sort((a, b) => a - b)).toEqual(range(1, 20));
-      expect(await client.dequeueLocked(queueId, { allowCompetingConsumers: true })).toBeNull();
-    } finally {
-      proxied.close();
-      proxy.close();
-    }
+    expect(reason).toBe("RENEWAL_LIMIT");
+    expect(counts).toEqual([1, 2]);
+    await assertSettled(queueId);
   }, 60_000);
+
+  it.each<["broken" | "silent", (proxy: TcpProxy) => void]>([
+    ["broken", (proxy) => proxy.breakConnections()],
+    ["silent", (proxy) => proxy.goSilent()], // nothing is told: only the client's keepalive pings notice
+  ])("QC08_ConnectionLostUnderAHandler_ItCarriesOn_AndItsMessageIsAckedOnce (%s)", async (_, lose) => {
+    const { proxy, proxied } = await proxiedClient(server.grpcAddress);
+    const queueId = newQueueId();
+    await enqueueSeqs(queueId, 1);
+    const finish = gate();
+    const handled = new HandledLog();
+    let started = false;
+    let signalAborted: boolean | undefined;
+
+    const consumer = startConsumer(proxied, queueId, { lockTtlMs: 60_000 }, async (ctx, signal) => {
+      if (seqOf(ctx.decodeJson()) === 1) {
+        started = true;
+        await Promise.race([finish.opened, aborted(signal)]);
+        signalAborted = signal.aborted;
+      }
+      handled.add(ctx);
+    });
+    await waitFor(() => started, "the handler to start");
+    lose(proxy);
+    await waitFor(() => proxy.accepted === 2, "the consumer to reconnect under the running handler", 40_000);
+
+    // Another message arrives over the new stream while the first is still being handled.
+    await enqueueSeqs(queueId, 2);
+    await waitFor(() => handled.messages.length === 1, "the new stream to deliver");
+    finish.open();
+    await consumer.stop();
+
+    expect(signalAborted).toBe(false);
+    expect(handled.seqs).toEqual([1, 2]);
+    await assertSettled(queueId);
+  }, 90_000);
+
+  /**
+   * A gateway, and a client whose connections go to it. roll() terminates it as a Kubernetes rollout does,
+   * with new connections going to the stack's own API server, and resolves to how long it took to exit.
+   */
+  const gatewayToRoll = async () => {
+    const gateway = await server.startGateway();
+    const { proxy, proxied } = await proxiedClient(gateway.grpcAddress);
+    const roll = async () => {
+      proxy.target = server.grpcAddress;
+      const began = Date.now();
+      await gateway.terminate();
+      return Date.now() - began;
+    };
+    return { proxied, roll };
+  };
+
+  it("QC09_GatewayRollout_NoHandlerNotices_AndEveryMessageIsHandledOnce", async () => {
+    const { proxied, roll } = await gatewayToRoll();
+    const queueId = newQueueId();
+    await enqueueSeqs(queueId, ...range(1, 60));
+    const finishFirst = gate();
+    const handled = new HandledLog();
+
+    const consumer = startConsumer(proxied, queueId, { maxConcurrentHandlers: 3, maxActiveMessages: 6 }, async (ctx, signal) => {
+      if (seqOf(ctx.decodeJson()) === 1) {
+        await Promise.race([finishFirst.opened, aborted(signal)]);
+        signal.throwIfAborted();
+      } else {
+        await sleep(100);
+      }
+      handled.add(ctx);
+    });
+    await waitFor(() => handled.messages.length >= 10, "handling to be under way");
+    const exitMs = await roll();
+    await waitFor(() => handled.messages.length === 59, "the rest to be handled through the other gateway");
+    finishFirst.open(); // its handler ran right through the rollout
+    await waitFor(() => handled.messages.length === 60, "the message whose handler spanned the rollout");
+    await consumer.stop();
+
+    expect(handled.seqs).toEqual(range(1, 60));
+    expect(Math.max(...handled.messages.map((m) => m.deliveryCount))).toBe(1);
+    await assertSettled(queueId);
+    expect(exitMs).toBeLessThan(10_000); // it didn't wait out its 30 s shutdown timeout
+  }, 180_000);
+
+  it("QC10_ConsumerStopsDuringAGatewayRollout_ItsHandlerStillAcks", async () => {
+    const { proxied, roll } = await gatewayToRoll();
+    const queueId = newQueueId();
+    await enqueueSeqs(queueId, 1);
+    const finish = gate();
+    let started = false;
+    let stopped = false;
+
+    const consumer = startConsumer(proxied, queueId, {}, async () => {
+      started = true;
+      await finish.opened;
+    });
+    await waitFor(() => started, "the handler to start");
+    const stopping = consumer.stop().then(() => (stopped = true));
+    await roll();
+    expect(stopped).toBe(false);
+    finish.open();
+    await stopping;
+
+    await assertSettled(queueId); // acked through the other gateway
+  }, 180_000);
 });

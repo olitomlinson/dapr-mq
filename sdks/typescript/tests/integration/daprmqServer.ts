@@ -128,7 +128,15 @@ export class DaprTopology {
 export interface DaprMQServer {
   httpUrl: string;
   grpcAddress: string;
+  /** Adds a gateway (and sidecar) in front of the stack's API server, which hosts the actors. */
+  startGateway(): Promise<Gateway>;
   stop(): Promise<void>;
+}
+
+export interface Gateway {
+  grpcAddress: string;
+  /** Terminates it as Kubernetes does: SIGTERM, then up to 45 s to exit. */
+  terminate(): Promise<void>;
 }
 
 function docker(...args: string[]): boolean {
@@ -183,6 +191,7 @@ export async function startDaprMQServer(topology = new DaprTopology(), image = A
 
   const schedulerDir = worldWritableDir("daprmq-scheduler-");
   const containers: StartedTestContainer[] = [];
+  let gateways = 0;
   let network: StartedNetwork | undefined;
 
   const stop = async (): Promise<void> => {
@@ -192,6 +201,59 @@ export async function startDaprMQServer(topology = new DaprTopology(), image = A
     containers.length = 0;
     await network?.stop();
     network = undefined;
+  };
+
+  const startSidecar = async (aliases: string[], appId: string, appAlias: string): Promise<void> => {
+    containers.push(
+      await new GenericContainer(`ghcr.io/dapr/daprd:${DAPR_VERSION}`)
+        .withNetwork(network!)
+        .withNetworkAliases(...aliases)
+        .withBindMounts([
+          { source: COMPONENTS_DIR, target: "/tmp/dapr-components", mode: "ro" },
+          { source: BLOBSTORE_DIR, target: "/tmp/dapr-blobstore", mode: "ro" },
+        ])
+        .withCommand([
+          "./daprd", "--app-id", appId, "--app-channel-address", appAlias, "--app-port", "5000",
+          "--dapr-http-port", "3500", "--dapr-grpc-port", "50001",
+          "--placement-host-address", "dapr-placement:50005", "--scheduler-host-address", topology.schedulerHostAddress,
+          "--resources-path", "/tmp/dapr-components", "--resources-path", "/tmp/dapr-blobstore",
+          "--config", "/tmp/dapr-components/config.yml",
+          // Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
+          "--max-body-size", "16Mi",
+          "--log-level", "info",
+        ])
+        .start(),
+    );
+  };
+
+  const startGateway = async (): Promise<Gateway> => {
+    const alias = `gateway-${++gateways}`;
+    const sidecar = `${alias}-sidecar`;
+    const gateway = await new GenericContainer(image)
+      .withExposedPorts(5000, 5001)
+      .withNetwork(network!)
+      .withNetworkAliases(alias)
+      .withEnvironment({
+        ASPNETCORE_URLS: "http://+:5000",
+        REGISTER_ACTORS: "false",
+        WORKER_APP_ID: "daprmq-api",
+        DAPR_HTTP_ENDPOINT: `http://${sidecar}:3500`,
+        DAPR_GRPC_ENDPOINT: `http://${sidecar}:50001`,
+        QUEUE_ACTOR_TYPE_NAME: "QueueActor",
+        HTTP_SINK_ACTOR_TYPE_NAME: "HttpSinkActor",
+      })
+      .start();
+    containers.push(gateway);
+    await startSidecar([sidecar], "daprmq-gateway", alias);
+    const url = `http://${gateway.getHost()}:${gateway.getMappedPort(5000)}`;
+    await waitFor(`gateway at ${url}`, () => operationsReady(url));
+    return {
+      grpcAddress: `${gateway.getHost()}:${gateway.getMappedPort(5001)}`,
+      terminate: async () => {
+        containers.splice(containers.indexOf(gateway), 1);
+        await gateway.stop({ timeout: 45_000 });
+      },
+    };
   };
 
   try {
@@ -265,26 +327,7 @@ export async function startDaprMQServer(topology = new DaprTopology(), image = A
       containers.push(api);
       apis.push(api);
 
-      containers.push(
-        await new GenericContainer(`ghcr.io/dapr/daprd:${DAPR_VERSION}`)
-          .withNetwork(network)
-          .withNetworkAliases(...(legacy ? [sidecarAlias, "dapr-sidecar"] : [sidecarAlias]))
-          .withBindMounts([
-            { source: COMPONENTS_DIR, target: "/tmp/dapr-components", mode: "ro" },
-            { source: BLOBSTORE_DIR, target: "/tmp/dapr-blobstore", mode: "ro" },
-          ])
-          .withCommand([
-            "./daprd", "--app-id", "daprmq-api", "--app-channel-address", apiAlias, "--app-port", "5000",
-            "--dapr-http-port", "3500", "--dapr-grpc-port", "50001",
-            "--placement-host-address", "dapr-placement:50005", "--scheduler-host-address", topology.schedulerHostAddress,
-            "--resources-path", "/tmp/dapr-components", "--resources-path", "/tmp/dapr-blobstore",
-            "--config", "/tmp/dapr-components/config.yml",
-            // Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
-            "--max-body-size", "16Mi",
-            "--log-level", "info",
-          ])
-          .start(),
-      );
+      await startSidecar(legacy ? [sidecarAlias, "dapr-sidecar"] : [sidecarAlias], "daprmq-api", apiAlias);
     }
 
     // Every replica on its own, not just through the load balancer (which answers as soon as one is up).
@@ -308,7 +351,7 @@ export async function startDaprMQServer(topology = new DaprTopology(), image = A
     }
 
     const host = front.getHost();
-    return { httpUrl: `http://${host}:${front.getMappedPort(5000)}`, grpcAddress: `${host}:${front.getMappedPort(5001)}`, stop };
+    return { httpUrl: `http://${host}:${front.getMappedPort(5000)}`, grpcAddress: `${host}:${front.getMappedPort(5001)}`, startGateway, stop };
   } catch (err) {
     await stop();
     throw err;

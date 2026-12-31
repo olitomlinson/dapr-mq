@@ -595,7 +595,7 @@ A managed consume loop for a plain queue, gRPC only: `rpc Consume(stream Consume
 2. The server renews each one before it dequeues anything. It then counts against `prefetch_count` and is settled on the new stream, as if delivered there. Its `delivery_count` doesn't change.
 3. A lock the queue no longer holds gets a `LockLost` frame.
 
-The cost is a slower recovery from a crash, which the server can't tell from a dropped connection: the items wait for their locks to expire. So does an item written to the stream that never reached the client. An item the server had dequeued but not yet written goes back at once either way. The .NET and Go SDKs' `QueueConsumer` reclaims its locks and sends `Stopping`; the other SDKs don't yet.
+The cost is a slower recovery from a crash, which the server can't tell from a dropped connection: the items wait for their locks to expire. So does an item written to the stream that never reached the client. An item the server had dequeued but not yet written goes back at once either way. The .NET, Go and TypeScript SDKs' `QueueConsumer` reclaims its locks and sends `Stopping`; the other SDKs don't yet.
 
 A client that vanishes without closing its connection is noticed by an unanswered ping, within about 20 seconds by default (`gateway.keepAlive` in the [Helm chart](../helm/README.md)). A proxy that answers pings itself hides this.
 
@@ -612,7 +612,7 @@ A client that vanishes without closing its connection is noticed by an unanswere
 | `NOT_STARTED` | `RENEW_STARTED`, and no `Started` frame named the lock | Once the lock expires |
 | `LOCK_NOT_FOUND`, `LOCK_EXPIRED` | The queue no longer held the lock when it came to be renewed, for example because another client dead-lettered it | At that renewal |
 
-The frame isn't a guarantee: it can arrive after the item has been redelivered, and a broken stream can't carry it. Handlers still need to be idempotent. The .NET and Go SDKs' `QueueConsumer` cancels the handler; the other SDKs don't act on it yet.
+The frame isn't a guarantee: it can arrive after the item has been redelivered, and a broken stream can't carry it. Handlers still need to be idempotent. The .NET, Go and TypeScript SDKs' `QueueConsumer` cancels the handler; the other SDKs don't act on it yet.
 
 **Errors.** A rejected settle (for example `LOCK_NOT_FOUND` after a lock was lost) comes back as a `SettleFailed { lock_id, error_code, message }` frame, and the stream carries on. An `Error { error_code, message }` frame ends the stream, for example `INVALID_ARGUMENT` when the first frame isn't `Start` or `queue_id` is empty.
 

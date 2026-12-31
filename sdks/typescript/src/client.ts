@@ -256,6 +256,12 @@ export class DaprMQClient {
       }
       this.grpcClient = createDaprMQGrpcClient(options.grpcAddress, options.grpcCredentials ?? grpc.credentials.createInsecure(), {
         "grpc.max_receive_message_length": MAX_RECEIVE_MESSAGE_BYTES,
+        // Notice a connection that died silently within about 20 seconds, and never wait long between
+        // attempts to reconnect (gRPC's default grows to 2 minutes): a consumer's locks are running out.
+        "grpc.keepalive_time_ms": 10_000,
+        "grpc.keepalive_timeout_ms": 10_000,
+        "grpc.initial_reconnect_backoff_ms": 200,
+        "grpc.max_reconnect_backoff_ms": 5_000,
       });
       this.ownsGrpcClient = true;
     }
@@ -836,26 +842,31 @@ export class DaprMQClient {
    * delivered, refills as they are settled, and renews their locks. Stopping works as in
    * consumeSession: abort `signal` or leave the loop, and the stream half-closes, so the server
    * applies every settlement already sent and returns the unsettled items straight away. Settling
-   * afterwards rejects with StreamClosedError.
+   * afterwards rejects with StreamClosedError. The loop also ends when the server is shutting down
+   * (see `keepLocksOnBreak`).
    */
   async *consume(queueId: string, options: ConsumeOptions = {}): AsyncGenerator<QueueDelivery, void, void> {
-    const { prefetchCount = 1, lockTtlMs = 30_000, allowCompetingConsumers = false, onSettleFailed, signal } = options;
+    const { prefetchCount = 1, lockTtlMs = 30_000, allowCompetingConsumers = false, heldLocks = [], stopping, signal } = options;
     const call = this.grpcClient.consume();
 
     const queue = new AsyncMessageQueue<ConsumeResponseMessage>();
     let serverEnded!: () => void;
     const finished = new Promise<void>((resolve) => (serverEnded = resolve));
+    let over = false;
     call.on("data", (msg) => queue.push(msg));
     call.on("end", () => {
+      over = true;
       queue.end();
       serverEnded();
     });
     call.on("error", (err: Error) => {
+      over = true;
       queue.fail(err);
       serverEnded();
     });
 
     let halfClosed = false;
+    let serverDraining = false;
     let drainExpired = false;
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const halfClose = () => {
@@ -873,11 +884,20 @@ export class DaprMQClient {
         call.cancel();
       }, DaprMQClient.sessionDrainTimeoutMs);
     };
-    const settle = async (request: ConsumeRequestMessage) => {
-      if (halfClosed) {
+    const send = async (request: ConsumeRequestMessage) => {
+      if (halfClosed || over) {
         throw new StreamClosedError("The Consume stream is closed; this item can no longer be settled on it.");
       }
       call.write(request);
+    };
+    const actions = (lockId: string) => ({
+      started: () => send({ started: { lockIds: [lockId] } }),
+      ack: () => send({ ack: { lockId } }),
+      nack: () => send({ nack: { lockId } }),
+      deadLetter: () => send({ deadLetter: { lockId } }),
+    });
+    const windDown = () => {
+      send({ stopping: { runningLockIds: stopping!.stillToSettle() } }).catch(() => {}); // closed: nothing to wind down
     };
 
     try {
@@ -887,11 +907,29 @@ export class DaprMQClient {
           prefetchCount: Math.max(prefetchCount, 1),
           lockTtlSeconds: lockTtlMs > 0 ? Math.ceil(lockTtlMs / 1000) : 30,
           allowCompetingConsumers,
+          lockRenewal: options.renewOnlyStarted ? "RENEW_STARTED" : undefined,
+          maxRenewalSeconds: options.maxAutoLockRenewalMs ? Math.ceil(options.maxAutoLockRenewalMs / 1000) : undefined,
+          keepLocksOnBreak: options.keepLocksOnBreak,
+          heldLocks:
+            heldLocks.length === 0
+              ? undefined
+              : heldLocks.map(({ delivery, startedAgoMs }) => ({
+                  lockId: delivery.lockId,
+                  startedSecondsAgo: startedAgoMs === undefined ? undefined : Math.floor(startedAgoMs / 1000),
+                })),
         },
       });
+      stopping?.signal.addEventListener("abort", windDown);
+      if (stopping?.signal.aborted) {
+        windDown();
+      }
       signal?.addEventListener("abort", halfClose);
       if (signal?.aborted) {
         halfClose();
+      }
+
+      for (const { delivery } of heldLocks) {
+        yield { ...delivery, ...actions(delivery.lockId) };
       }
 
       for await (const response of queue) {
@@ -909,28 +947,37 @@ export class DaprMQClient {
               ...expiryOf(delivered),
               applicationProperties: propertiesOf(delivered),
               ...deliveredPayload({ ...delivered, ...grpcPayload(delivered) }, this.open),
-              ack: () => settle({ ack: { lockId: delivered.lockId } }),
-              nack: () => settle({ nack: { lockId: delivered.lockId } }),
-              deadLetter: () => settle({ deadLetter: { lockId: delivered.lockId } }),
+              ...actions(delivered.lockId),
             };
             break;
           }
 
           case "settleFailed": {
             const failed = response.settleFailed!;
-            onSettleFailed?.(failed.lockId, this.mapLockError(failed.errorCode, failed.message));
+            options.onSettleFailed?.(failed.lockId, this.mapLockError(failed.errorCode, failed.message));
             break;
           }
+
+          case "lockLost":
+            options.onLockLost?.(response.lockLost!.lockId, response.lockLost!.reason);
+            break;
+
+          case "draining":
+            // The server applies the settlements already sent, then ends the stream.
+            serverDraining = true;
+            halfClose();
+            break;
 
           case "error":
             throw this.mapLockError(response.error!.errorCode, response.error!.message);
         }
       }
     } catch (err) {
-      if (!drainExpired) {
+      if (!drainExpired && !serverDraining) {
         throw err; // a drain that ran out cancels the call, which fails the read
       }
     } finally {
+      stopping?.signal.removeEventListener("abort", windDown);
       signal?.removeEventListener("abort", halfClose);
       halfClose();
       await finished;
