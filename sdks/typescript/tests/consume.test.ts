@@ -38,12 +38,12 @@ describe("DaprMQClient.consume", () => {
   it("yields a delivered item and ack() writes an ack frame", async () => {
     const stream = new FakeDuplexStream();
     stream.emitData(delivered("L1", 2));
-    stream.emitEnd();
 
     const deliveries: QueueDelivery[] = [];
     for await (const delivery of createClient(stream).consume("q")) {
       deliveries.push(delivery);
       await delivery.ack();
+      stream.emitEnd();
     }
 
     expect(deliveries).toHaveLength(1);
@@ -75,14 +75,111 @@ describe("DaprMQClient.consume", () => {
     expect(stream.written[0].start).toEqual({ queueId: "orders", prefetchCount: 50, lockTtlSeconds: 11, allowCompetingConsumers: true });
   });
 
+  it("sends the lock options, and hands out reclaimed locks first, settled on this stream", async () => {
+    const earlier = new FakeDuplexStream();
+    earlier.emitData(delivered("L1", 2));
+    earlier.emitEnd();
+    let held!: QueueDelivery;
+    for await (const delivery of createClient(earlier).consume("q")) {
+      held = delivery;
+    }
+
+    const stream = new FakeDuplexStream(0);
+    stream.emitData(delivered("L2"));
+    const seen: [string, number][] = [];
+    for await (const delivery of createClient(stream).consume("q", {
+      renewOnlyStarted: true,
+      maxAutoLockRenewalMs: 1_500,
+      keepLocksOnBreak: true,
+      heldLocks: [{ delivery: held, startedAgoMs: 5_900 }, { delivery: { ...held, lockId: "L9" } }],
+    })) {
+      seen.push([delivery.lockId, delivery.deliveryCount]);
+      await delivery.started();
+      await delivery.ack();
+      if (seen.length === 3) {
+        break;
+      }
+    }
+
+    expect(stream.written[0].start).toMatchObject({
+      lockRenewal: "RENEW_STARTED",
+      maxRenewalSeconds: 2,
+      keepLocksOnBreak: true,
+      heldLocks: [{ lockId: "L1", startedSecondsAgo: 5 }, { lockId: "L9" }],
+    });
+    expect(seen).toEqual([["L1", 2], ["L9", 2], ["L2", 1]]);
+    expect(stream.written.slice(1, 3)).toEqual([{ started: { lockIds: ["L1"] } }, { ack: { lockId: "L1" } }]);
+  });
+
+  it("reports a lost lock and carries on", async () => {
+    const stream = new FakeDuplexStream();
+    stream.emitData({ payload: "lockLost", lockLost: { lockId: "L0", reason: "RENEWAL_LIMIT" } });
+    stream.emitData(delivered("L1"));
+    stream.emitEnd();
+    const lost: [string, string][] = [];
+    const seen: string[] = [];
+
+    for await (const delivery of createClient(stream).consume("q", { onLockLost: (lockId, reason) => lost.push([lockId, reason]) })) {
+      seen.push(delivery.lockId);
+    }
+
+    expect(lost).toEqual([["L0", "RENEWAL_LIMIT"]]);
+    expect(seen).toEqual(["L1"]);
+  });
+
+  it("half-closes and ends the loop when the server is draining", { timeout: 2_000 }, async () => {
+    const stream = new FakeDuplexStream();
+    stream.onHalfClose = () => stream.emitError(new Error("the server went away")); // still a clean end
+    stream.emitData({ payload: "draining", draining: {} });
+
+    for await (const _ of createClient(stream).consume("q", { keepLocksOnBreak: true })) {
+      // nothing
+    }
+
+    expect(stream.ended).toBe(true);
+  });
+
+  it("stopping sends what is still to settle and leaves the stream open", async () => {
+    const stream = new FakeDuplexStream(0);
+    stream.emitData(delivered("L1"));
+    const stop = new AbortController();
+
+    for await (const delivery of createClient(stream).consume("q", { stopping: { signal: stop.signal, stillToSettle: () => ["L1"] } })) {
+      stop.abort();
+      expect(stream.ended).toBe(false);
+      await delivery.ack();
+      break;
+    }
+
+    expect(stream.written.slice(1)).toEqual([{ stopping: { runningLockIds: ["L1"] } }, { ack: { lockId: "L1" } }]);
+  });
+
+  it("rejects a settle as soon as the stream has broken", async () => {
+    const stream = new FakeDuplexStream();
+    stream.emitData(delivered("L1"));
+    const settles: Promise<void>[] = [];
+
+    await expect(async () => {
+      for await (const delivery of createClient(stream).consume("q")) {
+        stream.emit("error", new Error("stream broke"));
+        settles.push(delivery.ack());
+        settles[0].catch(() => {});
+      }
+    }).rejects.toThrow("stream broke");
+
+    await expect(settles[0]).rejects.toBeInstanceOf(StreamClosedError); // else the ack would be lost unnoticed
+  });
+
   it("nack() and deadLetter() write their frames", async () => {
     const stream = new FakeDuplexStream();
     stream.emitData(delivered("L1"));
     stream.emitData(delivered("L2"));
-    stream.emitEnd();
 
     for await (const delivery of createClient(stream).consume("q", { prefetchCount: 2 })) {
       await (delivery.lockId === "L1" ? delivery.nack() : delivery.deadLetter());
+      if (delivery.lockId === "L2") {
+        stream.emitEnd();
+      }
     }
 
     expect(stream.written[1].nack?.lockId).toBe("L1");

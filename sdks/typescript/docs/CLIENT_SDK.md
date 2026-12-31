@@ -34,7 +34,7 @@ client.close();
 
 `DaprMQClient` is REST-backed for every operation except `consumeSession`, which is the one method built on the `ConsumeSession` gRPC streaming RPC - everything else (`enqueue`, `dequeueLocked`, `acknowledge`, `acknowledgeBatch`, `extendLock`, `nack`, `deadLetter`, `acceptSession`, `renewSessionLease`, `releaseSession`) is a plain `fetch` call under the hood.
 
-The gRPC channel accepts messages up to `MAX_RECEIVE_MESSAGE_BYTES` (16 MiB), so a `consume` delivery at the server's inline cap fits.
+The gRPC channel accepts messages up to `MAX_RECEIVE_MESSAGE_BYTES` (16 MiB), so a `consume` delivery at the server's inline cap fits. It also sends keepalive pings, so a consumer notices a connection that died silently within about 20 seconds, and waits at most 5 seconds between attempts to reconnect.
 
 `grpcAddress` is required unless you pass a pre-built `grpcClient` (e.g. in tests - see `fetch`/`grpcClient` in `DaprMQClientOptions`, both DI/test seams). `client.close()` only tears down the gRPC client if this instance built it; a `grpcClient` you supplied yourself is left alone.
 
@@ -169,9 +169,11 @@ for await (const delivery of client.consume("my-queue", {
 }
 ```
 
-A rejected settle doesn't end the stream: it goes to `onSettleFailed`. Leaving the loop, or aborting `signal`, half-closes the stream: the server applies the settles already sent and returns every unsettled item straight away. Settling afterwards rejects with `StreamClosedError`.
+A rejected settle doesn't end the stream: it goes to `onSettleFailed`. Nor does losing an unsettled item's lock: `onLockLost` gets the lock id and the [reason](../../../docs/API_REFERENCE.md#consume-grpc-stream), and settling that delivery will fail. Both are called as the loop reads the stream, so not while its body is awaiting something. Leaving the loop, or aborting `signal`, half-closes the stream: the server applies the settles already sent and returns every unsettled item straight away. Settling afterwards rejects with `StreamClosedError`.
 
-`QueueConsumer` is the recommended way to run a long-lived consumer. It runs your handler over the stream and reopens it with backoff if it breaks:
+If the connection breaks, the server returns the unsettled items too, unless you set `keepLocksOnBreak`. You can then pass the deliveries you still hold as `heldLocks` on the next call: the loop hands them out again first, and you settle those new copies. `stopping` winds a stream down before you close it: when its `signal` aborts, the server returns everything except `stillToSettle()` at once. `QueueConsumer` does all this for you.
+
+`QueueConsumer` is the recommended way to run a long-lived consumer. It runs your handler over the stream, and keeps its messages if the connection breaks (see **Dropped connections**):
 
 ```ts
 import { QueueConsumer } from "@daprmq/client";
@@ -185,19 +187,36 @@ consumer.start();
 await consumer.stop();
 ```
 
-Stopping - `await consumer.stop()` - stops handing out messages, lets running handlers finish and settle for up to `drainTimeoutMs`, then closes the stream, so the server returns every message the consumer held but hadn't started straight away. For a job that takes a batch and exits (a KEDA ScaledJob, a cron job), use `dequeueLocked` instead: a stream's prefetch would lock messages the job never handles.
+Stopping - `await consumer.stop()` - stops handing out messages, and the server returns every message no handler has started straight away, without counting it as a delivery. Running handlers get up to `drainTimeoutMs` to finish and settle, then their `signal` is aborted; the stream closes once they are done. Call it when your application gets `SIGTERM`. `drainTimeoutMs` has to be shorter than the time the application has to exit: in Kubernetes both default to 30 seconds, so raise `terminationGracePeriodSeconds`. For a job that takes a batch and exits (a KEDA ScaledJob, a cron job), use `dequeueLocked` instead: a stream's prefetch would lock messages the job never handles.
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `maxActiveMessages` | 100 | The stream's prefetch count: messages locked to this consumer, handled or waiting |
+| `maxActiveMessages` | `maxConcurrentHandlers`, or 100 when handlers are unlimited | The stream's prefetch count: messages locked to this consumer, handled or waiting. One still waiting for a handler after `lockTtlMs` goes back to the queue, counting as a delivery |
 | `maxConcurrentHandlers` | 0 (unlimited) | Bounded by `maxActiveMessages` |
-| `lockTtlMs` | 30 s | The server renews each lock until its message is settled |
+| `lockTtlMs` | 30 s | Renewed by the server while the message's handler runs. Also how long the consumer has to reconnect after a break |
+| `maxAutoLockRenewalMs` | 5 min | How long after its handler starts a message's lock is renewed. A handler still running when the lock then expires has its `signal` aborted (see **Lost locks**). 0 is no limit |
 | `allowCompetingConsumers` | `true` | Replicas share the queue |
 | `strictOrder` | `false` | Queue order even after a nack: a window of 1, one handler, no competing consumers |
 | `onHandlerError` | `"nack"` | Or `"deadLetter"` |
 | `maxRetriableErrorsPerSec` | 10 | Paces nacks after handler errors; 0 for unpaced |
-| `minBackoffSeconds` / `maxBackoffSeconds` | 1 / 60 | Seconds before reopening a broken stream; doubles per break, resets after a delivery |
-| `drainTimeoutMs` | 30 s | |
+| `minBackoffSeconds` / `maxBackoffSeconds` | 1 / 60 | Seconds between failed attempts to connect, doubling each time; at most 5 while the consumer holds messages. A working stream that breaks is reopened within half a second |
+| `drainTimeoutMs` | 30 s | How long `stop()` waits for running handlers before aborting their `signal` |
+
+**Lost locks.** If a message's lock is lost while its handler runs, the handler's `signal` is aborted, because another consumer may already have the message. `ctx.lockLostReason` says why, and is `undefined` when `signal` was aborted by `stop()` instead. The consumer doesn't settle that delivery, whatever the handler does, and `onHandlerError` doesn't apply.
+
+- Don't pass `signal` to cleanup that must still run.
+- The abort can arrive after the message has been redelivered, so handlers still need to be idempotent.
+- A handler that ignores `signal` keeps its handler slot until it returns.
+- Read `ctx.lockLostReason` from `ctx` itself: a copy made earlier (`{ ...ctx }`) doesn't change.
+- A handler that blocks the event loop also blocks the abort, and the keepalive pings that hold the connection open.
+
+**Dropped connections.** Handlers carry on when the connection breaks. The consumer reconnects, reclaims the locks of everything it holds, and settles on the new stream. That isn't counted as a delivery.
+
+- When a gateway shuts down in a rollout, it says so first, and the consumer moves to another one the same way.
+- An ack made while disconnected is sent once the consumer reconnects. One sent just before the break is sent again, in case it was lost.
+- If the consumer can't reconnect within `lockTtlMs`, the locks have expired. Handlers' signals are then aborted, and `ctx.lockLostReason` is `STREAM_LOST`.
+- If the consumer process crashes, its messages wait for their locks to expire, up to `lockTtlMs`, before anyone else gets them. So does a message that was on its way to the consumer when the connection broke. With `strictOrder`, nothing else is delivered meanwhile.
+
 ## Sessions - manual API
 
 For sticky routing, admin tooling, or callers who don't want a managed consume loop:
@@ -241,7 +260,7 @@ consumer.start();
 await consumer.stop(); // stops claiming, lets in-flight handlers settle, closes streams
 ```
 
-`stop()` stops claiming sessions and closes idle streams at once. A handler that is running finishes and its message is settled (acked, or per `onHandlerException`) before its stream closes; prefetched messages not yet handled return with their session. The handler's `signal` is aborted only if handlers are still running after `drainTimeoutMs` (default 30 s). `stop()` resolves once every stream has closed, so the sessions are released by then. A `consumeSession` stream stopped by its `signal`, by leaving the `for await`, or by an error half-closes: settlements already sent are applied before the session is released, and the call is cancelled only if the server hasn't ended it within 5 s. Settling after that rejects with `DaprMQError`.
+`stop()` stops claiming sessions and closes idle streams at once. A handler that is running finishes and its message is settled (acked, or per `onHandlerException`) before its stream closes; prefetched messages not yet handled return with their session. The handler's `signal` is aborted if handlers are still running after `drainTimeoutMs` (default 30 s), or when the session is lost: `context.lockLostReason` is then `SESSION_LOST`, its message isn't settled, `onHandlerException` doesn't apply, and prefetched messages are dropped. `stop()` resolves once every stream has closed, so the sessions are released by then. A `consumeSession` stream stopped by its `signal`, by leaving the `for await`, or by an error half-closes: settlements already sent are applied before the session is released, and the call is cancelled only if the server hasn't ended it within 5 s. Settling after that rejects with `DaprMQError`.
 
 `onHandlerException` is one of `"deadLetterMessage"` (default), `"nackMessage"` (return the item to the front of the session for redelivery - counts toward the server's max delivery count, past which it is dead-lettered), `"abandonSession"`, or `"both"`. Session ordering holds only at the default prefetch of 1: with a larger prefetch, items already delivered are handled before a nacked item comes back.
 

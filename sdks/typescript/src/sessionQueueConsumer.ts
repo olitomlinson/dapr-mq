@@ -1,3 +1,4 @@
+import { AsyncMessageQueue } from "./asyncMessageQueue.js";
 import type { DeliveredPayload } from "./payload.js";
 import {
   NoSessionsAvailableError,
@@ -52,6 +53,12 @@ export interface SessionMessageContext extends MessageExpiry, DeliveredPayload, 
   sessionId: string;
   lockId: string;
   priority: number;
+  /**
+   * SESSION_LOST once the session's lease has been lost, undefined while it is held. Once it is set, the
+   * handler's signal is aborted too: the session may already be with another consumer, and this message
+   * won't be settled.
+   */
+  readonly lockLostReason: string | undefined;
 }
 
 /** The slice of DaprMQClient that SessionQueueConsumer needs - satisfied by DaprMQClient itself. */
@@ -93,6 +100,9 @@ interface Slot {
    * the slot leaves the stream once the running message is settled.
    */
   streamController: AbortController;
+  /** Its handlers' signal: aborted if the current session is lost, or once drainTimeoutMs runs out. */
+  handlerController: AbortController;
+  sessionLost: boolean;
 }
 
 /**
@@ -108,8 +118,6 @@ export class SessionQueueConsumer {
   private readonly handler: (context: SessionMessageContext, signal: AbortSignal) => Promise<void>;
   /** Aborted when stopping begins: no more sessions or messages are started. */
   private readonly stopController = new AbortController();
-  /** Handlers' signal: aborted only once drainTimeoutMs runs out. */
-  private readonly handlerController = new AbortController();
   private readonly slots: Slot[] = [];
 
   private slotPromises: Promise<void>[] | undefined;
@@ -146,7 +154,7 @@ export class SessionQueueConsumer {
 
   start(): void {
     this.slotPromises = Array.from({ length: this.options.maxConcurrentSessions }, () => {
-      const slot: Slot = { handling: false, streamController: new AbortController() };
+      const slot: Slot = { handling: false, streamController: new AbortController(), handlerController: new AbortController(), sessionLost: false };
       this.slots.push(slot);
       return this.runSlot(slot);
     });
@@ -175,7 +183,9 @@ export class SessionQueueConsumer {
       ]);
       clearTimeout(timer);
       if (!drained) {
-        this.handlerController.abort();
+        for (const slot of this.slots) {
+          slot.handlerController.abort();
+        }
       }
       await slots;
     }
@@ -188,6 +198,9 @@ export class SessionQueueConsumer {
     while (!stopSignal.aborted) {
       let sessionWasClaimed = false;
       slot.streamController = new AbortController();
+      slot.handlerController = new AbortController();
+      slot.sessionLost = false;
+      let reading: Promise<void> | undefined;
       try {
         const stream = this.client.consumeSession(this.queueId, {
           sessionId: this.options.targetSessionId,
@@ -197,15 +210,19 @@ export class SessionQueueConsumer {
           signal: slot.streamController.signal,
         });
 
-        // Leaving the loop closes the stream and waits for that, which releases the session.
-        for await (const delivery of stream) {
+        // Read even while a handler runs (the server sends at most prefetchCount), so a lost session is
+        // seen at once.
+        const deliveries = new AsyncMessageQueue<SessionDelivery>();
+        reading = this.readSession(slot, stream, deliveries);
+
+        for await (const delivery of deliveries) {
           sessionWasClaimed = true;
-          if (stopSignal.aborted) {
-            break; // stopping: don't start another message, even a prefetched one
+          if (stopSignal.aborted || slot.sessionLost) {
+            break; // stopping, or gone with the session: don't start another message, even a prefetched one
           }
           slot.handling = true;
           try {
-            await this.handleDelivery(delivery);
+            await this.handleDelivery(slot, delivery);
           } finally {
             slot.handling = false;
           }
@@ -234,6 +251,10 @@ export class SessionQueueConsumer {
           // sessionWasClaimed is already true by the time the loop body can throw, so the outer
           // loop retries immediately rather than backing off as if the claim itself had failed.
         }
+      } finally {
+        // Closing the stream, and waiting for that, releases the session.
+        slot.streamController.abort();
+        await reading;
       }
 
       if (stopSignal.aborted) {
@@ -255,7 +276,23 @@ export class SessionQueueConsumer {
     }
   }
 
-  private async handleDelivery(delivery: SessionDelivery): Promise<void> {
+  /** Moves a session's deliveries, then how its stream ended, to `deliveries`. Never rejects. */
+  private async readSession(slot: Slot, stream: AsyncIterable<SessionDelivery>, deliveries: AsyncMessageQueue<SessionDelivery>): Promise<void> {
+    try {
+      for await (const delivery of stream) {
+        deliveries.push(delivery);
+      }
+      deliveries.end();
+    } catch (err) {
+      if (err instanceof SessionLostError) {
+        slot.sessionLost = true;
+        slot.handlerController.abort();
+      }
+      deliveries.fail(err as Error);
+    }
+  }
+
+  private async handleDelivery(slot: Slot, delivery: SessionDelivery): Promise<void> {
     const context: SessionMessageContext = {
       queueId: this.queueId,
       sessionId: delivery.sessionId,
@@ -274,12 +311,21 @@ export class SessionQueueConsumer {
       payloadIsText: delivery.payloadIsText,
       contentType: delivery.contentType,
       openPayload: delivery.openPayload,
+      get lockLostReason() {
+        return slot.sessionLost ? "SESSION_LOST" : undefined;
+      },
     };
 
     try {
-      await this.handler(context, this.handlerController.signal);
+      await this.handler(context, slot.handlerController.signal);
+      if (slot.sessionLost) {
+        return; // no longer this consumer's to settle
+      }
       await delivery.ack();
     } catch (err) {
+      if (slot.sessionLost) {
+        return;
+      }
       if (this.stopController.signal.aborted) {
         throw err; // stopping: leave it unsettled to return with the session
       }
