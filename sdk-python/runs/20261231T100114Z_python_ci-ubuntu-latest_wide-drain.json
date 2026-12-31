@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261231T100114Z_python_ci-ubuntu-latest_wide-drain",
+  "timestampUtc": "2026-12-31T10:01:14.825130+00:00",
+  "sdk": {
+    "name": "python",
+    "version": "0.0.0a0",
+    "runtime": "CPython 3.12.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "1e10e9debc47ab5964c02a82e84fcebc83e38fac",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "schedulerReplicas": 3,
+    "loadBalancer": true,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-04",
+    "name": "session-drain",
+    "profile": "wide-drain",
+    "key": "2000x10@50ms/200slots+idle1s",
+    "params": {
+      "sessions": 2000,
+      "messagesPerSession": 10,
+      "settleMs": 50,
+      "maxConcurrentSessions": 200,
+      "prefetchCount": 10,
+      "leaseSeconds": 30,
+      "sessionIdleTimeoutSeconds": 1,
+      "publishMode": "before",
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 7.066511175999949,
+    "wallClockSeconds": 32.17470613600017,
+    "idealSeconds": 5.0,
+    "efficiency": 0.15540157472970723,
+    "timeToFirstMessageSeconds": 0.07916528999976435,
+    "tailSeconds": 0.5103832580007293,
+    "peak": {
+      "startSeconds": 0.07916528999976435,
+      "endSeconds": 31.66432287799944,
+      "capacitySlotSeconds": 6317.031517599935,
+      "handlingSeconds": 1007.0694249379636,
+      "claimSeconds": 3938.131204734045,
+      "inSessionWaitSeconds": 18.208251291001943,
+      "drainWaitSeconds": 1353.5728433149204,
+      "betweenStreamsSeconds": 0.04979332199972123,
+      "idleSlotSeconds": 5309.962092661971,
+      "utilization": 0.15942130763985568
+    },
+    "overall": {
+      "startSeconds": 0.0,
+      "endSeconds": 32.17470613600017,
+      "capacitySlotSeconds": 6434.941227200033,
+      "handlingSeconds": 1016.7394066209877,
+      "claimSeconds": 3992.3614080910593,
+      "inSessionWaitSeconds": 18.351153484006318,
+      "drainWaitSeconds": 1382.8025086239438,
+      "betweenStreamsSeconds": 24.686750380032695,
+      "idleSlotSeconds": 5418.201820579045,
+      "utilization": 0.15800290487864962
+    },
+    "claimLatencyMs": {
+      "count": 2000,
+      "mean": 1914.9280609820262,
+      "p50": 1930.992564999542,
+      "p95": 2675.8635619989946,
+      "p99": 2940.0437750009587,
+      "max": 3066.537740000058
+    },
+    "drainWaitMs": {
+      "count": 2000,
+      "mean": 698.1623429729733,
+      "p50": 700.0213519986573,
+      "p95": 1112.220217999493,
+      "p99": 1122.2831679988303,
+      "max": 1365.3190799996082
+    },
+    "interMessageGapMs": {
+      "count": 18000,
+      "mean": 1.0136580924467025,
+      "p50": 0.7842260001780232,
+      "p95": 2.436609000142198,
+      "p99": 4.709107999588014,
+      "max": 53.55252400113386
+    },
+    "deliveryLatencyMs": {
+      "count": 20000,
+      "mean": 18895.93795,
+      "p50": 18683,
+      "p95": 30805,
+      "p99": 31736,
+      "max": 32160
+    },
+    "streams": 2145,
+    "failedClaims": 145,
+    "sessionsClaimedMoreThanOnce": 0,
+    "messagesHandled": 20000,
+    "duplicates": 0,
+    "missing": 0,
+    "fifoViolations": 0
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "busySlots": [
+        34.423,
+        40.757,
+        36.154,
+        31.22,
+        31.877,
+        31.667,
+        33.037,
+        33.222,
+        33.329,
+        32.235,
+        31.937,
+        30.674,
+        33.844,
+        33.808,
+        33.516,
+        33.335,
+        31.918,
+        32.832,
+        33.701,
+        34.74,
+        32.688,
+        33.219,
+        33.116,
+        27.211,
+        25.526,
+        27.385,
+        26.757,
+        25.943,
+        25.943,
+        25.681,
+        32.723,
+        31.134,
+        1.187
+      ]
+    }
+  }
+}

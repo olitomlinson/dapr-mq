@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261231T100301Z_typescript_ci-ubuntu-latest_queue-drain-large",
+  "timestampUtc": "2026-12-31T10:03:01.336Z",
+  "sdk": {
+    "name": "typescript",
+    "version": "0.0.0-alpha.0",
+    "runtime": "Node 22.24.0"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "1e10e9debc47ab5964c02a82e84fcebc83e38fac",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux 7.0.0-1024-azure",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "schedulerReplicas": 3,
+    "loadBalancer": true,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain-large",
+    "key": "queue:50000@10ms/active500",
+    "params": {
+      "messages": 50000,
+      "settleMs": 10,
+      "maxActiveMessages": 500,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 0,
+      "tailMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 3.468558194000274,
+    "wallClockSeconds": 13.996370730000548,
+    "messagesPerSecond": 3572.354645681641,
+    "idealSeconds": 1,
+    "efficiency": 0.07144709291363283,
+    "timeToFirstMessageSeconds": 0.09619153899978847,
+    "peakConcurrentHandlers": 500,
+    "deliveryLatencyMs": {
+      "count": 50000,
+      "mean": 8841.65304,
+      "p50": 8823,
+      "p95": 13555,
+      "p99": 13973,
+      "max": 14072
+    },
+    "messagesHandled": 50000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 12
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        3500,
+        3765,
+        3000,
+        3500,
+        3235,
+        4000,
+        3765,
+        3735,
+        3500,
+        3265,
+        4000,
+        3735,
+        3265,
+        3735
+      ],
+      "busyHandlers": [
+        36.264,
+        37.76,
+        31.112,
+        35.653,
+        32.883,
+        40.778,
+        38.247,
+        37.99,
+        35.569,
+        33.504,
+        40.59,
+        37.942,
+        32.912,
+        37.574
+      ]
+    }
+  }
+}

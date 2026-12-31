@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261231T100318Z_typescript_ci-ubuntu-latest_queue-drain-tail",
+  "timestampUtc": "2026-12-31T10:03:18.890Z",
+  "sdk": {
+    "name": "typescript",
+    "version": "0.0.0-alpha.0",
+    "runtime": "Node 22.24.0"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "1e10e9debc47ab5964c02a82e84fcebc83e38fac",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux 7.0.0-1024-azure",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "schedulerReplicas": 3,
+    "loadBalancer": true,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain-tail",
+    "key": "queue:2000@100ms/active100+tail5000ms/20",
+    "params": {
+      "messages": 2000,
+      "settleMs": 100,
+      "maxActiveMessages": 100,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 20,
+      "tailMs": 5000
+    }
+  },
+  "metrics": {
+    "seedSeconds": 0.1956258649993688,
+    "wallClockSeconds": 11.713311129000038,
+    "messagesPerSecond": 170.7459127460861,
+    "idealSeconds": 6.9,
+    "efficiency": 0.5890733989739971,
+    "timeToFirstMessageSeconds": 0.031145692000165582,
+    "peakConcurrentHandlers": 100,
+    "deliveryLatencyMs": {
+      "count": 2000,
+      "mean": 2766.498,
+      "p50": 1901,
+      "p95": 6584,
+      "p99": 6706,
+      "max": 6811
+    },
+    "messagesHandled": 2000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 8
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        576,
+        402,
+        211,
+        163,
+        126,
+        166,
+        309,
+        11,
+        7,
+        6,
+        10,
+        13
+      ],
+      "busyHandlers": [
+        77.617,
+        85.996,
+        76.41,
+        83.034,
+        87.132,
+        79.762,
+        77.154,
+        41.707,
+        32.676,
+        25.534,
+        18.765,
+        5.026
+      ]
+    }
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 2,
+  "runId": "20261231T100155Z_python_ci-ubuntu-latest_queue-drain-large",
+  "timestampUtc": "2026-12-31T10:01:55.126368+00:00",
+  "sdk": {
+    "name": "python",
+    "version": "0.0.0a0",
+    "runtime": "CPython 3.12.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "1e10e9debc47ab5964c02a82e84fcebc83e38fac",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "schedulerReplicas": 3,
+    "loadBalancer": true,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain-large",
+    "key": "queue:50000@10ms/active500",
+    "params": {
+      "messages": 50000,
+      "settleMs": 10,
+      "maxActiveMessages": 500,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 0,
+      "tailMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 3.130033990000811,
+    "wallClockSeconds": 11.686520691000624,
+    "messagesPerSecond": 4278.433361137437,
+    "idealSeconds": 1.0,
+    "efficiency": 0.08556866722274874,
+    "timeToFirstMessageSeconds": 0.07075072800034832,
+    "peakConcurrentHandlers": 253,
+    "deliveryLatencyMs": {
+      "count": 50000,
+      "mean": 7371.60968,
+      "p50": 7361,
+      "p95": 11244,
+      "p99": 11660,
+      "max": 11739
+    },
+    "messagesHandled": 50000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 11
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        4253,
+        4253,
+        4494,
+        4500,
+        4253,
+        4000,
+        4247,
+        4500,
+        4474,
+        4279,
+        4221,
+        2526
+      ],
+      "busyHandlers": [
+        45.598,
+        45.197,
+        44.576,
+        46.253,
+        46.286,
+        42.164,
+        43.102,
+        49.296,
+        49.813,
+        49.136,
+        43.14,
+        26.54
+      ]
+    }
+  }
+}
