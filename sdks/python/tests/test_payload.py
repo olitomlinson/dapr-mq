@@ -172,7 +172,7 @@ async def test_dequeue_locked_item_over_the_cap_carries_a_token_instead_of_the_i
 
 
 async def test_open_payload_of_an_inline_item_is_its_json() -> None:
-    delivery = QueueDelivery(lock_id="l1", text='{"n":1}', priority=1, lock_expires_at=0, delivery_count=1, ack=noop, nack=noop, dead_letter=noop)
+    delivery = QueueDelivery(lock_id="l1", text='{"n":1}', priority=1, lock_expires_at=0, delivery_count=1, started=noop, ack=noop, nack=noop, dead_letter=noop)
 
     async with await delivery.open_payload() as payload:
         assert await payload.read() == b'{"n":1}'

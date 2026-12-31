@@ -60,7 +60,7 @@ class FakeStreamStreamCall:
 
     async def __anext__(self) -> daprmq_pb2.ConsumeSessionResponse:
         item = await self._queue.get()
-        if isinstance(item, StopAsyncIteration):
+        if isinstance(item, Exception):
             raise item
         return item
 

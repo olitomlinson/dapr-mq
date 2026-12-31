@@ -49,7 +49,7 @@ finally:
 
 `DaprMQClient` is REST-backed for every operation except `consume_session`, which is the one method built on the `ConsumeSession` gRPC streaming RPC - everything else (`enqueue`, `dequeue_locked`, `acknowledge`, `acknowledge_batch`, `extend_lock`, `nack`, `dead_letter`, `accept_session`, `renew_session_lease`, `release_session`) is a plain HTTP call under the hood (via `httpx.AsyncClient`).
 
-The gRPC channel accepts messages up to `MAX_RECEIVE_MESSAGE_BYTES` (16 MiB), so a `consume` delivery at the server's inline cap fits.
+The gRPC channel accepts messages up to `MAX_RECEIVE_MESSAGE_BYTES` (16 MiB), so a `consume` delivery at the server's inline cap fits. It also sends keepalive pings, so a consumer notices a connection that died silently within about 20 seconds, and waits at most 5 seconds between attempts to reconnect.
 
 `grpc_address` is required unless you pass a pre-built `grpc_stub` (e.g. in tests - `http_client`/`grpc_stub` are both DI/test seams). `aclose()` only tears down the `httpx.AsyncClient`/gRPC channel this instance built itself; an `http_client` or `grpc_stub` you supplied yourself is left alone.
 
@@ -181,9 +181,11 @@ async with contextlib.aclosing(client.consume(
         await delivery.ack()  # or nack() / dead_letter()
 ```
 
-A rejected settle doesn't end the stream: it goes to `on_settle_failed`. Leaving the loop, or setting the `cancel` event, half-closes the stream: the server applies the settles already sent and returns every unsettled item straight away (`aclosing` waits for that). Settling afterwards raises `StreamClosedError`.
+A rejected settle doesn't end the stream: it goes to `on_settle_failed`. Nor does losing an unsettled item's lock: `on_lock_lost` gets the lock id and the [reason](../../../docs/API_REFERENCE.md#consume-grpc-stream), and settling that delivery will fail. Both are called as the loop reads the stream, so not while its body is awaiting something. Leaving the loop, or setting the `cancel` event, half-closes the stream: the server applies the settles already sent and returns every unsettled item straight away (`aclosing` waits for that). Settling afterwards raises `StreamClosedError`. Don't cancel a task while it is settling an item: gRPC then cancels the whole stream.
 
-`QueueConsumer` is the recommended way to run a long-lived consumer. It runs your handler over the stream and reopens it with backoff if it breaks:
+If the connection breaks, the server returns the unsettled items too, unless you set `keep_locks_on_break`. You can then pass the deliveries you still hold as `held_locks` on the next call: the loop hands them out again first, and you settle those new copies. `stopping` winds a stream down before you close it: when its `event` is set, the server returns everything except `still_to_settle()` at once. `QueueConsumer` does all this for you.
+
+`QueueConsumer` is the recommended way to run a long-lived consumer. It runs your handler over the stream, and keeps its messages if the connection breaks (see **Dropped connections**):
 
 ```python
 from daprmq_client import QueueConsumer, QueueConsumerOptions, QueueMessageContext
@@ -196,19 +198,35 @@ async with QueueConsumer(client, "my-queue", QueueConsumerOptions(max_concurrent
     ...  # run your application
 ```
 
-Stopping - `await consumer.stop()`, or leaving the `async with` - stops handing out messages, lets running handlers finish and settle for up to `drain_timeout_seconds`, then closes the stream, so the server returns every message the consumer held but hadn't started straight away. For a job that takes a batch and exits (a KEDA ScaledJob, a cron job), use `dequeue_locked` instead: a stream's prefetch would lock messages the job never handles.
+Stopping - `await consumer.stop()`, or leaving the `async with` - stops handing out messages, and the server returns every message no handler has started straight away, without counting it as a delivery. Running handlers get up to `drain_timeout_seconds` to finish and settle, then they are cancelled; the stream closes once they are done. Do it when your application gets `SIGTERM`. `drain_timeout_seconds` has to be shorter than the time the application has to exit: in Kubernetes both default to 30 seconds, so raise `terminationGracePeriodSeconds`. For a job that takes a batch and exits (a KEDA ScaledJob, a cron job), use `dequeue_locked` instead: a stream's prefetch would lock messages the job never handles.
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `max_active_messages` | 100 | The stream's prefetch count: messages locked to this consumer, handled or waiting |
+| `max_active_messages` | `max_concurrent_handlers`, or 100 when handlers are unlimited | The stream's prefetch count: messages locked to this consumer, handled or waiting. One still waiting for a handler after `lock_ttl_seconds` goes back to the queue, counting as a delivery |
 | `max_concurrent_handlers` | 0 (unlimited) | Bounded by `max_active_messages` |
-| `lock_ttl_seconds` | 30 s | The server renews each lock until its message is settled |
+| `lock_ttl_seconds` | 30 s | Renewed by the server while the message's handler runs. Also how long the consumer has to reconnect after a break |
+| `max_auto_lock_renewal_seconds` | 300 | How long after its handler starts a message's lock is renewed. A handler still running when the lock then expires is cancelled (see **Lost locks**). 0 is no limit |
 | `allow_competing_consumers` | `true` | Replicas share the queue |
 | `strict_order` | `false` | Queue order even after a nack: a window of 1, one handler, no competing consumers |
 | `on_handler_error` | `QueueHandlerFailureAction.NACK` | Or `DEAD_LETTER` |
 | `max_retriable_errors_per_sec` | 10 | Paces nacks after handler errors; 0 for unpaced |
-| `min_backoff_seconds` / `max_backoff_seconds` | 1 / 60 | Seconds before reopening a broken stream; doubles per break, resets after a delivery |
-| `drain_timeout_seconds` | 30 s | |
+| `min_backoff_seconds` / `max_backoff_seconds` | 1 / 60 | Seconds between failed attempts to connect, doubling each time; at most 5 while the consumer holds messages. A working stream that breaks is reopened within half a second |
+| `drain_timeout_seconds` | 30 s | How long `stop()` waits for running handlers before cancelling them |
+
+**Lost locks.** If a message's lock is lost while its handler runs, the handler is cancelled: `CancelledError` is raised at its current `await`, because another consumer may already have the message. `ctx.lock_lost_reason` says why, and is `None` when `stop()` cancelled it instead. The consumer doesn't settle that delivery, whatever the handler does, and `on_handler_error` doesn't apply.
+
+- Put cleanup that must still run in `finally`, and wrap calls that mustn't be cut short in `asyncio.shield`.
+- The cancellation can arrive after the message has been redelivered, so handlers still need to be idempotent.
+- A handler that catches `CancelledError` and carries on keeps its handler slot until it returns.
+- A handler that blocks the event loop also blocks the cancellation, and everything else the consumer does. Run blocking work with `asyncio.to_thread`; cancelling stops the wait for it, not the thread.
+
+**Dropped connections.** Handlers carry on when the connection breaks. The consumer reconnects, reclaims the locks of everything it holds, and settles on the new stream. That isn't counted as a delivery.
+
+- When a gateway shuts down in a rollout, it says so first, and the consumer moves to another one the same way.
+- An ack made while disconnected is sent once the consumer reconnects. One sent just before the break is sent again, in case it was lost.
+- If the consumer can't reconnect within `lock_ttl_seconds`, the locks have expired. Handlers are then cancelled, and `ctx.lock_lost_reason` is `STREAM_LOST`.
+- If the consumer process crashes, its messages wait for their locks to expire, up to `lock_ttl_seconds`, before anyone else gets them. So does a message that was on its way to the consumer when the connection broke. With `strict_order`, nothing else is delivered meanwhile.
+
 ## Sessions - manual API
 
 For sticky routing, admin tooling, or callers who don't want a managed consume loop:
@@ -246,7 +264,7 @@ async with SessionQueueConsumer(client, "my-queue", options, handler):
     ...  # consumer.start() ran on entry; consumer.stop() runs on exit
 ```
 
-`stop()` stops claiming sessions and closes idle streams at once. A handler that is running finishes and its message is settled (acked, or per `on_handler_exception`) before its stream closes; prefetched messages not yet handled return with their session. Slot tasks still running after `drain_timeout_seconds` (default 30) are cancelled, which raises `CancelledError` in the handler. `stop()` returns once every stream has closed, so the sessions are released by then. A `consume_session` stream stopped by its `cancel` event, by leaving the `async for` (close it with `contextlib.aclosing` to wait), or by an error half-closes: settlements already sent are applied before the session is released, and the call is cancelled only if the server hasn't ended it within 5 s. Settling after that raises `DaprMQError`.
+`stop()` stops claiming sessions and closes idle streams at once. A handler that is running finishes and its message is settled (acked, or per `on_handler_exception`) before its stream closes; prefetched messages not yet handled return with their session. Slot tasks still running after `drain_timeout_seconds` (default 30) are cancelled, which raises `CancelledError` in the handler. So is a handler whose session is lost: `ctx.lock_lost_reason` is then `SESSION_LOST`, its message isn't settled, `on_handler_exception` doesn't apply, and prefetched messages are dropped. `stop()` returns once every stream has closed, so the sessions are released by then. A `consume_session` stream stopped by its `cancel` event, by leaving the `async for` (close it with `contextlib.aclosing` to wait), or by an error half-closes: settlements already sent are applied before the session is released, and the call is cancelled only if the server hasn't ended it within 5 s. Settling after that raises `DaprMQError`.
 
 `session_idle_timeout_seconds` releases a session once no message has arrived for that long, so the slot moves on to another (default 0 = the server default, `lease_seconds`). Lower it when sessions are short and publishers don't add to them later; it's also a `consume_session` argument.
 

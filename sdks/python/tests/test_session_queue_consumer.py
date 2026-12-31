@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from daprmq_client import NoSessionsAvailableError, SessionDelivery
+from daprmq_client import NoSessionsAvailableError, SessionDelivery, SessionLostError
 from daprmq_client.session_queue_consumer import (
     SessionHandlerFailureAction,
     SessionMessageContext,
@@ -317,6 +317,40 @@ async def test_stop_past_the_drain_timeout_cancels_the_handler() -> None:
     assert cancelled.is_set()
     assert handle.acked[0] is False
     assert handle.dead_lettered[0] is False
+
+
+async def test_a_lost_session_cancels_its_handler_and_settles_nothing_more() -> None:
+    first, second = make_delivery("s1", "L1"), make_delivery("s1", "L2")
+    lose = asyncio.Event()
+
+    async def losing_session() -> AsyncIterator[SessionDelivery]:
+        yield first.delivery
+        yield second.delivery
+        await lose.wait()
+        raise SessionLostError("lease lost")
+
+    client = FakeClient(lambda: losing_session() if client.call_count == 1 else throwing_sequence(NoSessionsAvailableError("none")))
+    handled: list[str] = []
+    reasons: list[str | None] = []
+
+    async def handler(ctx: SessionMessageContext) -> None:
+        handled.append(ctx.lock_id)
+        reasons.append(ctx.lock_lost_reason)
+        lose.set()
+        try:
+            await asyncio.sleep(5)
+        finally:
+            reasons.append(ctx.lock_lost_reason)
+
+    consumer = SessionQueueConsumer(client, "q", SessionQueueConsumerOptions(max_concurrent_sessions=1, prefetch_count=2), handler)
+    consumer.delay = lambda _seconds: asyncio.sleep(0.001)
+    consumer.start()
+    await wait_until(lambda: client.call_count >= 2)
+    await consumer.stop()
+
+    assert reasons == [None, "SESSION_LOST"]
+    assert handled == ["L1"]  # L2 went with the session
+    assert not any(flag[0] for d in (first, second) for flag in (d.acked, d.dead_lettered, d.nacked))
 
 
 async def test_stop_while_idle_closes_the_stream_promptly() -> None:
