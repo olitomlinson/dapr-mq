@@ -176,7 +176,6 @@ export class QueueConsumer {
       // As Service Bus's processor: only messages in a handler are renewed.
       renewOnlyStarted: true,
       maxAutoLockRenewalMs: options.maxAutoLockRenewalMs ?? 300_000,
-      keepLocksOnBreak: true,
       onLockLost: (lockId, reason) => this.lose(lockId, reason),
       stopping: { signal: this.stopController.signal, stillToSettle: () => this.stillToSettle() },
       signal: this.doneController.signal,

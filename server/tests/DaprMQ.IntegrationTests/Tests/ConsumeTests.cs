@@ -226,7 +226,6 @@ public class ConsumeTests(DaprTestFixture fixture)
 
         using var broken = CreateGrpcClient(proxy.Url).Consume();
         var start = Start(queueId, prefetchCount: 1);
-        start.Start.KeepLocksOnBreak = true;
         await broken.RequestStream.WriteAsync(start);
         var delivered = (await NextAsync(broken)).Delivered;
         proxy.BreakConnections();
@@ -258,7 +257,6 @@ public class ConsumeTests(DaprTestFixture fixture)
 
         using var broken = CreateGrpcClient(proxy.Url).Consume();
         var start = Start(queueId, prefetchCount: 1, lockTtlSeconds: 2);
-        start.Start.KeepLocksOnBreak = true;
         await broken.RequestStream.WriteAsync(start);
         var delivered = (await NextAsync(broken)).Delivered;
         proxy.BreakConnections();
@@ -282,7 +280,6 @@ public class ConsumeTests(DaprTestFixture fixture)
 
         using var silent = CreateGrpcClient(proxy.Url).Consume();
         var start = Start(queueId, prefetchCount: 1, lockTtlSeconds: 2);
-        start.Start.KeepLocksOnBreak = true;
         await silent.RequestStream.WriteAsync(start);
         await NextAsync(silent);
         proxy.GoSilent();

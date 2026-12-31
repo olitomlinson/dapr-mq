@@ -843,7 +843,7 @@ export class DaprMQClient {
    * consumeSession: abort `signal` or leave the loop, and the stream half-closes, so the server
    * applies every settlement already sent and returns the unsettled items straight away. Settling
    * afterwards rejects with StreamClosedError. The loop also ends when the server is shutting down
-   * (see `keepLocksOnBreak`).
+   * (see `heldLocks`).
    */
   async *consume(queueId: string, options: ConsumeOptions = {}): AsyncGenerator<QueueDelivery, void, void> {
     const { prefetchCount = 1, lockTtlMs = 30_000, allowCompetingConsumers = false, heldLocks = [], stopping, signal } = options;
@@ -909,7 +909,6 @@ export class DaprMQClient {
           allowCompetingConsumers,
           lockRenewal: options.renewOnlyStarted ? "RENEW_STARTED" : undefined,
           maxRenewalSeconds: options.maxAutoLockRenewalMs ? Math.ceil(options.maxAutoLockRenewalMs / 1000) : undefined,
-          keepLocksOnBreak: options.keepLocksOnBreak,
           heldLocks:
             heldLocks.length === 0
               ? undefined

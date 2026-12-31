@@ -112,7 +112,6 @@ async def test_reclaimed_locks_come_first_and_settle_on_the_new_stream() -> None
             "q",
             renew_only_started=True,
             max_auto_lock_renewal_seconds=1.5,
-            keep_locks_on_break=True,
             held_locks=[HeldLock(held, started_seconds_ago=5.9), HeldLock(dataclasses.replace(held, lock_id="L9"))],
         )
     ) as stream:
@@ -124,7 +123,7 @@ async def test_reclaimed_locks_come_first_and_settle_on_the_new_stream() -> None
                 break
 
     start = call.written[0].start
-    assert (start.lock_renewal, start.max_renewal_seconds, start.keep_locks_on_break) == (daprmq_pb2.RENEW_STARTED, 2, True)
+    assert (start.lock_renewal, start.max_renewal_seconds) == (daprmq_pb2.RENEW_STARTED, 2)
     assert [(h.lock_id, h.started_seconds_ago if h.HasField("started_seconds_ago") else None) for h in start.held_locks] == [("L1", 5), ("L9", None)]
     assert seen == [("L1", 2), ("L9", 2), ("L2", 1)]
     assert list(call.written[1].started.lock_ids) == ["L1"]
@@ -151,7 +150,7 @@ async def test_a_draining_server_ends_the_loop_cleanly() -> None:
     call.emit(daprmq_pb2.ConsumeResponse(draining=daprmq_pb2.ConsumeDraining()))
 
     async def consume() -> list[str]:
-        return [d.lock_id async for d in make_client(call).consume("q", keep_locks_on_break=True)]
+        return [d.lock_id async for d in make_client(call).consume("q")]
 
     assert await asyncio.wait_for(consume(), timeout=2) == []
     assert call.half_closed

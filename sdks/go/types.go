@@ -296,13 +296,10 @@ type ConsumeOptions struct {
 	// RENEWAL_LIMIT, NOT_STARTED, LOCK_NOT_FOUND or LOCK_EXPIRED. The item may be delivered again, and
 	// settling this delivery will fail. The stream carries on.
 	OnLockLost func(lockID, reason string)
-	// KeepLocksOnBreak has the server leave this stream's locks to run until they expire if the
-	// connection breaks, so the next stream can reclaim them with HeldLocks. By default it returns the
-	// items at once, as it always does when the stream is closed rather than broken. The stream also
-	// ends, with io.EOF, when the server is shutting down: reclaim the locks from another one then too.
-	KeepLocksOnBreak bool
-	// HeldLocks are unsettled deliveries from a stream that ended, to reclaim (at most 1000). Receive
-	// returns them again first, and they are settled through those new deliveries. One whose lock is
+	// HeldLocks are unsettled deliveries from a stream that broke, or ended because its server was
+	// shutting down, to reclaim (at most 1000). The server leaves their locks to run until they expire;
+	// closing a stream returns its items at once instead. Receive returns them again first,
+	// and they are settled through those new deliveries. One whose lock is
 	// already gone comes back through OnLockLost.
 	HeldLocks []HeldLock
 }

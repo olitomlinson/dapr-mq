@@ -79,7 +79,6 @@ public final class QueueConsumer implements AutoCloseable {
                 .withAllowCompetingConsumers(!strict && options.getAllowCompetingConsumers())
                 .withRenewOnlyStarted(true) // as Service Bus's processor: only messages in a handler are renewed
                 .withMaxAutoLockRenewal(options.getMaxAutoLockRenewal())
-                .withKeepLocksOnBreak(true)
                 .withOnLockLost(this::lose);
     }
 

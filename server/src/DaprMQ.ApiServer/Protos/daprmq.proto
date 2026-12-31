@@ -761,14 +761,12 @@ message ConsumeStart {
   // limit), so a stuck handler can't hold its item forever. Service Bus's MaxAutoLockRenewalDuration.
   int32 max_renewal_seconds = 6;
 
-  // If the stream breaks, leave its locks to run until they expire, so this consumer can open a new
-  // stream and reclaim them with held_locks. When false, a break returns the items at once. Closing
-  // the stream always returns them at once.
-  bool keep_locks_on_break = 7;
-
-  // Locks this consumer still holds from a stream that ended (at most 1000). Each is renewed and joins
-  // this stream as if delivered on it; one the queue no longer holds gets a LockLost.
+  // Locks this consumer still holds from a stream that ended (at most 1000). If a stream breaks, its locks
+  // are left to run until they expire, so they can be reclaimed here; closing it returns its items at once.
+  // Each is renewed and joins this stream as if delivered on it; one the queue no longer holds gets a LockLost.
   repeated ConsumeHeldLock held_locks = 8;
+
+  reserved 7; // was keep_locks_on_break
 }
 
 message ConsumeHeldLock {
@@ -827,7 +825,6 @@ message ConsumeResponse {
 
     // Not terminal: this server is shutting down, and delivers nothing more here. Close this stream, open
     // another and reclaim the unsettled locks there with held_locks: closing this one doesn't return them.
-    // Sent only with keep_locks_on_break.
     ConsumeDraining draining = 5;
   }
 }

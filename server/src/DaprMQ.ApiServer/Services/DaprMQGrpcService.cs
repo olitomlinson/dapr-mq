@@ -1427,14 +1427,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         // until the client closes the stream. The poll loop acts on both, so it's done writing deliveries.
         HashSet<string>? runningAtStop = null; // the client is stopping, with handlers running these
         var windingDown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // A client that can't reclaim its locks elsewhere is left to run until the server goes.
-        using var serverStopping = _serverStopping.Register(() =>
-        {
-            if (start.KeepLocksOnBreak)
-            {
-                windingDown.TrySetResult();
-            }
-        });
+        using var serverStopping = _serverStopping.Register(() => windingDown.TrySetResult());
         var stopHandled = false;
         var draining = false;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
@@ -1609,7 +1602,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                         await ReturnAsync(outstanding.Keys.Where(id => !running.Contains(id) && outstanding.TryRemove(id, out _))
                             .Select(id => (id, true)).ToList());
                     }
-                    if (!draining && _serverStopping.IsCancellationRequested && start.KeepLocksOnBreak)
+                    if (!draining && _serverStopping.IsCancellationRequested)
                     {
                         draining = true;
                         await WriteAsync(new ConsumeResponse { Draining = new ConsumeDraining() });
@@ -1729,9 +1722,9 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             }
 
             // Return what the client never settled to its position now, not when its lock lapses. After a
-            // break, or once told this server is draining, a client that reclaims its locks keeps them,
+            // break, or once told this server is draining, it keeps its locks to reclaim on another stream,
             // except on items it was never sent.
-            var keepLocks = start.KeepLocksOnBreak && (!closedByClient || draining);
+            var keepLocks = !closedByClient || draining;
             await ReturnAsync(outstanding.Where(l => !keepLocks || !l.Value.Delivered)
                 .Select(l => (l.Key, !l.Value.Delivered || runningAtStop?.Contains(l.Key) == false)));
         }

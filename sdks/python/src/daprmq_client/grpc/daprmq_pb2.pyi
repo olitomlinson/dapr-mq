@@ -547,14 +547,13 @@ class ConsumeRequest(_message.Message):
     def __init__(self, start: _Optional[_Union[ConsumeStart, _Mapping]] = ..., ack: _Optional[_Union[ConsumeAck, _Mapping]] = ..., nack: _Optional[_Union[ConsumeNack, _Mapping]] = ..., dead_letter: _Optional[_Union[ConsumeDeadLetter, _Mapping]] = ..., started: _Optional[_Union[ConsumeStarted, _Mapping]] = ..., stopping: _Optional[_Union[ConsumeStopping, _Mapping]] = ...) -> None: ...
 
 class ConsumeStart(_message.Message):
-    __slots__ = ("queue_id", "prefetch_count", "lock_ttl_seconds", "allow_competing_consumers", "lock_renewal", "max_renewal_seconds", "keep_locks_on_break", "held_locks")
+    __slots__ = ("queue_id", "prefetch_count", "lock_ttl_seconds", "allow_competing_consumers", "lock_renewal", "max_renewal_seconds", "held_locks")
     QUEUE_ID_FIELD_NUMBER: _ClassVar[int]
     PREFETCH_COUNT_FIELD_NUMBER: _ClassVar[int]
     LOCK_TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
     ALLOW_COMPETING_CONSUMERS_FIELD_NUMBER: _ClassVar[int]
     LOCK_RENEWAL_FIELD_NUMBER: _ClassVar[int]
     MAX_RENEWAL_SECONDS_FIELD_NUMBER: _ClassVar[int]
-    KEEP_LOCKS_ON_BREAK_FIELD_NUMBER: _ClassVar[int]
     HELD_LOCKS_FIELD_NUMBER: _ClassVar[int]
     queue_id: str
     prefetch_count: int
@@ -562,9 +561,8 @@ class ConsumeStart(_message.Message):
     allow_competing_consumers: bool
     lock_renewal: ConsumeLockRenewal
     max_renewal_seconds: int
-    keep_locks_on_break: bool
     held_locks: _containers.RepeatedCompositeFieldContainer[ConsumeHeldLock]
-    def __init__(self, queue_id: _Optional[str] = ..., prefetch_count: _Optional[int] = ..., lock_ttl_seconds: _Optional[int] = ..., allow_competing_consumers: _Optional[bool] = ..., lock_renewal: _Optional[_Union[ConsumeLockRenewal, str]] = ..., max_renewal_seconds: _Optional[int] = ..., keep_locks_on_break: _Optional[bool] = ..., held_locks: _Optional[_Iterable[_Union[ConsumeHeldLock, _Mapping]]] = ...) -> None: ...
+    def __init__(self, queue_id: _Optional[str] = ..., prefetch_count: _Optional[int] = ..., lock_ttl_seconds: _Optional[int] = ..., allow_competing_consumers: _Optional[bool] = ..., lock_renewal: _Optional[_Union[ConsumeLockRenewal, str]] = ..., max_renewal_seconds: _Optional[int] = ..., held_locks: _Optional[_Iterable[_Union[ConsumeHeldLock, _Mapping]]] = ...) -> None: ...
 
 class ConsumeHeldLock(_message.Message):
     __slots__ = ("lock_id", "started_seconds_ago")

@@ -128,7 +128,7 @@ func TestQueueConsumerOpensTheStreamWithTheDefaults(t *testing.T) {
 
 	start := <-server.starts
 	if start.QueueId != "q" || start.PrefetchCount != 100 || start.LockTtlSeconds != 30 || !start.AllowCompetingConsumers ||
-		start.LockRenewal != pb.ConsumeLockRenewal_RENEW_STARTED || start.MaxRenewalSeconds != 300 || !start.KeepLocksOnBreak {
+		start.LockRenewal != pb.ConsumeLockRenewal_RENEW_STARTED || start.MaxRenewalSeconds != 300 {
 		t.Fatalf("start = %+v", start)
 	}
 }

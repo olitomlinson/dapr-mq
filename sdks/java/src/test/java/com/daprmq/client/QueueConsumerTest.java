@@ -161,7 +161,6 @@ class QueueConsumerTest {
         assertTrue(opened.allowCompetingConsumers());
         assertTrue(opened.renewOnlyStarted());
         assertEquals(Duration.ofMinutes(5), opened.maxAutoLockRenewal());
-        assertTrue(opened.keepLocksOnBreak());
     }
 
     @Test

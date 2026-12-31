@@ -403,16 +403,15 @@ public class DaprMQClientConsumeTests
     [Fact]
     public async Task ConsumeAsync_HeldLocks_AreReclaimedInTheStartFrame_AndYieldedAgainToSettleOnThisStream()
     {
-        var (first, firstRequests, firstResponses) = CreateClientWithFakeStream();
+        var (first, _, firstResponses) = CreateClientWithFakeStream();
         firstResponses.Add(Delivered("L1", deliveryCount: 2));
         firstResponses.Add(Delivered("L2"));
         firstResponses.Complete();
         var held = new List<QueueDelivery>();
-        await foreach (var delivery in first.ConsumeAsync("q", new ConsumeOptions { PrefetchCount = 2, KeepLocksOnBreak = true }))
+        await foreach (var delivery in first.ConsumeAsync("q", new ConsumeOptions { PrefetchCount = 2 }))
         {
             held.Add(delivery);
         }
-        Assert.True(firstRequests.WrittenSoFar[0].Start.KeepLocksOnBreak);
 
         var (second, requests, responses) = CreateClientWithFakeStream();
         responses.Add(Delivered("L3"));
@@ -430,7 +429,6 @@ public class DaprMQClientConsumeTests
         }
 
         var written = requests.WrittenSoFar;
-        Assert.False(written[0].Start.KeepLocksOnBreak);
         Assert.Equal(["L1", "L2"], written[0].Start.HeldLocks.Select(l => l.LockId));
         Assert.Equal(7, written[0].Start.HeldLocks[0].StartedSecondsAgo);
         Assert.False(written[0].Start.HeldLocks[1].HasStartedSecondsAgo);
@@ -489,7 +487,7 @@ public class DaprMQClientConsumeTests
         });
 
         var deliveries = 0;
-        await foreach (var _ in client.ConsumeAsync("q", new ConsumeOptions { KeepLocksOnBreak = true }))
+        await foreach (var _ in client.ConsumeAsync("q", new ConsumeOptions()))
         {
             deliveries++;
         }

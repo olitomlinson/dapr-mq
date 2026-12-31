@@ -254,17 +254,10 @@ public record ConsumeOptions
     public Action<string, string>? OnLockLost { get; init; }
 
     /// <summary>
-    /// If the connection breaks, the server leaves this stream's locks to run until they expire, so the
-    /// next stream can reclaim them with <see cref="HeldLocks"/>. By default it returns the items at
-    /// once, as it always does when the stream is closed rather than broken. The stream also ends, without
-    /// an exception, when the server is shutting down: reclaim the locks from another one then too.
-    /// </summary>
-    public bool KeepLocksOnBreak { get; init; }
-
-    /// <summary>
-    /// Unsettled deliveries from a stream that broke, to reclaim (at most 1000). They are yielded again
-    /// first, and are settled through those new deliveries. One whose lock is already gone comes back
-    /// through <see cref="OnLockLost"/>.
+    /// Unsettled deliveries from a stream that broke, or ended because its server was shutting down, to
+    /// reclaim (at most 1000). The server leaves their locks to run until they expire; closing a stream
+    /// returns its items at once instead. They are yielded again first, and are settled through those new
+    /// deliveries. One whose lock is already gone comes back through <see cref="OnLockLost"/>.
     /// </summary>
     public IReadOnlyList<HeldLock> HeldLocks { get; init; } = [];
 

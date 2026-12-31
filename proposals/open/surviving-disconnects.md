@@ -1,6 +1,6 @@
 # Surviving disconnects and rollouts
 
-**Status:** in progress (2026-12-30): phases 1 to 3 are built; phase 4 (sessions) remains. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
+**Status:** in progress (2026-12-30): phases 1 to 3 are built, and reclaiming is the only behaviour; phase 4 (sessions) remains. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
 
 ## Context
 

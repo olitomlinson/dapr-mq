@@ -90,7 +90,6 @@ describe("DaprMQClient.consume", () => {
     for await (const delivery of createClient(stream).consume("q", {
       renewOnlyStarted: true,
       maxAutoLockRenewalMs: 1_500,
-      keepLocksOnBreak: true,
       heldLocks: [{ delivery: held, startedAgoMs: 5_900 }, { delivery: { ...held, lockId: "L9" } }],
     })) {
       seen.push([delivery.lockId, delivery.deliveryCount]);
@@ -104,7 +103,6 @@ describe("DaprMQClient.consume", () => {
     expect(stream.written[0].start).toMatchObject({
       lockRenewal: "RENEW_STARTED",
       maxRenewalSeconds: 2,
-      keepLocksOnBreak: true,
       heldLocks: [{ lockId: "L1", startedSecondsAgo: 5 }, { lockId: "L9" }],
     });
     expect(seen).toEqual([["L1", 2], ["L9", 2], ["L2", 1]]);
@@ -132,7 +130,7 @@ describe("DaprMQClient.consume", () => {
     stream.onHalfClose = () => stream.emitError(new Error("the server went away")); // still a clean end
     stream.emitData({ payload: "draining", draining: {} });
 
-    for await (const _ of createClient(stream).consume("q", { keepLocksOnBreak: true })) {
+    for await (const _ of createClient(stream).consume("q")) {
       // nothing
     }
 
