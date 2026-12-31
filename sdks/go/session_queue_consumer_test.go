@@ -429,3 +429,57 @@ func TestConsumerStopDoesNotStartAPrefetchedMessage(t *testing.T) {
 		t.Fatalf("settled = %+v", got)
 	}
 }
+
+func TestConsumerCancelsTheHandlerWhenItsSessionIsLost(t *testing.T) {
+	running := make(chan struct{})
+	settled := make(chan *pb.ConsumeSessionRequest, 4)
+	var calls atomic.Int32
+	client := newGRPCClient(t, &fakeServer{consume: func(stream pb.DaprMQ_ConsumeSessionServer) error {
+		if _, err := stream.Recv(); err != nil {
+			return err
+		}
+		if calls.Add(1) > 1 {
+			return stream.Send(sessionError("NO_SESSIONS_AVAILABLE", "none"))
+		}
+		for _, f := range session("s1", "L1", "L2") {
+			if err := stream.Send(f); err != nil {
+				return err
+			}
+		}
+		<-running
+		if err := stream.Send(sessionLost("lease expired")); err != nil {
+			return err
+		}
+		for {
+			req, err := stream.Recv()
+			if err != nil {
+				return nil
+			}
+			settled <- req
+		}
+	}}, nil)
+	handled := make(chan [2]string, 2)
+	consumer, err := NewSessionQueueConsumer(client, "q", func(ctx context.Context, msg SessionMessage) error {
+		close(running)
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
+		handled <- [2]string{msg.LockID, msg.LockLostReason()}
+		return ctx.Err()
+	}, &SessionQueueConsumerOptions{MaxConcurrentSessions: 1, PrefetchCount: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer.Start(bg)
+
+	if got := recv(t, handled, "the handler to be cancelled"); got != [2]string{"L1", "SESSION_LOST"} {
+		t.Fatalf("handled = %v", got)
+	}
+	if err := consumer.Stop(bg); err != nil {
+		t.Fatal(err)
+	}
+	if len(handled) != 0 || len(settled) != 0 {
+		t.Fatal("a message of a lost session was handled or settled")
+	}
+}

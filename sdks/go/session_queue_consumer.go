@@ -5,12 +5,14 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // SessionHandler handles one session message. Returning nil acks it; returning an error applies
-// [SessionQueueConsumerOptions.OnHandlerError]. ctx is cancelled only when Stop gives up waiting
-// for in-flight handlers (DrainTimeout).
+// [SessionQueueConsumerOptions.OnHandlerError]. ctx is cancelled if the session is lost, which
+// [SessionMessage.LockLostReason] then explains, or when Stop gives up waiting for in-flight handlers
+// (DrainTimeout). Use context.WithoutCancel(ctx) for cleanup that must still run.
 type SessionHandler func(ctx context.Context, msg SessionMessage) error
 
 // SessionMessage is one message handed to a [SessionHandler]. It carries no lease id: the server
@@ -25,6 +27,18 @@ type SessionMessage struct {
 	Body
 	// ApplicationProperties are the producer's string key/value pairs, delivered with the item; nil when none.
 	ApplicationProperties map[string]string
+
+	lostReason func() string
+}
+
+// LockLostReason is SESSION_LOST once the session's lease has been lost, and "" while it is held. Once
+// it is set, the handler's context is cancelled too: the session may already be with another consumer,
+// and this message won't be settled.
+func (m SessionMessage) LockLostReason() string {
+	if m.lostReason == nil {
+		return ""
+	}
+	return m.lostReason()
 }
 
 // SessionHandlerFailureAction is what a [SessionQueueConsumer] does when its handler returns an error.
@@ -223,11 +237,19 @@ func (c *SessionQueueConsumer) consumeOneSession() (claimed bool) {
 		return false
 	}
 
-	// Receive blocks, so it runs on its own goroutine; the slot also watches for Stop.
-	deliveries := make(chan received)
+	// Receive blocks, so it runs on its own goroutine; the slot also watches for Stop. The channel holds
+	// a whole window, so the stream is read even while a handler runs, and a lost session cancels it.
+	sessionCtx, cancel := context.WithCancel(c.handlerCtx)
+	defer cancel()
+	var lost atomic.Bool
+	deliveries := make(chan received, max(c.options.PrefetchCount, 1)+1)
 	go func() {
 		for {
 			d, err := stream.Receive()
+			if isSessionLost(err) {
+				lost.Store(true)
+				cancel()
+			}
 			deliveries <- received{d, err}
 			if err != nil {
 				return
@@ -258,7 +280,10 @@ func (c *SessionQueueConsumer) consumeOneSession() (claimed bool) {
 				return claimed || claimedDespite(r.err)
 			}
 			claimed = true
-			if abandon := c.handle(r.delivery); abandon {
+			if lost.Load() {
+				return true // what was prefetched went with the session
+			}
+			if abandon := c.handle(sessionCtx, r.delivery, &lost); abandon {
 				return true
 			}
 		}
@@ -270,16 +295,29 @@ func claimedDespite(err error) bool {
 	if errors.Is(err, io.EOF) {
 		return true // ended cleanly after a claim (drained)
 	}
+	return isSessionLost(err)
+}
+
+func isSessionLost(err error) bool {
 	var mqErr *Error
 	return errors.As(err, &mqErr) && mqErr.Code == CodeSessionLost
 }
 
 // handle runs the handler and settles the message; it reports whether to abandon the session.
-func (c *SessionQueueConsumer) handle(d *SessionDelivery) (abandon bool) {
-	err := c.handler(c.handlerCtx, SessionMessage{
+func (c *SessionQueueConsumer) handle(ctx context.Context, d *SessionDelivery, lost *atomic.Bool) (abandon bool) {
+	err := c.handler(ctx, SessionMessage{
 		QueueID: c.queueID, SessionID: d.SessionID, LockID: d.LockID, Priority: d.Priority,
 		MessageExpiry: d.MessageExpiry, Body: d.Body, ApplicationProperties: d.ApplicationProperties,
+		lostReason: func() string {
+			if lost.Load() {
+				return "SESSION_LOST"
+			}
+			return ""
+		},
 	})
+	if lost.Load() {
+		return true // no longer this consumer's to settle
+	}
 	if err == nil {
 		_ = d.Ack()
 		return false

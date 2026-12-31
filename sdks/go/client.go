@@ -18,9 +18,11 @@ import (
 
 	"github.com/olitomlinson/dapr-mq/sdks/go/internal/pb"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 )
 
@@ -74,6 +76,13 @@ func NewClient(httpBaseURL, grpcAddress string, options *ClientOptions) (*Client
 	dialOptions := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxReceiveMessageBytes)),
+		// Notice a connection that died silently within about 20 seconds, and never wait long between
+		// attempts to reconnect (gRPC's default grows to 2 minutes): a consumer's locks are running out.
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 10 * time.Second, Timeout: 10 * time.Second}),
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff:           backoff.Config{BaseDelay: 200 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 5 * time.Second},
+			MinConnectTimeout: 5 * time.Second,
+		}),
 	}, options.GRPCDialOptions...)
 	conn, err := grpc.NewClient(grpcAddress, dialOptions...)
 	if err != nil {

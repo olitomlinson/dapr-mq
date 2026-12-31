@@ -38,6 +38,10 @@ const (
 var (
 	httpURL     string
 	grpcAddress string
+
+	// startGateway adds a gateway (and sidecar) in front of the stack's API server, which hosts the
+	// actors, and returns it with its gRPC address.
+	startGateway func(ctx context.Context) (gateway testcontainers.Container, address string, err error)
 )
 
 func TestMain(m *testing.M) {
@@ -156,23 +160,62 @@ func startStack(ctx context.Context, apiImage string) (stop func(), err error) {
 	if err != nil {
 		return stop, err
 	}
-	if _, err := start("dapr-sidecar", testcontainers.ContainerRequest{
-		Image: "ghcr.io/dapr/daprd:" + daprVersion,
-		Cmd: []string{
-			"./daprd", "--app-id", "daprmq-api", "--app-channel-address", "api-server", "--app-port", "5000",
-			"--dapr-http-port", "3500", "--dapr-grpc-port", "50001",
-			"--placement-host-address", "dapr-placement:50005", "--scheduler-host-address", "dapr-scheduler:50006",
-			"--resources-path", "/tmp/dapr-components", "--resources-path", "/tmp/dapr-blobstore",
-			"--config", "/tmp/dapr-components/config.yml",
-			// Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
-			"--max-body-size", "16Mi",
-			"--log-level", "info",
-		},
-		HostConfigModifier: func(hc *container.HostConfig) {
-			hc.Binds = append(hc.Binds, componentsDir+":/tmp/dapr-components:ro", blobStoreDir+":/tmp/dapr-blobstore:ro")
-		},
-	}); err != nil {
+	startSidecar := func(alias, appID, appAlias string) error {
+		_, err := start(alias, testcontainers.ContainerRequest{
+			Image: "ghcr.io/dapr/daprd:" + daprVersion,
+			Cmd: []string{
+				"./daprd", "--app-id", appID, "--app-channel-address", appAlias, "--app-port", "5000",
+				"--dapr-http-port", "3500", "--dapr-grpc-port", "50001",
+				"--placement-host-address", "dapr-placement:50005", "--scheduler-host-address", "dapr-scheduler:50006",
+				"--resources-path", "/tmp/dapr-components", "--resources-path", "/tmp/dapr-blobstore",
+				"--config", "/tmp/dapr-components/config.yml",
+				// Same as the Helm chart: Dapr's 4Mi default rejects a large segment save.
+				"--max-body-size", "16Mi",
+				"--log-level", "info",
+			},
+			HostConfigModifier: func(hc *container.HostConfig) {
+				hc.Binds = append(hc.Binds, componentsDir+":/tmp/dapr-components:ro", blobStoreDir+":/tmp/dapr-blobstore:ro")
+			},
+		})
+		return err
+	}
+	if err := startSidecar("dapr-sidecar", "daprmq-api", "api-server"); err != nil {
 		return stop, err
+	}
+
+	gateways := 0
+	startGateway = func(ctx context.Context) (testcontainers.Container, string, error) {
+		gateways++
+		alias := fmt.Sprintf("gateway-%d", gateways)
+		sidecar := alias + "-sidecar"
+		gateway, err := start(alias, testcontainers.ContainerRequest{
+			Image:        apiImage,
+			ExposedPorts: []string{"5000/tcp", "5001/tcp"},
+			Env: map[string]string{
+				"ASPNETCORE_URLS":           "http://+:5000",
+				"REGISTER_ACTORS":           "false",
+				"WORKER_APP_ID":             "daprmq-api",
+				"DAPR_HTTP_ENDPOINT":        "http://" + sidecar + ":3500",
+				"DAPR_GRPC_ENDPOINT":        "http://" + sidecar + ":50001",
+				"QUEUE_ACTOR_TYPE_NAME":     "QueueActor",
+				"HTTP_SINK_ACTOR_TYPE_NAME": "HttpSinkActor",
+			},
+		})
+		if err != nil {
+			return nil, "", err
+		}
+		if err := startSidecar(sidecar, "daprmq-gateway", alias); err != nil {
+			return nil, "", err
+		}
+		health, err := gateway.PortEndpoint(ctx, "5000/tcp", "http")
+		if err != nil {
+			return nil, "", err
+		}
+		if err := waitForHealthy(health + "/health/operations"); err != nil {
+			return nil, "", err
+		}
+		address, err := gateway.PortEndpoint(ctx, "5001/tcp", "")
+		return gateway, address, err
 	}
 
 	host, err := api.Host(ctx)
@@ -192,17 +235,21 @@ func startStack(ctx context.Context, apiImage string) (stop func(), err error) {
 
 	// The daprmq.DaprMQ.operations signal over HTTP: queue operations can be served. Doesn't
 	// write anything, unlike a probe enqueue.
+	return stop, waitForHealthy(httpURL + "/health/operations")
+}
+
+func waitForHealthy(url string) error {
 	deadline := time.Now().Add(startupTimeout)
 	for {
-		resp, err := http.Get(httpURL + "/health/operations")
+		resp, err := http.Get(url)
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				return stop, nil
+				return nil
 			}
 		}
 		if time.Now().After(deadline) {
-			return stop, fmt.Errorf("DaprMQ API + sidecar not ready after %s (last error: %v)", startupTimeout, err)
+			return fmt.Errorf("DaprMQ API + sidecar not ready after %s (last error: %v)", startupTimeout, err)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

@@ -13,7 +13,8 @@ import (
 // QueueStream is a managed consume loop for a plain queue, from [Client.Consume]: the server keeps
 // up to PrefetchCount locked items delivered, refills as they are settled, and renews the lock of
 // every delivered item until it is settled, so the client never extends locks. When the stream
-// ends, the server returns every unsettled item to its position straight away.
+// ends, the server returns every unsettled item to its position straight away, unless it broke and
+// [ConsumeOptions.KeepLocksOnBreak] is set.
 //
 // Call Receive from one goroutine. Always Close the stream when done.
 type QueueStream struct {
@@ -21,6 +22,7 @@ type QueueStream struct {
 	call           pb.DaprMQ_ConsumeClient
 	cancel         context.CancelFunc
 	onSettleFailed func(lockID string, err error)
+	onLockLost     func(lockID, reason string)
 	open           func(ctx context.Context, token string) (*PayloadStream, error) // Client.OpenObject
 
 	mu        sync.Mutex // guards sends and closed
@@ -28,7 +30,9 @@ type QueueStream struct {
 	closeOnce sync.Once
 	closeErr  error
 
-	finished error // the terminal result Receive keeps returning
+	reclaimed []*QueueDelivery // held from an earlier stream, for Receive to return first
+	draining  bool             // the server is shutting down
+	finished  error            // the terminal result Receive keeps returning
 }
 
 // QueueDelivery is one delivered, locked item from a [QueueStream].
@@ -65,8 +69,23 @@ func (c *Client) Consume(ctx context.Context, queueID string, options *ConsumeOp
 		PrefetchCount:           int32(max(options.PrefetchCount, 1)),
 		LockTtlSeconds:          int32(wholeSeconds(options.LockTTL, 30)),
 		AllowCompetingConsumers: options.AllowCompetingConsumers,
+		MaxRenewalSeconds:       int32(wholeSeconds(options.MaxAutoLockRenewalDuration, 0)),
+		KeepLocksOnBreak:        options.KeepLocksOnBreak,
 	}
-	s := &QueueStream{parent: ctx, call: call, cancel: cancel, onSettleFailed: options.OnSettleFailed, open: c.OpenObject}
+	if options.RenewOnlyStarted {
+		start.LockRenewal = pb.ConsumeLockRenewal_RENEW_STARTED
+	}
+	s := &QueueStream{parent: ctx, call: call, cancel: cancel, onSettleFailed: options.OnSettleFailed, onLockLost: options.OnLockLost, open: c.OpenObject}
+	for _, held := range options.HeldLocks {
+		lock := &pb.ConsumeHeldLock{LockId: held.Delivery.LockID}
+		if !held.StartedAt.IsZero() {
+			lock.StartedSecondsAgo = Ptr(int32(time.Since(held.StartedAt).Seconds()))
+		}
+		start.HeldLocks = append(start.HeldLocks, lock)
+		delivery := *held.Delivery
+		delivery.stream = s
+		s.reclaimed = append(s.reclaimed, &delivery)
+	}
 	if err := call.Send(&pb.ConsumeRequest{Payload: &pb.ConsumeRequest_Start{Start: start}}); err != nil && !errors.Is(err, io.EOF) {
 		// io.EOF means the stream already ended; Receive reports why.
 		cancel()
@@ -76,17 +95,24 @@ func (c *Client) Consume(ctx context.Context, queueID string, options *ConsumeOp
 }
 
 // Receive blocks for the next delivery. It returns io.EOF when the server ends the stream cleanly
-// (after Close), a *Error for a terminal error frame, or the context's error after cancellation.
+// (after Close, or when it is shutting down: see [ConsumeOptions.KeepLocksOnBreak]), a *Error for a terminal error frame, or the context's error after cancellation.
 // Once it returns an error, it keeps returning it.
 func (s *QueueStream) Receive() (*QueueDelivery, error) {
 	if s.finished != nil {
 		return nil, s.finished
+	}
+	if len(s.reclaimed) > 0 {
+		d := s.reclaimed[0]
+		s.reclaimed = s.reclaimed[1:]
+		return d, nil
 	}
 	for {
 		resp, err := s.call.Recv()
 		if err != nil {
 			if s.parent.Err() != nil {
 				err = s.parent.Err()
+			} else if s.draining {
+				err = io.EOF
 			}
 			s.cancel() // the stream is over; release it
 			return nil, s.finish(err)
@@ -107,6 +133,14 @@ func (s *QueueStream) Receive() (*QueueDelivery, error) {
 				f := p.SettleFailed
 				s.onSettleFailed(f.LockId, lockError(f.ErrorCode, f.Message, 0))
 			}
+		case *pb.ConsumeResponse_LockLost:
+			if s.onLockLost != nil {
+				s.onLockLost(p.LockLost.LockId, p.LockLost.Reason)
+			}
+		case *pb.ConsumeResponse_Draining:
+			// The server applies the settlements already sent, then ends the stream.
+			s.draining = true
+			_ = s.Close()
 		case *pb.ConsumeResponse_Error:
 			return nil, s.finish(&Error{Code: Code(p.Error.ErrorCode), Message: p.Error.Message})
 		}
@@ -132,6 +166,13 @@ func (s *QueueStream) Close() error {
 	return s.closeErr
 }
 
+// StopDelivering winds the stream down before it is closed: the server delivers nothing more, and at
+// once returns every unsettled item except stillToSettle (lock ids), without counting it as a
+// delivery. The stream stays open to settle those.
+func (s *QueueStream) StopDelivering(stillToSettle []string) error {
+	return s.send(&pb.ConsumeRequest{Payload: &pb.ConsumeRequest_Stopping{Stopping: &pb.ConsumeStopping{RunningLockIds: stillToSettle}}})
+}
+
 func (s *QueueStream) send(req *pb.ConsumeRequest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -143,6 +184,13 @@ func (s *QueueStream) send(req *pb.ConsumeRequest) error {
 		return ErrStreamClosed
 	}
 	return err
+}
+
+// Started reports that a handler has started the item, so the server renews its lock: needed only
+// with [ConsumeOptions.RenewOnlyStarted]. A lock that lapsed first comes back through
+// [ConsumeOptions.OnSettleFailed] as a lock expiry.
+func (d *QueueDelivery) Started() error {
+	return d.stream.send(&pb.ConsumeRequest{Payload: &pb.ConsumeRequest_Started{Started: &pb.ConsumeStarted{LockIds: []string{d.LockID}}}})
 }
 
 // Ack permanently removes the item. A rejection arrives later through
