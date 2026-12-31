@@ -1,4 +1,4 @@
-import type { DeliveredPayload } from "./payload.js";
+import { deliveredPayload, type DeliveredPayload } from "./payload.js";
 import type { ApplicationProperties, ConsumeOptions, HeldLock, MessageExpiry, QueueDelivery } from "./types.js";
 
 /** nack returns the message to its original position for redelivery (+1 delivery count). */
@@ -111,6 +111,12 @@ interface Consumed {
   settlement?: "ack" | "nack" | "deadLetter";
   sent: boolean;
   settledAt: number;
+}
+
+/** A settled message may be kept to settle again, which doesn't need the payload. */
+function withoutPayload({ lockId, priority, lockExpiresAt, deliveryCount, started, ack, nack, deadLetter }: QueueDelivery): QueueDelivery {
+  const noPayload = deliveredPayload({}, () => Promise.reject(new Error("The message is settled.")));
+  return { lockId, priority, lockExpiresAt, deliveryCount, started, ack, nack, deadLetter, applicationProperties: {}, ...noPayload };
 }
 
 /**
@@ -450,6 +456,7 @@ export class QueueConsumer {
       return;
     }
     this.held.delete(message.delivery.lockId);
+    message.delivery = withoutPayload(message.delivery);
     message.settlement = settlement;
     message.settledAt = performance.now();
     this.settled.push(message);

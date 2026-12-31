@@ -492,6 +492,7 @@ describe("QueueConsumer", () => {
     // L3 was delivered to a window of 2, so L1 had been settled by then.
     expect(heldIds(client.opened[1])).toEqual(["L2", "L3"]);
     expect(second.settled).toEqual([["ack", "L2"], ["ack", "L3"]]);
+    expect(client.opened[1].heldLocks!.map((l) => l.delivery.payload().length)).toEqual([0, 0]); // payloads aren't kept for it
   });
 
   it("gives up on its locks when it can't reconnect within the lock TTL", async () => {
