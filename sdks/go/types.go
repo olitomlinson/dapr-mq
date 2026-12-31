@@ -283,6 +283,36 @@ type ConsumeOptions struct {
 	// OnSettleFailed, if set, is called from Receive when the server rejects an Ack, Nack or
 	// DeadLetter (for example CodeLockNotFound once the lock was lost). The stream carries on.
 	OnSettleFailed func(lockID string, err error)
+	// RenewOnlyStarted renews only the locks of items reported started with [QueueDelivery.Started],
+	// as Azure Service Bus renews only messages a handler is processing. A delivered item never
+	// reported started runs out its lock and returns to the queue, counting as a delivery. By default
+	// the server renews every delivered item's lock until it is settled.
+	RenewOnlyStarted bool
+	// MaxAutoLockRenewalDuration, with RenewOnlyStarted, is how long after an item is reported started
+	// the server stops renewing its lock, so a stuck handler can't hold it forever. Sent in whole
+	// seconds, rounded up. Default no limit.
+	MaxAutoLockRenewalDuration time.Duration
+	// OnLockLost, if set, is called from Receive when an unsettled item's lock is lost. The reason is
+	// RENEWAL_LIMIT, NOT_STARTED, LOCK_NOT_FOUND or LOCK_EXPIRED. The item may be delivered again, and
+	// settling this delivery will fail. The stream carries on.
+	OnLockLost func(lockID, reason string)
+	// KeepLocksOnBreak has the server leave this stream's locks to run until they expire if the
+	// connection breaks, so the next stream can reclaim them with HeldLocks. By default it returns the
+	// items at once, as it always does when the stream is closed rather than broken. The stream also
+	// ends, with io.EOF, when the server is shutting down: reclaim the locks from another one then too.
+	KeepLocksOnBreak bool
+	// HeldLocks are unsettled deliveries from a stream that ended, to reclaim (at most 1000). Receive
+	// returns them again first, and they are settled through those new deliveries. One whose lock is
+	// already gone comes back through OnLockLost.
+	HeldLocks []HeldLock
+}
+
+// HeldLock is a delivery held from a stream that ended.
+type HeldLock struct {
+	Delivery *QueueDelivery
+	// StartedAt is when a handler started it (zero if none has), which MaxAutoLockRenewalDuration
+	// still counts from.
+	StartedAt time.Time
 }
 
 // WaitForReadyOptions configures [Client.WaitForReady]. A nil value uses the defaults.

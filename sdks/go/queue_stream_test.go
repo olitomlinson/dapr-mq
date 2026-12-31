@@ -189,3 +189,62 @@ func TestQueueStreamCloseHalfClosesAndEndsWithEOF(t *testing.T) {
 		t.Fatalf("settling after Close = %v, want ErrStreamClosed", err)
 	}
 }
+
+func TestConsumeReclaimsHeldLocksAndReceivesThemAgainFirst(t *testing.T) {
+	first := newQueueScript()
+	client := newGRPCClient(t, &fakeServer{consumeQueue: first.serve(queueDelivered("L1", `{"n":1}`, 2), queueDelivered("L2", `{"n":2}`, 1))}, nil)
+	old, err := client.Consume(bg, "q", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d1, _ := old.Receive()
+	d2, _ := old.Receive()
+	_ = old.Close()
+
+	second := newQueueScript()
+	client = newGRPCClient(t, &fakeServer{consumeQueue: second.serve(queueDelivered("L3", `{"n":3}`, 1))}, nil)
+	stream, err := client.Consume(bg, "q", &ConsumeOptions{PrefetchCount: 3, KeepLocksOnBreak: true,
+		HeldLocks: []HeldLock{{Delivery: d1, StartedAt: time.Now().Add(-7900 * time.Millisecond)}, {Delivery: d2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+
+	start := <-second.start
+	if !start.KeepLocksOnBreak || len(start.HeldLocks) != 2 || start.HeldLocks[0].LockId != "L1" || start.HeldLocks[0].GetStartedSecondsAgo() != 7 ||
+		start.HeldLocks[1].LockId != "L2" || start.HeldLocks[1].StartedSecondsAgo != nil {
+		t.Fatalf("start = %+v", start)
+	}
+	for _, want := range []string{"L1", "L2", "L3"} {
+		d, err := stream.Receive()
+		if err != nil || d.LockID != want {
+			t.Fatalf("received %+v %v, want %s", d, err, want)
+		}
+		if err := d.Ack(); err != nil {
+			t.Fatal(err)
+		}
+		if got := second.next(t).GetAck().GetLockId(); got != want {
+			t.Fatalf("acked %s", got)
+		}
+	}
+	if d1.DeliveryCount != 2 || d1.Text != `{"n":1}` {
+		t.Fatalf("d1 = %+v", d1)
+	}
+}
+
+func TestConsumeEndsWithEOFWhenTheServerIsDraining(t *testing.T) {
+	script := newQueueScript()
+	client := newGRPCClient(t, &fakeServer{consumeQueue: script.serve(queueDelivered("L1", `{}`, 1),
+		&pb.ConsumeResponse{Payload: &pb.ConsumeResponse_Draining{Draining: &pb.ConsumeDraining{}}})}, nil)
+	stream, err := client.Consume(bg, "q", &ConsumeOptions{KeepLocksOnBreak: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if d, err := stream.Receive(); err != nil || d.LockID != "L1" {
+		t.Fatalf("received %+v %v", d, err)
+	}
+	if _, err := stream.Receive(); !errors.Is(err, io.EOF) {
+		t.Fatalf("err = %v", err)
+	}
+}

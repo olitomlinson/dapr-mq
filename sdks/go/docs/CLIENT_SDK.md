@@ -35,7 +35,7 @@ defer client.Close()
 | `GRPCDialOptions` | plaintext | Applied after the default, so `grpc.WithTransportCredentials(...)` switches to TLS |
 | `Retry` | see below | `daprmq.RetryOptions` |
 
-`Client` is REST-backed for every operation except `ConsumeSession` and `WaitForReady`, which use gRPC. The gRPC connection accepts messages up to `daprmq.MaxReceiveMessageBytes` (16 MiB), so a `Consume` delivery at the server's inline cap fits; a `grpc.WithDefaultCallOptions` in `GRPCDialOptions` overrides it. It is safe for concurrent use; share one per process. `Close()` releases the gRPC connection (ending any open streams) and is safe to call more than once.
+`Client` is REST-backed for every operation except `ConsumeSession` and `WaitForReady`, which use gRPC. The gRPC connection accepts messages up to `daprmq.MaxReceiveMessageBytes` (16 MiB), so a `Consume` delivery at the server's inline cap fits; a `grpc.WithDefaultCallOptions` in `GRPCDialOptions` overrides it. It also sends keepalive pings, so a consumer notices a connection that died silently within about 20 seconds, and waits at most 5 seconds between attempts to reconnect; `grpc.WithKeepaliveParams` and `grpc.WithConnectParams` override those. It is safe for concurrent use; share one per process. `Close()` releases the gRPC connection (ending any open streams) and is safe to call more than once.
 
 ### Errors
 
@@ -196,11 +196,13 @@ for {
 }
 ```
 
-`Receive` is for one goroutine; settle from any. A rejected settle doesn't end the stream: it is reported to `OnSettleFailed` (for example `CodeLockNotFound` after a lost lock). `Close()` half-closes: the server applies the settles already sent, returns every unsettled item to its position straight away, then ends the stream. Settling after `Close` returns `ErrStreamClosed`. With `PrefetchCount` 1 and `AllowCompetingConsumers` false, items arrive strictly in queue order.
+`Receive` is for one goroutine; settle from any. A rejected settle doesn't end the stream: it is reported to `OnSettleFailed` (for example `CodeLockNotFound` after a lost lock). Nor does losing an unsettled item's lock: `OnLockLost` gets the lock id and the [reason](../../../docs/API_REFERENCE.md#consume-grpc-stream), and settling that delivery will fail. `Close()` half-closes: the server applies the settles already sent, returns every unsettled item to its position straight away, then ends the stream. Settling after `Close` returns `ErrStreamClosed`. With `PrefetchCount` 1 and `AllowCompetingConsumers` false, items arrive strictly in queue order.
+
+If the connection breaks, the server returns the unsettled items too, unless you set `KeepLocksOnBreak`. You can then pass the deliveries you still hold as `HeldLocks` on the next call: `Receive` returns them again first, and you settle those new copies. `StopDelivering(stillToSettle)` winds a stream down before you close it: the server returns everything else at once. `QueueConsumer` does all this for you.
 
 ## Queues: managed consume loop (`QueueConsumer`)
 
-`QueueConsumer` is the recommended way to run a long-lived consumer of a plain queue. It runs your handler over a `Consume` stream and reopens the stream with backoff if it breaks. For a job that takes a batch and exits (a KEDA ScaledJob, a cron job), use `DequeueLocked` instead: a stream's prefetch would lock messages the job never handles.
+`QueueConsumer` is the recommended way to run a long-lived consumer of a plain queue. It runs your handler over a `Consume` stream, and keeps its messages if the connection breaks (see **Dropped connections**). For a job that takes a batch and exits (a KEDA ScaledJob, a cron job), use `DequeueLocked` instead: a stream's prefetch would lock messages the job never handles.
 
 ```go
 handler := func(ctx context.Context, msg daprmq.QueueMessage) error {
@@ -218,17 +220,31 @@ err := consumer.Stop(context.Background())
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `MaxActiveMessages` | 100 | The stream's `PrefetchCount`: messages locked to this consumer, handled or waiting |
+| `MaxActiveMessages` | `MaxConcurrentHandlers`, or 100 when handlers are unlimited | The stream's `PrefetchCount`: messages locked to this consumer, handled or waiting. One still waiting for a handler after `LockTTL` goes back to the queue, counting as a delivery |
 | `MaxConcurrentHandlers` | 0 (unlimited) | Bounded by `MaxActiveMessages` |
-| `LockTTL` | 30 s | The server renews each lock until its message is settled |
+| `LockTTL` | 30 s | Renewed by the server while the message's handler runs. Also how long the consumer has to reconnect after a break |
+| `MaxAutoLockRenewalDuration` | 5 min | How long after its handler starts a message's lock is renewed. A handler still running when the lock then expires is cancelled (see **Lost locks**). Negative is no limit |
 | `AllowCompetingConsumers` | `true` | Replicas share the queue; `Ptr(false)` makes this the only lock holder |
 | `StrictOrder` | `false` | Queue order even after a nack: a window of 1, one handler, no competing consumers |
 | `OnHandlerError` | `NackQueueMessage` | Or `DeadLetterQueueMessage` |
 | `MaxRetriableErrorsPerSec` | 10 | Paces nacks after handler errors; negative for unpaced |
-| `MinBackoff` / `MaxBackoff` | 1 s / 60 s | Before reopening a broken stream; doubles per break, resets after a delivery |
+| `MinBackoff` / `MaxBackoff` | 1 s / 60 s | Between failed attempts to connect, doubling each time; at most 5 s while the consumer holds messages. A working stream that breaks is reopened within half a second |
 | `DrainTimeout` | 30 s | How long `Stop` waits for running handlers |
 
-`Stop(ctx)` stops handing out messages, lets running handlers finish and settle, then closes the stream, so the server returns every message this consumer held but hadn't started straight away. If handlers are still running after `DrainTimeout`, their context is cancelled and `Stop` returns `context.DeadlineExceeded`. Cancelling the context passed to `Start` stops the consumer the same way, and `Done()` is closed once it has fully stopped.
+`Stop(ctx)` stops handing out messages, and the server returns every message no handler has started straight away, without counting it as a delivery. Running handlers finish and settle, then the stream closes. If handlers are still running after `DrainTimeout`, their context is cancelled and `Stop` returns `context.DeadlineExceeded`. Cancelling the context passed to `Start` stops the consumer the same way, and `Done()` is closed once it has fully stopped. Call `Stop` when your application gets `SIGTERM`. `DrainTimeout` has to be shorter than the time the application has to exit: in Kubernetes both default to 30 seconds, so raise `terminationGracePeriodSeconds`.
+
+**Lost locks.** If a message's lock is lost while its handler runs, the handler's `ctx` is cancelled, because another consumer may already have the message. `msg.LockLostReason()` says why, and is empty when `ctx` was cancelled by shutdown instead. The consumer doesn't settle that delivery, whatever the handler returns, and `OnHandlerError` doesn't apply.
+
+- Use `context.WithoutCancel(ctx)` for cleanup that must still run.
+- Cancellation can arrive after the message has been redelivered, so handlers still need to be idempotent.
+- A handler that ignores `ctx` keeps its handler slot until it returns.
+
+**Dropped connections.** Handlers carry on when the connection breaks. The consumer reconnects, reclaims the locks of everything it holds, and settles on the new stream. That isn't counted as a delivery.
+
+- When a gateway shuts down in a rollout, it says so first, and the consumer moves to another one the same way.
+- An ack made while disconnected is sent once the consumer reconnects. One sent just before the break is sent again, in case it was lost.
+- If the consumer can't reconnect within `LockTTL`, the locks have expired. Handlers are then cancelled, and `msg.LockLostReason()` is `STREAM_LOST`.
+- If the consumer process crashes, its messages wait for their locks to expire, up to `LockTTL`, before anyone else gets them. So does a message that was on its way to the consumer when the connection broke. With `StrictOrder`, nothing else is delivered meanwhile.
 
 ## Topics
 
@@ -324,7 +340,7 @@ err = consumer.Stop(context.Background())
 | `OnHandlerError` | `DeadLetterMessage` | Or `NackMessage`, `AbandonSession`, `DeadLetterAndAbandonSession` (the other SDKs' `Both`) |
 | `DrainTimeout` | 30 s | How long `Stop` waits for in-flight handlers |
 
-`Stop(ctx)` stops claiming sessions, lets in-flight handlers finish and settle, then closes the streams, which releases their sessions; prefetched messages not yet handled return with their session. If handlers are still running after `DrainTimeout`, their context is cancelled and `Stop` returns `context.DeadlineExceeded`. Cancelling the context passed to `Start` stops the consumer the same way, and `Done()` is closed once it has fully stopped. The handler's context keeps `Start`'s context values but is cancelled only by that drain timeout.
+`Stop(ctx)` stops claiming sessions, lets in-flight handlers finish and settle, then closes the streams, which releases their sessions; prefetched messages not yet handled return with their session. If handlers are still running after `DrainTimeout`, their context is cancelled and `Stop` returns `context.DeadlineExceeded`. Cancelling the context passed to `Start` stops the consumer the same way, and `Done()` is closed once it has fully stopped. The handler's context keeps `Start`'s context values but is cancelled only by that drain timeout, or when the session is lost: `msg.LockLostReason()` is then `SESSION_LOST`, its message isn't settled, `OnHandlerError` doesn't apply, and prefetched messages are dropped.
 
 ### Why one shared client
 
