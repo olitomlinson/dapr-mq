@@ -772,6 +772,21 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
             })
         };
 
+        async Task SendStoppingAsync(ConsumeStop stop)
+        {
+            try
+            {
+                await WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeRequest
+                {
+                    Stopping = new global::DaprMQ.ApiServer.Grpc.ConsumeStopping { RunningLockIds = { stop.RunningLockIds() } }
+                });
+            }
+            catch
+            {
+                // The stream closed or broke first.
+            }
+        }
+
         using var stopping = ct.Register(() => _ = HalfCloseAsync());
         try
         {
@@ -791,6 +806,9 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                     HeldLocks = { options.HeldLocks.Select(ToWire) }
                 }
             });
+
+            // After Start, which must be the first frame: this runs at once if the caller is already stopping.
+            using var windingDown = options.Stopping is { } stop ? stop.Token.Register(() => _ = SendStoppingAsync(stop)) : default;
 
             foreach (var held in options.HeldLocks)
             {
@@ -844,6 +862,9 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                     case global::DaprMQ.ApiServer.Grpc.ConsumeResponse.PayloadOneofCase.LockLost:
                         options.OnLockLost?.Invoke(response.LockLost.LockId, response.LockLost.Reason);
                         break;
+
+                    case global::DaprMQ.ApiServer.Grpc.ConsumeResponse.PayloadOneofCase.Draining:
+                        yield break; // closes the stream, once the server has applied the settles sent on it
 
                     case global::DaprMQ.ApiServer.Grpc.ConsumeResponse.PayloadOneofCase.Error:
                         throw MapLockError(response.Error.ErrorCode, response.Error.Message);

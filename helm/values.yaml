@@ -120,6 +120,11 @@ gateway:
     pingDelaySeconds: 10
     pingTimeoutSeconds: 10
 
+  # How long a terminating gateway waits for calls still running, while its Consume streams move to other
+  # gateways. The sidecar is kept up 5 seconds longer, as settling goes through it, and the pod's termination
+  # grace period is 15 seconds longer.
+  shutdownTimeoutSeconds: 30
+
   # Resource limits and requests
   resources:
     requests:

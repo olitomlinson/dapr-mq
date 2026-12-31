@@ -10,7 +10,7 @@ namespace DaprMQ.IntegrationTests.Infrastructure;
 public sealed class TcpProxy : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-    private readonly Uri _target;
+    private volatile Uri _target;
     private readonly CancellationTokenSource _cts = new();
     private readonly List<TcpClient> _open = [];
     private readonly Task _accepting;
@@ -28,6 +28,12 @@ public sealed class TcpProxy : IAsyncDisposable
 
     /// <summary>How many connections have been accepted so far.</summary>
     public int Accepted => Volatile.Read(ref _accepted);
+
+    /// <summary>
+    /// Sends new connections to another server and leaves open ones alone, as a Kubernetes Service does once a
+    /// pod is terminating.
+    /// </summary>
+    public void RouteNewConnectionsTo(string targetUrl) => _target = new Uri(targetUrl);
 
     /// <summary>Drops every connection open now; new ones are still accepted.</summary>
     public void BreakConnections()
@@ -61,7 +67,8 @@ public sealed class TcpProxy : IAsyncDisposable
             {
                 var inbound = await _listener.AcceptTcpClientAsync(_cts.Token);
                 var outbound = new TcpClient();
-                await outbound.ConnectAsync(_target.Host, _target.Port, _cts.Token);
+                var target = _target;
+                await outbound.ConnectAsync(target.Host, target.Port, _cts.Token);
                 lock (_open)
                 {
                     _open.Add(inbound);

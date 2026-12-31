@@ -2909,7 +2909,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 };
             }
 
-            int deliveryCount = lockData.DeliveryCount + 1;
+            int deliveryCount = lockData.DeliveryCount + (request.Undelivered ? 0 : 1);
 
             if (ExceedsMaxDeliveryCount(deliveryCount))
             {

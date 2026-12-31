@@ -693,6 +693,9 @@ public record NackRequest
     /// </summary>
     public string LockId { get; init; } = string.Empty;
 
+    /// <summary>The item never reached a handler, so its return doesn't count as a delivery.</summary>
+    public bool Undelivered { get; init; }
+
     /// <summary>
     /// Required when calling a session-scoped queue actor with an active lease synced onto it
     /// (null otherwise, e.g. an ordinary queue). Must match the current lease holder's LeaseId.

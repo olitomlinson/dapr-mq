@@ -38,6 +38,7 @@ public class DaprTestEnvironment : IAsyncLifetime
 
     public const string WorkerAppId = "daprmq-api";
     private const string GatewayAppId = "daprmq-gateway";
+    private List<IContainer> _apiReplicas = [];
 
     // Exposed endpoints and connection strings
     /// <summary>The operator's HTTP/1.1 port (health and the admin console), once StartOperatorAsync has run.</summary>
@@ -236,6 +237,7 @@ public class DaprTestEnvironment : IAsyncLifetime
             .Concat(Enumerable.Range(0, topology.Workers).Select(worker =>
                 StartReplicaAsync(ReplicaRole.Worker, worker, topology, apiServerImage, extraApiServerEnvironment, componentsPath, enableContainerLogs))));
 
+        _apiReplicas = replicas.Take(topology.ApiReplicas).Select(r => r.App).ToList();
         var (api, sidecar) = replicas[0];
         ApiServerUrl = $"http://localhost:{api.GetMappedPublicPort(5000)}";
         ApiServerGrpcUrl = $"http://localhost:{api.GetMappedPublicPort(5001)}";
@@ -593,6 +595,22 @@ public class DaprTestEnvironment : IAsyncLifetime
 
         OperatorHttpUrl = $"http://localhost:{_operatorContainer.GetMappedPublicPort(5000)}";
         return $"http://localhost:{_operatorContainer.GetMappedPublicPort(5001)}";
+    }
+
+    /// <summary>One API replica's own gRPC address, not the load balancer's. A restart re-maps it.</summary>
+    public string ApiReplicaGrpcUrl(int replica) => $"http://localhost:{_apiReplicas[replica].GetMappedPublicPort(5001)}";
+
+    /// <summary>
+    /// Stops one API replica as Kubernetes does: SIGTERM, then SIGKILL if it's still running after the grace
+    /// period. Its sidecar outlives it, as dapr.io/block-shutdown-duration has it do.
+    /// </summary>
+    public Task StopApiReplicaAsync(int replica, int gracePeriodSeconds = 45) =>
+        DockerAsync($"stop -t {gracePeriodSeconds} {_apiReplicas[replica].Id}");
+
+    public async Task StartApiReplicaAsync(int replica)
+    {
+        await _apiReplicas[replica].StartAsync();
+        await WaitForReadyAsync(TimeSpan.FromMinutes(1));
     }
 
     /// <summary>Stops every actor host (app and sidecar), leaving placement and any gateway up.</summary>

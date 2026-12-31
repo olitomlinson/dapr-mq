@@ -24,8 +24,11 @@ internal sealed class FakeClientStreamWriter<T> : IClientStreamWriter<T>
         return Task.CompletedTask;
     }
 
+    public bool Completed { get; private set; }
+
     public Task CompleteAsync()
     {
+        Completed = true;
         _written.Writer.TryComplete();
         return Task.CompletedTask;
     }

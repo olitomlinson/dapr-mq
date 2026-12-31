@@ -1093,6 +1093,22 @@ public class QueueActorLockExpiryTests
     }
 
     [Fact]
+    public async Task Nack_Undelivered_ReturnsTheItemWithoutCountingADelivery_EvenAtTheMax()
+    {
+        var (actor, _) = await CreateActorAsync(lockConfig: new LockConfig { MaxDeliveryCount = 1, SweepBatchSize = 200 });
+        await EnqueueAsync(actor, "{\"id\":\"A\"}");
+        var first = (await actor.DequeueLocked(new DequeueLockedRequest())).Items[0];
+        await actor.Nack(new NackRequest { LockId = first.LockId });
+        var second = (await actor.DequeueLocked(new DequeueLockedRequest())).Items[0];
+
+        var returned = await actor.Nack(new NackRequest { LockId = second.LockId, Undelivered = true });
+
+        Assert.True(returned.Success);
+        Assert.False(returned.DeadLettered);
+        Assert.Equal(1, Assert.Single((await actor.DequeueLocked(new DequeueLockedRequest())).Items).DeliveryCount);
+    }
+
+    [Fact]
     public async Task Nack_RestoresTheItemToItsOriginalPosition()
     {
         var (actor, state) = await CreateActorAsync();

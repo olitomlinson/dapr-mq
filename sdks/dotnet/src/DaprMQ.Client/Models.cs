@@ -256,7 +256,8 @@ public record ConsumeOptions
     /// <summary>
     /// If the connection breaks, the server leaves this stream's locks to run until they expire, so the
     /// next stream can reclaim them with <see cref="HeldLocks"/>. By default it returns the items at
-    /// once, as it always does when the stream is closed rather than broken.
+    /// once, as it always does when the stream is closed rather than broken. The stream also ends, without
+    /// an exception, when the server is shutting down: reclaim the locks from another one then too.
     /// </summary>
     public bool KeepLocksOnBreak { get; init; }
 
@@ -266,7 +267,18 @@ public record ConsumeOptions
     /// through <see cref="OnLockLost"/>.
     /// </summary>
     public IReadOnlyList<HeldLock> HeldLocks { get; init; } = [];
+
+    /// <summary>Winds the stream down before it's closed, so that nothing waits on the last handler. See <see cref="ConsumeStop"/>.</summary>
+    public ConsumeStop? Stopping { get; init; }
 }
+
+/// <summary>
+/// Once <paramref name="Token"/> is cancelled, the server delivers nothing more and at once returns every
+/// unsettled item except <paramref name="RunningLockIds"/>, without counting it as a delivery. The stream stays
+/// open to settle the rest, until the token passed to <see cref="IDaprMQClient.ConsumeAsync"/> closes it.
+/// </summary>
+/// <param name="RunningLockIds">The lock ids still to be settled, read when the server is told.</param>
+public sealed record ConsumeStop(CancellationToken Token, Func<IReadOnlyCollection<string>> RunningLockIds);
 
 /// <summary>
 /// A delivery held from a stream that broke, and how long ago its handler started (null if it hasn't),

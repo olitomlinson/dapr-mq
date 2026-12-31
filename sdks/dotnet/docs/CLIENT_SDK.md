@@ -217,7 +217,7 @@ await consumer.StartAsync();
 await consumer.StopAsync();
 ```
 
-Stopping - `StopAsync()` - stops handing out messages, lets running handlers finish and settle for up to `DrainTimeout`, then closes the stream, so the server returns every message the consumer held but hadn't started straight away. For a job that takes a batch and exits (a KEDA ScaledJob, a cron job), use `DequeueLockedAsync` instead: a stream's prefetch would lock messages the job never handles.
+Stopping - `StopAsync()` - stops handing out messages, and the server returns every message no handler has started straight away, without counting it as a delivery. Running handlers get up to `DrainTimeout` to finish and settle; then their tokens are cancelled and the stream closes. Call it when your application gets `SIGTERM` (from an `IHostedService`'s `StopAsync`, for example). `DrainTimeout` has to be shorter than the time the application has to exit, or it's killed first: in Kubernetes both default to 30 seconds, so raise `terminationGracePeriodSeconds`, and .NET's `HostOptions.ShutdownTimeout` too. For a job that takes a batch and exits (a KEDA ScaledJob, a cron job), use `DequeueLockedAsync` instead: a stream's prefetch would lock messages the job never handles.
 
 | Option | Default | Notes |
 | --- | --- | --- |
@@ -244,6 +244,7 @@ The defaults follow Azure Service Bus's processor: one handler (`MaxConcurrentCa
 **Dropped connections.** Handlers carry on when the connection breaks, including when a gateway restarts. The consumer reconnects, reclaims the locks of everything it holds, and settles on the new stream. That isn't counted as a delivery.
 
 - An ack made while disconnected is sent once the consumer reconnects. One sent just before the break is sent again, in case it was lost.
+- When a gateway shuts down in a rollout, it says so first, and the consumer moves to another one the same way.
 - If the consumer can't reconnect within `LockTtl`, the locks have expired. Handlers are then cancelled, with `ctx.LockLostReason` set to `STREAM_LOST`.
 - If the consumer process crashes, its messages wait for their locks to expire, up to `LockTtl`, before anyone else gets them. So does a message that was on its way to the consumer when the connection broke. With `StrictOrder`, nothing else is delivered meanwhile. A lower `LockTtl` shortens the wait, but leaves less time to reconnect.
 - `StopAsync` while disconnected still reconnects to settle what handlers finish, for up to `DrainTimeout`.

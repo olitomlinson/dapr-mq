@@ -57,6 +57,9 @@ public class QueueConsumerTests
         /// <summary>The stream breaks, as when the gateway goes away.</summary>
         public void Break() => _deliveries.Writer.TryComplete(new IOException("stream broke"));
 
+        /// <summary>The stream ends without an error, as when the server is shutting down.</summary>
+        public void End() => _deliveries.Writer.TryComplete();
+
         private Task Settle(string action, string lockId)
         {
             if (_closed)
@@ -354,7 +357,7 @@ public class QueueConsumerTests
     public async Task Stop_LetsTheRunningHandlerFinishAndAck_BeforeClosingTheStream_AndStartsNoMore()
     {
         var stream = new FakeStream();
-        var (client, _) = ClientOver(stream);
+        var (client, opened) = ClientOver(stream);
         var started = new ConcurrentQueue<string>();
         var release = new TaskCompletionSource();
         var consumer = Consumer(client.Object, new QueueConsumerOptions { MaxConcurrentHandlers = 1 }, async (ctx, _) =>
@@ -371,10 +374,13 @@ public class QueueConsumerTests
         var stopping = consumer.StopAsync();
         await Task.Delay(50);
         Assert.False(stream.Closed.Task.IsCompleted, "the stream must stay open while a handler runs");
+        var runningAtStop = opened[0].Stopping!.RunningLockIds(); // what the server is told not to return
         release.SetResult();
         await stopping.WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.Equal(["L1"], started);
+        Assert.True(opened[0].Stopping!.Token.IsCancellationRequested);
+        Assert.Equal(["L1"], runningAtStop);
         Assert.Equal(("ack", "L1"), Assert.Single(stream.Settled));
         Assert.True(stream.Closed.Task.IsCompleted);
     }
@@ -678,7 +684,7 @@ public class QueueConsumerTests
     public async Task Stop_WhileDisconnected_StillReconnectsToAckTheRunningHandler()
     {
         var (first, second) = (new FakeStream(), new FakeStream());
-        var (client, _) = ClientOver(first, second);
+        var (client, opened) = ClientOver(first, second);
         var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -697,6 +703,8 @@ public class QueueConsumerTests
         var stopping = consumer.StopAsync();
         finish.SetResult();
         await Task.Delay(50);
+        // Its ack hasn't been sent, so the next server mustn't return the message first.
+        Assert.Equal(["L1"], opened[0].Stopping!.RunningLockIds());
         reconnect.SetResult();
         await stopping.WaitAsync(TimeSpan.FromSeconds(2));
 
@@ -725,6 +733,25 @@ public class QueueConsumerTests
         finish.SetResult();
 
         await consumer.StopAsync().WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task ServerEndsTheStream_ReopensAtOnce_EvenIfItNeverDelivered()
+    {
+        var (draining, next) = (new FakeStream(), new FakeStream());
+        draining.End();
+        var (client, opened) = ClientOver(draining, next);
+        var delays = new ConcurrentQueue<TimeSpan>();
+        var consumer = new QueueConsumer(client.Object, "q", new QueueConsumerOptions(), (_, _) => Task.CompletedTask)
+        {
+            DelayAsync = (delay, _) => { delays.Enqueue(delay); return Task.CompletedTask; }
+        };
+
+        await consumer.StartAsync();
+        await WaitUntilAsync(() => opened.Count == 2);
+        await consumer.StopAsync();
+
+        Assert.InRange(Assert.Single(delays).TotalSeconds, 0, 0.5);
     }
 
     private static void InterlockedMax(ref int target, int value)

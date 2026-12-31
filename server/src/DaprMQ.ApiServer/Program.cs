@@ -48,6 +48,12 @@ var propertiesConfig = new ApplicationPropertiesConfig
 var keepAlivePingDelay = TimeSpan.FromSeconds(builder.Configuration.GetValue("DAPRMQ_KEEPALIVE_PING_DELAY_SECONDS", 10));
 var keepAlivePingTimeout = TimeSpan.FromSeconds(builder.Configuration.GetValue("DAPRMQ_KEEPALIVE_PING_TIMEOUT_SECONDS", 10));
 
+// On SIGTERM the server refuses new connections and tells Consume streams to move to another instance, then
+// waits this long for calls still running before it cuts them off. The sidecar has to outlive it, as
+// settling goes through it, and so does the pod: Helm sets all three.
+builder.Services.Configure<HostOptions>(o =>
+    o.ShutdownTimeout = TimeSpan.FromSeconds(builder.Configuration.GetValue("DAPRMQ_SHUTDOWN_TIMEOUT_SECONDS", 30)));
+
 builder.WebHost.UseKestrel(options =>
 {
     options.Limits.Http2.KeepAlivePingDelay = keepAlivePingDelay;
