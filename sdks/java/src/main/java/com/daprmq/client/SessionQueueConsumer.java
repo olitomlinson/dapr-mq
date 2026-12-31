@@ -69,7 +69,7 @@ public final class SessionQueueConsumer implements AutoCloseable {
 
     /**
      * Stops claiming new sessions and closes idle streams at once. Lets in-flight handlers finish
-     * and settle for up to drainTimeoutMillis, then interrupts them and cancels their streams.
+     * and settle for up to drainTimeoutMillis, then cancels and interrupts them, and cancels their streams.
      * Returns once every stream has closed - closing the stream is itself what releases the
      * session. Prefetched, unhandled messages return with their session.
      */
@@ -83,6 +83,9 @@ public final class SessionQueueConsumer implements AutoCloseable {
             executor.shutdown();
             try {
                 if (!executor.awaitTermination(options.getDrainTimeoutMillis(), TimeUnit.MILLISECONDS)) {
+                    for (Slot slot : slots) {
+                        slot.cancelHandler();
+                    }
                     executor.shutdownNow(); // interrupts running handlers
                     for (Slot slot : slots) {
                         slot.cancel();
@@ -117,11 +120,12 @@ public final class SessionQueueConsumer implements AutoCloseable {
                 while (deliveries.hasNext()) {
                     SessionDelivery delivery = deliveries.next();
                     sessionWasClaimed = true;
-                    if (!slot.beginHandling()) {
-                        break; // stopping: don't start another message, even a prefetched one
+                    HandlerCancellation cancellation = slot.beginHandling();
+                    if (cancellation == null) {
+                        break; // stopping, or gone with the session: don't start another message, even a prefetched one
                     }
                     try {
-                        handleDelivery(delivery);
+                        handleDelivery(delivery, cancellation);
                     } finally {
                         slot.endHandling();
                     }
@@ -180,13 +184,18 @@ public final class SessionQueueConsumer implements AutoCloseable {
         }
     }
 
-    private void handleDelivery(SessionDelivery delivery) {
+    private void handleDelivery(SessionDelivery delivery, HandlerCancellation cancellation) {
         SessionMessageContext context = new SessionMessageContext(queueId, delivery.sessionId(), delivery.lockId(), delivery.text(), delivery.bytes(), delivery.priority(), delivery.expiry(),
-                delivery.objectClaimToken(), delivery.payloadSize(), delivery.payloadIsText(), delivery.contentType(), delivery.openPayload(), delivery.applicationProperties());
+                delivery.objectClaimToken(), delivery.payloadSize(), delivery.payloadIsText(), delivery.contentType(), delivery.openPayload(), delivery.applicationProperties(), cancellation);
         try {
             handler.handle(context);
-            delivery.ack().run();
+            if (cancellation.lockLostReason() == null) { // else no longer this consumer's to settle
+                delivery.ack().run();
+            }
         } catch (Exception e) {
+            if (cancellation.lockLostReason() != null) {
+                return;
+            }
             if (stopping.get()) {
                 throw asRuntimeException(e);
             }
@@ -222,26 +231,47 @@ public final class SessionQueueConsumer implements AutoCloseable {
     /** One slot's current stream, and whether its handler is running (so stop() must not close it yet). */
     private final class Slot {
         private SessionStream stream;
-        private boolean handling;
+        private HandlerCancellation handling; // null while idle
+        private boolean lost;
 
         synchronized void attach(SessionStream stream) {
             this.stream = stream;
-            if (stream != null && stopping.get()) {
-                stream.close();
+            lost = false;
+            if (stream != null) {
+                stream.onSessionLost(() -> lose(stream));
+                if (stopping.get()) {
+                    stream.close();
+                }
             }
         }
 
-        synchronized boolean beginHandling() {
-            handling = !stopping.get();
+        /** The new handler's token; null if it mustn't start. */
+        synchronized HandlerCancellation beginHandling() {
+            handling = stopping.get() || lost ? null : new HandlerCancellation();
             return handling;
         }
 
+        private synchronized void lose(SessionStream from) {
+            if (from == stream) {
+                lost = true;
+                if (handling != null) {
+                    handling.cancel("SESSION_LOST");
+                }
+            }
+        }
+
+        synchronized void cancelHandler() {
+            if (handling != null) {
+                handling.cancel(null);
+            }
+        }
+
         synchronized void endHandling() {
-            handling = false;
+            handling = null;
         }
 
         synchronized void closeIfIdle() {
-            if (stream != null && !handling) {
+            if (stream != null && handling == null) {
                 stream.close();
             }
         }

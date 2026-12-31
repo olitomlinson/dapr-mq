@@ -3,9 +3,10 @@ package com.daprmq.client;
 import java.time.Duration;
 
 public final class QueueConsumerOptions {
-    private int maxActiveMessages = 100;
+    private int maxActiveMessages = 0;
     private int maxConcurrentHandlers = 0;
     private Duration lockTtl = Duration.ofSeconds(30);
+    private Duration maxAutoLockRenewal = Duration.ofMinutes(5);
     private boolean allowCompetingConsumers = true;
     private boolean strictOrder = false;
     private QueueHandlerFailureAction onHandlerError = QueueHandlerFailureAction.NACK;
@@ -16,8 +17,9 @@ public final class QueueConsumerOptions {
 
     /**
      * Delivered but unsettled messages the server keeps in flight to this consumer: the stream's
-     * prefetchCount (1-1000). Messages over maxConcurrentHandlers wait locked, and the server keeps
-     * their locks alive.
+     * prefetchCount (1-1000). Messages over maxConcurrentHandlers wait locked, and one still waiting
+     * after lockTtl returns to the queue, counting as a delivery. 0, the default, means
+     * maxConcurrentHandlers, so nothing waits, or 100 when handlers are unlimited.
      */
     public QueueConsumerOptions maxActiveMessages(int value) {
         this.maxActiveMessages = value;
@@ -30,9 +32,21 @@ public final class QueueConsumerOptions {
         return this;
     }
 
-    /** Passed to the stream; the server renews each lock until its message is settled. */
+    /**
+     * Passed to the stream; the server renews each lock while its handler runs. Also how long the consumer has to
+     * reconnect after a break before its locks expire.
+     */
     public QueueConsumerOptions lockTtl(Duration value) {
         this.lockTtl = value;
+        return this;
+    }
+
+    /**
+     * How long the server keeps renewing a message's lock after its handler starts (default 5 minutes). A handler
+     * still running past it loses the lock, and its {@link HandlerCancellation} is cancelled. Zero is no limit.
+     */
+    public QueueConsumerOptions maxAutoLockRenewal(Duration value) {
+        this.maxAutoLockRenewal = value;
         return this;
     }
 
@@ -62,7 +76,10 @@ public final class QueueConsumerOptions {
         return this;
     }
 
-    /** Reconnect backoff after the stream breaks, doubling to the max; resets after a delivery. */
+    /**
+     * Wait between failed attempts to connect, doubling to the max (at most 5 s while the consumer holds
+     * messages). A stream that was working and breaks is reopened at once.
+     */
     public QueueConsumerOptions minBackoffSeconds(int value) {
         this.minBackoffSeconds = value;
         return this;
@@ -73,7 +90,7 @@ public final class QueueConsumerOptions {
         return this;
     }
 
-    /** How long stop() waits for running handlers before interrupting them. */
+    /** How long stop() waits for running handlers before cancelling and interrupting them. */
     public QueueConsumerOptions drainTimeoutMillis(long value) {
         this.drainTimeoutMillis = value;
         return this;
@@ -89,6 +106,10 @@ public final class QueueConsumerOptions {
 
     public Duration getLockTtl() {
         return lockTtl;
+    }
+
+    public Duration getMaxAutoLockRenewal() {
+        return maxAutoLockRenewal;
     }
 
     public boolean getAllowCompetingConsumers() {

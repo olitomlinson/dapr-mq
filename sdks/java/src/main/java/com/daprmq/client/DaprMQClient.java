@@ -34,7 +34,8 @@ import com.daprmq.client.types.StreamedItem;
 import com.daprmq.grpc.DaprMQGrpc;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.grpc.ManagedChannel;
-import io.grpc.ManagedChannelBuilder;
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.grpc.netty.shaded.io.netty.channel.ChannelOption;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.health.v1.HealthCheckRequest;
@@ -91,6 +92,7 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
     private final HealthGrpc.HealthBlockingStub healthStub;
     private final RetryOptions retry;
     private final ManagedChannel ownedChannel;
+    private final Runnable retryConnection;
 
     /**
      * DI-friendly constructor - the caller already owns {@code grpcChannel}'s lifecycle; it is not
@@ -102,27 +104,28 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
 
     /** As {@link #DaprMQClient(String, ManagedChannel)}, with retry behaviour. */
     public DaprMQClient(String httpBaseUrl, ManagedChannel grpcChannel, RetryOptions retry) {
-        this(httpBaseUrl, HttpClient.newHttpClient(), DaprMQGrpc.newStub(grpcChannel), HealthGrpc.newBlockingStub(grpcChannel), retry, null);
+        this(httpBaseUrl, HttpClient.newHttpClient(), DaprMQGrpc.newStub(grpcChannel), HealthGrpc.newBlockingStub(grpcChannel), retry, null, grpcChannel::resetConnectBackoff);
     }
 
     /** Test seam - lets tests substitute a mock/in-process stub directly. */
     DaprMQClient(String httpBaseUrl, HttpClient httpClient, DaprMQGrpc.DaprMQStub asyncStub) {
-        this(httpBaseUrl, httpClient, asyncStub, null, RetryOptions.defaults(), null);
+        this(httpBaseUrl, httpClient, asyncStub, null, RetryOptions.defaults());
     }
 
     /** Test seam - also substitutes the health stub and retry behaviour. */
     DaprMQClient(String httpBaseUrl, HttpClient httpClient, DaprMQGrpc.DaprMQStub asyncStub, HealthGrpc.HealthBlockingStub healthStub, RetryOptions retry) {
-        this(httpBaseUrl, httpClient, asyncStub, healthStub, retry, null);
+        this(httpBaseUrl, httpClient, asyncStub, healthStub, retry, null, () -> { });
     }
 
     private DaprMQClient(String httpBaseUrl, HttpClient httpClient, DaprMQGrpc.DaprMQStub asyncStub,
-                         HealthGrpc.HealthBlockingStub healthStub, RetryOptions retry, ManagedChannel ownedChannel) {
+                         HealthGrpc.HealthBlockingStub healthStub, RetryOptions retry, ManagedChannel ownedChannel, Runnable retryConnection) {
         this.httpBaseUrl = httpBaseUrl.replaceAll("/+$", "");
         this.httpClient = httpClient;
         this.asyncStub = asyncStub;
         this.healthStub = healthStub;
         this.retry = retry;
         this.ownedChannel = ownedChannel;
+        this.retryConnection = retryConnection;
     }
 
     /** Convenience factory - builds and owns a plaintext gRPC channel, closed by {@link #close()}. */
@@ -132,10 +135,18 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
 
     /** As {@link #create(String, String)}, with retry behaviour. */
     public static DaprMQClient create(String httpBaseUrl, String grpcTarget, RetryOptions retry) {
-        ManagedChannel channel = ManagedChannelBuilder.forTarget(grpcTarget).usePlaintext()
+        ManagedChannel channel = NettyChannelBuilder.forTarget(grpcTarget).usePlaintext()
+                // Notice a connection that died silently within about 20 seconds, and don't let one attempt to
+                // reconnect take long (the default is 20 seconds): a consumer's locks are running out.
+                .keepAliveTime(10, TimeUnit.SECONDS)
+                .keepAliveTimeout(10, TimeUnit.SECONDS)
+                // A server that is shutting down waits for this connection, which grpc-java leaves open once its streams
+                // have ended, until another frame arrives: an idle connection's next ping.
+                .keepAliveWithoutCalls(true)
+                .withOption(ChannelOption.CONNECT_TIMEOUT_MILLIS, 5_000)
                 .maxInboundMessageSize(MAX_RECEIVE_MESSAGE_BYTES)
                 .build();
-        return new DaprMQClient(httpBaseUrl, HttpClient.newHttpClient(), DaprMQGrpc.newStub(channel), HealthGrpc.newBlockingStub(channel), retry, channel);
+        return new DaprMQClient(httpBaseUrl, HttpClient.newHttpClient(), DaprMQGrpc.newStub(channel), HealthGrpc.newBlockingStub(channel), retry, channel, channel::resetConnectBackoff);
     }
 
     public EnqueueResult enqueue(String queueId, List<EnqueueItem> items) {
@@ -626,6 +637,9 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
      */
     @Override
     public QueueStream consume(String queueId, ConsumeOptions options) {
+        // The channel's own wait between failed attempts to connect grows to 2 minutes and can't be configured;
+        // whoever reopens a stream paces it.
+        retryConnection.run();
         return new QueueStream(asyncStub::consume, queueId, options, this::openObject);
     }
 
@@ -641,6 +655,7 @@ public final class DaprMQClient implements AutoCloseable, SessionCapableClient, 
      */
     @Override
     public SessionStream consumeSession(String queueId, ConsumeSessionOptions options) {
+        retryConnection.run(); // as in consume
         return new SessionStream(asyncStub::consumeSession, queueId, options, this::openObject);
     }
 
