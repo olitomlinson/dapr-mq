@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { NoSessionsAvailableError } from "../src/errors.js";
+import { NoSessionsAvailableError, SessionLostError } from "../src/errors.js";
 import { deliveredPayload } from "../src/payload.js";
 import { SessionQueueConsumer, type SessionCapableClient, type SessionMessageContext } from "../src/sessionQueueConsumer.js";
 import type { SessionDelivery } from "../src/types.js";
@@ -295,6 +295,45 @@ describe("SessionQueueConsumer", () => {
     expect(handlerAborted).toBe(true);
     expect(acked()).toBe(false);
     expect(deadLettered()).toBe(false);
+  });
+
+  it("aborts the handler when its session is lost, and settles nothing more", { timeout: 5_000 }, async () => {
+    const first = makeDelivery("s1", "L1");
+    const second = makeDelivery("s1", "L2");
+    let lose!: () => void;
+    const lost = new Promise<void>((resolve) => (lose = resolve));
+    let opened = 0;
+    const client: SessionCapableClient = {
+      consumeSession: () =>
+        (async function* () {
+          if (++opened > 1) {
+            throw new NoSessionsAvailableError("none");
+          }
+          yield first.delivery;
+          yield second.delivery;
+          await lost;
+          throw new SessionLostError("lease lost");
+        })(),
+    };
+    const handled: string[] = [];
+    let reasons: (string | undefined)[] = [];
+    const consumer = new SessionQueueConsumer(client, "q", { maxConcurrentSessions: 1, prefetchCount: 2 }, async (ctx, signal) => {
+      handled.push(ctx.lockId);
+      const before = ctx.lockLostReason;
+      lose();
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      reasons = [before, ctx.lockLostReason];
+      throw new Error("aborted");
+    });
+    consumer.delay = () => macrotaskYield();
+
+    consumer.start();
+    await waitUntil(() => opened >= 2, 2000);
+    await consumer.stop();
+
+    expect(reasons).toEqual([undefined, "SESSION_LOST"]);
+    expect(handled).toEqual(["L1"]); // L2 went with the session
+    expect([first, second].map((d) => d.acked() || d.deadLettered() || d.nacked())).toEqual([false, false]);
   });
 
   it("stop() while idle closes the stream promptly", async () => {

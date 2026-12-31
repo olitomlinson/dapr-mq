@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"slices"
 	"sync"
@@ -169,72 +168,308 @@ func TestQC05_Stop_Drains_Running_Handlers_And_Returns_Unstarted_Messages_Straig
 	queueID := newQueueID()
 	enqueueSeqs(t, client, queueID, 1, 2, 3)
 
-	started := make(chan struct{}, 3)
+	started, finish := make(chan struct{}, 3), make(chan struct{})
 	var handled atomic.Int32
 	consumer := startConsumer(t, client, queueID,
 		&daprmq.QueueConsumerOptions{MaxConcurrentHandlers: 1, MaxActiveMessages: 10, LockTTL: 300 * time.Second},
 		func(context.Context, daprmq.QueueMessage) error {
 			started <- struct{}{}
-			time.Sleep(500 * time.Millisecond)
+			<-finish
 			handled.Add(1)
 			return nil
 		})
 	<-started
-	if err := consumer.Stop(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	time.Sleep(500 * time.Millisecond) // for the other two to be delivered, and wait for the handler
+	stopped := make(chan error, 1)
+	go func() { stopped <- consumer.Stop(context.Background()) }()
 
-	if handled.Load() != 1 || len(started) != 0 {
-		t.Fatalf("handled %d, started after stop %d", handled.Load(), len(started))
-	}
-	// Well inside the 300 s lock, so only the stream's close can have returned them.
-	back, err := client.DequeueLocked(context.Background(), queueID, &daprmq.DequeueLockedOptions{Count: 10, AllowCompetingConsumers: true})
+	// Another consumer gets them while the handler is still running, and they don't count as delivered.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stream, err := client.Consume(ctx, queueID, &daprmq.ConsumeOptions{AllowCompetingConsumers: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := seqs(t, back.Items); !slices.Equal(got, []int{2, 3}) {
-		t.Fatalf("returned = %v", got)
+	defer stream.Close()
+	for _, want := range []int{2, 3} {
+		d, err := stream.Receive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v struct{ Seq int }
+		if err := d.DecodeJSON(&v); err != nil || v.Seq != want || d.DeliveryCount != 1 {
+			t.Fatalf("returned %d, delivery count %d, want %d (%v)", v.Seq, d.DeliveryCount, want, err)
+		}
+		if err := d.Ack(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(stopped) != 0 {
+		t.Fatal("Stop returned with a handler still running")
+	}
+
+	close(finish)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	if handled.Load() != 1 || len(started) != 0 {
+		t.Fatalf("handled %d, started after stop %d", handled.Load(), len(started))
 	}
 }
 
-func TestQC06_Broken_Stream_Reconnects_And_Every_Message_Is_Handled_At_Least_Once(t *testing.T) {
-	proxy := newTCPProxy(t, grpcAddress)
+func newProxiedClient(t *testing.T, proxy *tcpProxy) *daprmq.Client {
+	t.Helper()
 	client, err := daprmq.NewClient(httpURL, proxy.addr(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	queueID := newQueueID()
-	all := make([]int, 20)
-	for i := range all {
-		all[i] = i + 1
-	}
-	enqueueSeqs(t, client, queueID, all...)
-
-	var mu sync.Mutex
-	handled := map[int]int{}
-	count := func() int { mu.Lock(); defer mu.Unlock(); return len(handled) }
-	startConsumer(t, client, queueID, &daprmq.QueueConsumerOptions{MaxActiveMessages: 5, MaxConcurrentHandlers: 2},
-		func(_ context.Context, msg daprmq.QueueMessage) error {
-			time.Sleep(50 * time.Millisecond)
-			mu.Lock()
-			handled[msgSeq(t, msg)]++
-			mu.Unlock()
-			return nil
-		})
-	waitUntil(t, "some messages to be handled before the break", func() bool { return count() >= 5 })
-	proxy.breakConnections()
-	waitUntil(t, "every message to be handled after reconnecting", func() bool { return count() == 20 })
-
-	assertEmpty(t, client, queueID)
+	return client
 }
 
-// tcpProxy forwards a local port to the server so QC-06 can break every open connection without
-// restarting a container, which would re-map its host ports.
+func seqRange(from, to int) (all []int) {
+	for i := from; i <= to; i++ {
+		all = append(all, i)
+	}
+	return all
+}
+
+// handledLog records what handlers finished.
+type handledLog struct {
+	mu     sync.Mutex
+	seqs   []int
+	counts []int
+}
+
+func (h *handledLog) add(seq, deliveryCount int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seqs, h.counts = append(h.seqs, seq), append(h.counts, deliveryCount)
+}
+
+func (h *handledLog) len() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.seqs)
+}
+
+func (h *handledLog) assertOnceEach(t *testing.T, want []int) {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	got := slices.Sorted(slices.Values(h.seqs))
+	if !slices.Equal(got, want) {
+		t.Fatalf("handled = %v", got)
+	}
+}
+
+// assertSettled: neither queued nor locked.
+func assertSettled(t *testing.T, client *daprmq.Client, queueID string) {
+	t.Helper()
+	left, err := client.DequeueLocked(context.Background(), queueID, nil)
+	if err != nil || len(left.Items) != 0 || left.Locked {
+		t.Fatalf("queue should be empty with nothing locked: %+v %v", left, err)
+	}
+}
+
+func TestQC06_Broken_Stream_Reconnects_And_Every_Message_Is_Handled_Exactly_Once(t *testing.T) {
+	proxy := newTCPProxy(t, grpcAddress)
+	client := newProxiedClient(t, proxy)
+	queueID := newQueueID()
+	enqueueSeqs(t, client, queueID, seqRange(1, 40)...)
+
+	var handled handledLog
+	consumer := startConsumer(t, client, queueID, &daprmq.QueueConsumerOptions{MaxActiveMessages: 5, MaxConcurrentHandlers: 2, LockTTL: 20 * time.Second},
+		func(_ context.Context, msg daprmq.QueueMessage) error {
+			time.Sleep(50 * time.Millisecond)
+			handled.add(msgSeq(t, msg), msg.DeliveryCount)
+			return nil
+		})
+	for _, soFar := range []int{5, 20} {
+		waitUntil(t, "some messages to be handled before the break", func() bool { return handled.len() >= soFar })
+		proxy.breakConnections()
+	}
+	// A message lost on its way here when the connection broke comes back only when its lock expires.
+	waitUntil(t, "every message to be handled after reconnecting", func() bool { return handled.len() >= 40 })
+	if err := consumer.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	handled.assertOnceEach(t, seqRange(1, 40))
+	assertSettled(t, client, queueID)
+}
+
+func TestQC07_Handler_Past_The_Renewal_Limit_Is_Cancelled_And_The_Message_Is_Redelivered(t *testing.T) {
+	client := newClient(t, nil)
+	queueID := newQueueID()
+	enqueueSeqs(t, client, queueID, 1)
+
+	reasons, counts := make(chan string, 1), make(chan int, 4)
+	consumer := startConsumer(t, client, queueID, &daprmq.QueueConsumerOptions{LockTTL: 2 * time.Second, MaxAutoLockRenewalDuration: time.Second},
+		func(ctx context.Context, msg daprmq.QueueMessage) error {
+			counts <- msg.DeliveryCount
+			if msg.DeliveryCount > 1 {
+				return nil
+			}
+			<-ctx.Done()
+			reasons <- msg.LockLostReason()
+			return ctx.Err()
+		})
+	waitUntil(t, "the message to be redelivered once its handler was cancelled", func() bool { return len(counts) == 2 })
+	if err := consumer.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if reason, first, second := <-reasons, <-counts, <-counts; reason != "RENEWAL_LIMIT" || first != 1 || second != 2 {
+		t.Fatalf("reason %s, delivery counts %d, %d", reason, first, second)
+	}
+	assertSettled(t, client, queueID)
+}
+
+func TestQC08_Connection_Lost_Under_A_Handler_It_Carries_On_And_Its_Message_Is_Acked_Once(t *testing.T) {
+	for name, lose := range map[string]func(*tcpProxy){
+		"broken": (*tcpProxy).breakConnections,
+		"silent": (*tcpProxy).goSilent, // nothing is told: only the client's keepalive pings notice
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			proxy := newTCPProxy(t, grpcAddress)
+			client := newProxiedClient(t, proxy)
+			queueID := newQueueID()
+			enqueueSeqs(t, client, queueID, 1)
+
+			started, finish := make(chan struct{}), make(chan struct{})
+			var handled handledLog
+			var lostReason atomic.Value
+			consumer := startConsumer(t, client, queueID, &daprmq.QueueConsumerOptions{LockTTL: time.Minute}, func(ctx context.Context, msg daprmq.QueueMessage) error {
+				if seq := msgSeq(t, msg); seq == 1 {
+					close(started)
+					select {
+					case <-finish:
+					case <-ctx.Done():
+					}
+					lostReason.Store(msg.LockLostReason())
+				}
+				handled.add(msgSeq(t, msg), msg.DeliveryCount)
+				return ctx.Err()
+			})
+			<-started
+			lose(proxy)
+			waitUntil(t, "the consumer to reconnect under the running handler", func() bool { return proxy.accepted.Load() == 2 })
+
+			// Another message arrives over the new stream while the first is still being handled.
+			enqueueSeqs(t, client, queueID, 2)
+			waitUntil(t, "the new stream to deliver", func() bool { return handled.len() == 1 })
+			close(finish)
+			if err := consumer.Stop(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+
+			if lostReason.Load() != "" {
+				t.Fatalf("lost reason = %v", lostReason.Load())
+			}
+			handled.assertOnceEach(t, []int{1, 2})
+			assertSettled(t, client, queueID)
+		})
+	}
+}
+
+// gatewayToRoll starts a gateway and a client whose connections go to it. roll terminates it as a
+// Kubernetes rollout does, with new connections going to the stack's own API server, and returns how
+// long it took to exit.
+func gatewayToRoll(t *testing.T) (client *daprmq.Client, roll func() time.Duration) {
+	t.Helper()
+	gateway, address, err := startGateway(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := newTCPProxy(t, address)
+	return newProxiedClient(t, proxy), func() time.Duration {
+		proxy.target.Store(grpcAddress)
+		began := time.Now()
+		if err := gateway.Stop(context.Background(), daprmq.Ptr(45*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		return time.Since(began)
+	}
+}
+
+func TestQC09_Gateway_Rollout_No_Handler_Notices_And_Every_Message_Is_Handled_Once(t *testing.T) {
+	client, roll := gatewayToRoll(t)
+	queueID := newQueueID()
+	enqueueSeqs(t, client, queueID, seqRange(1, 60)...)
+
+	finishFirst := make(chan struct{})
+	var handled handledLog
+	consumer := startConsumer(t, client, queueID, &daprmq.QueueConsumerOptions{MaxConcurrentHandlers: 3, MaxActiveMessages: 6},
+		func(ctx context.Context, msg daprmq.QueueMessage) error {
+			seq := msgSeq(t, msg)
+			if seq == 1 {
+				select {
+				case <-finishFirst:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			} else {
+				time.Sleep(100 * time.Millisecond)
+			}
+			handled.add(seq, msg.DeliveryCount)
+			return nil
+		})
+	waitUntil(t, "handling to be under way", func() bool { return handled.len() >= 10 })
+	exit := roll()
+	waitUntil(t, "the rest to be handled through the other gateway", func() bool { return handled.len() == 59 })
+	close(finishFirst) // its handler ran right through the rollout
+	waitUntil(t, "the message whose handler spanned the rollout", func() bool { return handled.len() == 60 })
+	if err := consumer.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	handled.assertOnceEach(t, seqRange(1, 60))
+	if slices.Max(handled.counts) != 1 {
+		t.Fatalf("delivery counts = %v", handled.counts)
+	}
+	assertSettled(t, client, queueID)
+	if exit > 10*time.Second { // it didn't wait out its 30 s shutdown timeout
+		t.Fatalf("the gateway took %s to exit", exit)
+	}
+}
+
+func TestQC10_Consumer_Stops_During_A_Gateway_Rollout_Its_Handler_Still_Acks(t *testing.T) {
+	client, roll := gatewayToRoll(t)
+	queueID := newQueueID()
+	enqueueSeqs(t, client, queueID, 1)
+
+	started, finish := make(chan struct{}), make(chan struct{})
+	consumer := startConsumer(t, client, queueID, nil, func(context.Context, daprmq.QueueMessage) error {
+		close(started)
+		<-finish
+		return nil
+	})
+	<-started
+	stopped := make(chan error, 1)
+	go func() { stopped <- consumer.Stop(context.Background()) }()
+	roll()
+	if len(stopped) != 0 {
+		t.Fatal("Stop returned with a handler still running")
+	}
+	close(finish)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+
+	assertSettled(t, client, queueID) // acked through the other gateway
+}
+
+// tcpProxy forwards a local port to the server so a test can break or silently cut every open
+// connection without restarting a container, which would re-map its host ports.
 type tcpProxy struct {
 	listener net.Listener
 	mu       sync.Mutex
 	open     []net.Conn
+	target   atomic.Value // where new connections go
+	accepted atomic.Int32
+	silentTo atomic.Int32 // connections up to this one have gone silent
 }
 
 func newTCPProxy(t *testing.T, target string) *tcpProxy {
@@ -244,13 +479,14 @@ func newTCPProxy(t *testing.T, target string) *tcpProxy {
 		t.Fatal(err)
 	}
 	p := &tcpProxy{listener: l}
+	p.target.Store(target)
 	go func() {
 		for {
 			in, err := l.Accept()
 			if err != nil {
 				return
 			}
-			out, err := net.Dial("tcp", target)
+			out, err := net.Dial("tcp", p.target.Load().(string))
 			if err != nil {
 				_ = in.Close()
 				continue
@@ -258,8 +494,9 @@ func newTCPProxy(t *testing.T, target string) *tcpProxy {
 			p.mu.Lock()
 			p.open = append(p.open, in, out)
 			p.mu.Unlock()
-			go pipe(in, out)
-			go pipe(out, in)
+			n := p.accepted.Add(1)
+			go p.pipe(n, in, out)
+			go p.pipe(n, out, in)
 		}
 	}()
 	t.Cleanup(func() {
@@ -284,8 +521,23 @@ func (p *tcpProxy) breakConnections() {
 	p.open = nil
 }
 
-func pipe(from, to net.Conn) {
-	_, _ = io.Copy(to, from)
-	_ = from.Close()
-	_ = to.Close()
+// goSilent discards everything sent either way on the connections open now and closes nothing, as when
+// a node or its network disappears: neither end is told. New connections work.
+func (p *tcpProxy) goSilent() { p.silentTo.Store(p.accepted.Load()) }
+
+func (p *tcpProxy) pipe(n int32, from, to net.Conn) {
+	defer from.Close()
+	defer to.Close()
+	buf := make([]byte, 64*1024)
+	for {
+		read, err := from.Read(buf)
+		if n > p.silentTo.Load() {
+			if _, werr := to.Write(buf[:read]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }
