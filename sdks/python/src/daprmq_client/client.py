@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
+import dataclasses
 import json
 import math
 import random
 import time
 import uuid
-from collections.abc import Callable
-from collections.abc import AsyncIterable, AsyncIterator, Iterable
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, BinaryIO
@@ -43,7 +44,7 @@ from .errors import (
 )
 from .grpc import daprmq_pb2, daprmq_pb2_grpc
 from .payload import DequeueStreamResult, PayloadStream, StreamedItem
-from .types import AcknowledgeBatchResult, DequeueLockedItem, LockAcknowledgeResult, DequeueLockedResult, EnqueueItem, EnqueueResult, NackResult, QueueDelivery, RetryOptions, SessionDelivery, SessionLease
+from .types import AcknowledgeBatchResult, ConsumeStop, DequeueLockedItem, LockAcknowledgeResult, DequeueLockedResult, EnqueueItem, EnqueueResult, HeldLock, NackResult, QueueDelivery, RetryOptions, SessionDelivery, SessionLease
 
 #: How long a stopping :meth:`DaprMQClient.consume_session` stream waits, after half-closing, for the server
 #: to apply what it was sent and end the stream, before it cancels the call.
@@ -205,7 +206,17 @@ class DaprMQClient:
         else:
             if not grpc_address:
                 raise ValueError("grpc_address is required unless grpc_stub is supplied.")
-            options = [("grpc.max_receive_message_length", MAX_RECEIVE_MESSAGE_BYTES)]
+            options = [
+                ("grpc.max_receive_message_length", MAX_RECEIVE_MESSAGE_BYTES),
+                # Notice a connection that died silently within about 20 seconds, and never wait long between
+                # attempts to reconnect (gRPC's default grows to 2 minutes): a consumer's locks are running out.
+                ("grpc.keepalive_time_ms", 10_000),
+                ("grpc.keepalive_timeout_ms", 10_000),
+                ("grpc.http2.max_pings_without_data", 0),  # no limit: it would otherwise stop after 2
+                ("grpc.initial_reconnect_backoff_ms", 200),
+                ("grpc.min_reconnect_backoff_ms", 5_000),  # how long one attempt may take
+                ("grpc.max_reconnect_backoff_ms", 5_000),
+            ]
             self._grpc_channel = (
                 grpc.aio.secure_channel(grpc_address, grpc_credentials, options=options)
                 if grpc_credentials is not None
@@ -715,7 +726,13 @@ class DaprMQClient:
         prefetch_count: int = 1,
         lock_ttl_seconds: float = 30,
         allow_competing_consumers: bool = False,
+        renew_only_started: bool = False,
+        max_auto_lock_renewal_seconds: float = 0,
+        keep_locks_on_break: bool = False,
+        held_locks: Sequence[HeldLock] = (),
         on_settle_failed: Callable[[str, DaprMQError], None] | None = None,
+        on_lock_lost: Callable[[str, str], None] | None = None,
+        stopping: ConsumeStop | None = None,
         cancel: asyncio.Event | None = None,
     ) -> AsyncIterator[QueueDelivery]:
         """Opens a ``Consume`` stream on a plain queue: the server keeps up to ``prefetch_count``
@@ -727,7 +744,22 @@ class DaprMQClient:
         dead-letter; the stream carries on. Stopping works as in :meth:`consume_session`: set
         ``cancel`` or leave the loop, and the stream half-closes, so the server applies every
         settlement already sent and returns the unsettled items straight away. Settling afterwards
-        raises :class:`StreamClosedError`.
+        raises :class:`StreamClosedError`. The loop also ends when the server is shutting down.
+
+        ``renew_only_started`` renews only the locks of items reported as ``started()``, each for up to
+        ``max_auto_lock_renewal_seconds`` (0 = no limit). One not started within the lock TTL goes back to
+        the queue, counting as a delivery. ``on_lock_lost(lock_id, reason)`` is called when an unsettled
+        item's lock is lost: it may be delivered again, and settling this delivery will fail. Both
+        callbacks are called as the loop reads the stream, so not while its body is awaiting.
+
+        ``keep_locks_on_break`` leaves the stream's locks to run until they expire if it breaks, or its
+        server shuts down, so the next stream can reclaim them; otherwise the server returns the items at
+        once. ``held_locks`` are the locks to reclaim (at most 1000): the loop hands them out again first,
+        and they are settled on this stream. One the queue no longer holds goes to ``on_lock_lost``.
+
+        ``stopping`` winds the stream down before ``cancel`` closes it.
+
+        Don't cancel a task while it is settling an item: that cancels the whole stream.
         """
         call = self._grpc_stub.Consume()
         loop = asyncio.get_running_loop()
@@ -736,6 +768,7 @@ class DaprMQClient:
         drain_expired = False
         drain_timer: asyncio.TimerHandle | None = None
         ended = False
+        server_draining = False
 
         def expire_drain() -> None:
             nonlocal drain_expired
@@ -760,14 +793,31 @@ class DaprMQClient:
                 except Exception:
                     pass  # best-effort - the stream may already be broken
 
-        watcher: asyncio.Task[None] | None = None
+        def actions(lock_id: str) -> dict[str, Callable[[], Awaitable[None]]]:
+            return {
+                "started": lambda: write(daprmq_pb2.ConsumeRequest(started=daprmq_pb2.ConsumeStarted(lock_ids=[lock_id]))),
+                "ack": lambda: write(daprmq_pb2.ConsumeRequest(ack=daprmq_pb2.ConsumeAck(lock_id=lock_id))),
+                "nack": lambda: write(daprmq_pb2.ConsumeRequest(nack=daprmq_pb2.ConsumeNack(lock_id=lock_id))),
+                "dead_letter": lambda: write(daprmq_pb2.ConsumeRequest(dead_letter=daprmq_pb2.ConsumeDeadLetter(lock_id=lock_id))),
+            }
+
+        watchers: list[asyncio.Task[None]] = []
+        if stopping is not None:
+
+            async def _wind_down() -> None:
+                await stopping.event.wait()
+                frame = daprmq_pb2.ConsumeStopping(running_lock_ids=stopping.still_to_settle())
+                with contextlib.suppress(Exception):  # closed or broken: nothing to wind down
+                    await write(daprmq_pb2.ConsumeRequest(stopping=frame))
+
+            watchers.append(asyncio.ensure_future(_wind_down()))
         if cancel is not None:
 
             async def _watch() -> None:
                 await cancel.wait()
                 await half_close()
 
-            watcher = asyncio.ensure_future(_watch())
+            watchers.append(asyncio.ensure_future(_watch()))
 
         try:
             start = daprmq_pb2.ConsumeStart(
@@ -775,8 +825,21 @@ class DaprMQClient:
                 prefetch_count=max(prefetch_count, 1),
                 lock_ttl_seconds=math.ceil(lock_ttl_seconds) if lock_ttl_seconds > 0 else 30,
                 allow_competing_consumers=allow_competing_consumers,
+                lock_renewal=daprmq_pb2.RENEW_STARTED if renew_only_started else daprmq_pb2.RENEW_DELIVERED,
+                max_renewal_seconds=math.ceil(max_auto_lock_renewal_seconds),
+                keep_locks_on_break=keep_locks_on_break,
+                held_locks=[
+                    daprmq_pb2.ConsumeHeldLock(
+                        lock_id=held.delivery.lock_id,
+                        started_seconds_ago=None if held.started_seconds_ago is None else int(held.started_seconds_ago),
+                    )
+                    for held in held_locks
+                ],
             )
             await write(daprmq_pb2.ConsumeRequest(start=start))
+
+            for held in held_locks:
+                yield dataclasses.replace(held.delivery, **actions(held.delivery.lock_id))
 
             async for response in call:
                 if half_closed:
@@ -786,25 +849,12 @@ class DaprMQClient:
 
                 if payload == "delivered":
                     delivered = response.delivered
-                    lock_id = delivered.lock_id
-
-                    async def ack(lock_id: str = lock_id) -> None:
-                        await write(daprmq_pb2.ConsumeRequest(ack=daprmq_pb2.ConsumeAck(lock_id=lock_id)))
-
-                    async def nack(lock_id: str = lock_id) -> None:
-                        await write(daprmq_pb2.ConsumeRequest(nack=daprmq_pb2.ConsumeNack(lock_id=lock_id)))
-
-                    async def dead_letter(lock_id: str = lock_id) -> None:
-                        await write(daprmq_pb2.ConsumeRequest(dead_letter=daprmq_pb2.ConsumeDeadLetter(lock_id=lock_id)))
-
                     yield QueueDelivery(
-                        lock_id=lock_id,
+                        lock_id=delivered.lock_id,
                         priority=delivered.priority,
                         lock_expires_at=delivered.lock_expires_at,
                         delivery_count=delivered.delivery_count,
-                        ack=ack,
-                        nack=nack,
-                        dead_letter=dead_letter,
+                        **actions(delivered.lock_id),
                         **_expiry(delivered),
                         **_grpc_payload(delivered),
                         application_properties=dict(delivered.application_properties),
@@ -816,15 +866,28 @@ class DaprMQClient:
                         failed = response.settle_failed
                         on_settle_failed(failed.lock_id, self._map_lock_error(failed.error_code, failed.message))
 
+                elif payload == "lock_lost":
+                    if on_lock_lost is not None:
+                        on_lock_lost(response.lock_lost.lock_id, response.lock_lost.reason)
+
+                elif payload == "draining":
+                    # The server applies the settlements already sent, then ends the stream.
+                    server_draining = True
+                    await half_close()
+
                 elif payload == "error":
                     raise self._map_lock_error(response.error.error_code, response.error.message)
             ended = True
-        except (asyncio.CancelledError, grpc.aio.AioRpcError):
+        except asyncio.CancelledError:
             ended = True
             if not drain_expired:
                 raise  # cancelling the call ends its read this way; anything else is real
+        except grpc.aio.AioRpcError:
+            ended = True
+            if not drain_expired and not server_draining:
+                raise
         finally:
-            if watcher is not None:
+            for watcher in watchers:
                 watcher.cancel()
             try:
                 if not ended:
@@ -843,6 +906,9 @@ class DaprMQClient:
                 ended = True
                 if drain_timer is not None:
                     drain_timer.cancel()
+                # Deliveries still held refer to the call, which would keep its connection open, and a server
+                # that is shutting down waits for that to close.
+                call = None
 
     async def wait_for_ready(self, service: str = OPERATIONS_HEALTH_SERVICE) -> None:
         """Wait until the server reports SERVING for ``service`` over the standard gRPC health

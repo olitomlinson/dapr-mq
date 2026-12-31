@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import builtins
 import json
 from collections.abc import Awaitable, Callable
@@ -190,6 +191,9 @@ class QueueDelivery(DeliveredPayload):
     lock_expires_at: float
     delivery_count: int
     """1 on a first delivery, 2 on the first redelivery after a nack or a lapsed lock, and so on."""
+    started: Callable[[], Awaitable[None]]
+    """Reports that a handler has started the item, so the server renews its lock: needed only with
+    ``renew_only_started``."""
     ack: Callable[[], Awaitable[None]]
     nack: Callable[[], Awaitable[None]]
     """Returns the item to its original position for redelivery (+1 delivery count)."""
@@ -216,6 +220,25 @@ class QueueDelivery(DeliveredPayload):
     content_type: str = "application/json"
     """The payload's media type."""
     _open_object: OpenObject | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class HeldLock:
+    """A lock kept from a stream that broke, for the next stream to reclaim."""
+
+    delivery: QueueDelivery
+    started_seconds_ago: float | None = None
+    """How long ago its handler started; None if none has."""
+
+
+@dataclass(frozen=True)
+class ConsumeStop:
+    """Winds a stream down before it is closed. When ``event`` is set, the server delivers nothing more,
+    and at once returns every unsettled item except ``still_to_settle()`` (lock ids), without counting it
+    as a delivery. The stream stays open to settle those."""
+
+    event: asyncio.Event
+    still_to_settle: Callable[[], list[str]]
 
 
 @dataclass(frozen=True)
