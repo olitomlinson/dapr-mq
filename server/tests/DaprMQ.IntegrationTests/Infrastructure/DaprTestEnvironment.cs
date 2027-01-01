@@ -630,9 +630,12 @@ public class DaprTestEnvironment : IAsyncLifetime
     }
 
     /// <summary>Restarts the actor hosts stopped by <see cref="StopWorkersAsync"/>; host ports are re-mapped.</summary>
-    public async Task StartWorkersAsync()
+    public Task StartWorkersAsync() => StartWorkersAsync(_actorHosts.Count);
+
+    /// <summary>Restarts only the first <paramref name="count"/> actor hosts.</summary>
+    public async Task StartWorkersAsync(int count)
     {
-        foreach (var (app, sidecar) in _actorHosts)
+        foreach (var (app, sidecar) in _actorHosts.Take(count))
         {
             await app.StartAsync();
             await sidecar.StartAsync();
