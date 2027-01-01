@@ -23,7 +23,8 @@ public final class HandlerCancellation {
     /**
      * Why the message's lock was lost, or {@code null} while it is held, and when the handler was cancelled by
      * the drain timeout instead. RENEWAL_LIMIT means the handler ran past the consumer's maxAutoLockRenewal,
-     * STREAM_LOST that the consumer couldn't reconnect within lockTtl, and SESSION_LOST that the session's lease was lost.
+     * STREAM_LOST that the consumer couldn't reconnect within lockTtl (for a session, leaseSeconds), and SESSION_LOST that the
+     * session's lease ran out or was taken.
      */
     public synchronized String lockLostReason() {
         return lockLostReason;

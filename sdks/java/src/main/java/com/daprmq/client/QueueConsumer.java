@@ -27,14 +27,6 @@ import java.util.function.Function;
  * messages there. A handler's {@link HandlerCancellation} is cancelled if its message's lock is lost.
  */
 public final class QueueConsumer implements AutoCloseable {
-    /** How long a dead connection can go unnoticed, with margin: two 10-second keepalive waits. Anything sent before that was received. */
-    private static final long BREAK_NOTICED_WITHIN_NANOS = TimeUnit.SECONDS.toNanos(30);
-    private static final long STREAM_WORKED_AFTER_NANOS = TimeUnit.SECONDS.toNanos(10);
-    private static final long MAX_RECONNECT_JITTER_MILLIS = 500;
-    /** Held locks are running out, with as little as 10 seconds left when the stream breaks. */
-    private static final long MAX_BACKOFF_HOLDING_LOCKS_MILLIS = 5_000;
-    private static final long MAX_LOCK_TTL_MILLIS = 300_000; // the server's limit
-
     private final QueueCapableClient client;
     private final String queueId;
     private final QueueConsumerOptions options;
@@ -170,19 +162,19 @@ public final class QueueConsumer implements AutoCloseable {
 
         while (true) {
             long openedAt = System.nanoTime();
-            boolean worked = serveStream() || System.nanoTime() - openedAt >= STREAM_WORKED_AFTER_NANOS;
+            boolean worked = serveStream() || System.nanoTime() - openedAt >= Reconnect.STREAM_WORKED_AFTER_NANOS;
             boolean holding = streamEnded();
 
             // A stream that worked is reopened at once, but for a short random delay, so that a gateway's
             // consumers don't all reconnect together when it goes away.
             long waitMillis = backoffMillis;
             if (worked) {
-                waitMillis = ThreadLocalRandom.current().nextLong(MAX_RECONNECT_JITTER_MILLIS);
+                waitMillis = ThreadLocalRandom.current().nextLong(Reconnect.MAX_JITTER_MILLIS);
                 backoffMillis = options.getMinBackoffSeconds() * 1000L;
             } else {
                 backoffMillis = Math.min(backoffMillis * 2, options.getMaxBackoffSeconds() * 1000L);
             }
-            if (!waitToReconnect(holding ? Math.min(waitMillis, MAX_BACKOFF_HOLDING_LOCKS_MILLIS) : waitMillis)) {
+            if (!waitToReconnect(holding ? Math.min(waitMillis, Reconnect.MAX_BACKOFF_HOLDING_LOCKS_MILLIS) : waitMillis)) {
                 return;
             }
         }
@@ -296,7 +288,7 @@ public final class QueueConsumer implements AutoCloseable {
         synchronized (gate) {
             current = null;
             long now = System.nanoTime();
-            settled.removeIf(m -> m.connected && m.sent && now - m.settledAt > BREAK_NOTICED_WITHIN_NANOS);
+            settled.removeIf(m -> m.connected && m.sent && now - m.settledAt > Reconnect.BREAK_NOTICED_WITHIN_NANOS);
             settled.forEach(m -> m.connected = false);
             int thisBreak = ++breaks;
             List<String> disconnected = new ArrayList<>();
@@ -308,7 +300,7 @@ public final class QueueConsumer implements AutoCloseable {
                 }
             }
             if (!disconnected.isEmpty() && !done) {
-                long lockTtlMillis = Math.min(options.getLockTtl().toMillis(), MAX_LOCK_TTL_MILLIS);
+                long lockTtlMillis = Math.min(options.getLockTtl().toMillis(), Reconnect.MAX_LOCK_TTL_MILLIS);
                 CompletableFuture.delayedExecutor(lockTtlMillis, TimeUnit.MILLISECONDS)
                         .execute(() -> loseUnlessReconnected(disconnected, thisBreak));
             }
