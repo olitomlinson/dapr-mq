@@ -16,7 +16,9 @@ var closeGrace = 5 * time.Second
 
 // SessionStream is a managed consume loop for exactly one session, from [Client.ConsumeSession]:
 // the server claims a session, streams its items, and renews the lease for as long as the stream
-// stays open. No lease id is exposed; settle each [SessionDelivery] through its own methods.
+// stays open. No lease id is exposed; settle each [SessionDelivery] through its own methods. Closing
+// the stream releases the session. If it breaks, or its context is cancelled, the lease is left to run,
+// for another stream to resume with [ConsumeSessionOptions.ResumeToken].
 //
 // Call Receive from one goroutine. Always Close the stream when done.
 type SessionStream struct {
@@ -25,12 +27,19 @@ type SessionStream struct {
 	cancel context.CancelFunc
 	open   func(ctx context.Context, token string) (*PayloadStream, error) // Client.OpenObject
 
+	onAssigned     func(sessionID, resumeToken string)
+	onSettleFailed func(lockID string, err error)
+
 	mu        sync.Mutex // guards sends, closed and sessionID
 	closed    bool
 	sessionID string
 	closeOnce sync.Once
 	closeErr  error
 
+	held     []*SessionDelivery // from an earlier stream, for Receive to return once the session is resumed
+	assigned bool
+	draining bool  // the server is shutting down
+	drained  bool  // the session is
 	finished error // the terminal result Receive keeps returning
 }
 
@@ -51,8 +60,8 @@ type SessionDelivery struct {
 
 // ConsumeSession opens a ConsumeSession stream: it claims options.SessionID, or any available
 // session. A failed claim surfaces from the first [SessionStream.Receive] (for example
-// CodeNoSessionsAvailable or CodeSessionLocked). Cancelling ctx ends the stream at once,
-// releasing the session.
+// CodeNoSessionsAvailable or CodeSessionLocked). Cancelling ctx ends the stream at once, without
+// releasing the session: use Close for that.
 func (c *Client) ConsumeSession(ctx context.Context, queueID string, options *ConsumeSessionOptions) (*SessionStream, error) {
 	if options == nil {
 		options = &ConsumeSessionOptions{}
@@ -69,11 +78,19 @@ func (c *Client) ConsumeSession(ctx context.Context, queueID string, options *Co
 		LeaseSeconds:              int32(wholeSeconds(options.LeaseDuration, 30)),
 		PrefetchCount:             int32(max(options.PrefetchCount, 1)),
 		SessionIdleTimeoutSeconds: int32(wholeSeconds(options.SessionIdleTimeout, 0)),
+		ResumeToken:               options.ResumeToken,
 	}
 	if options.SessionID != "" {
 		start.SessionId = &options.SessionID
 	}
-	s := &SessionStream{parent: ctx, call: call, cancel: cancel, sessionID: options.SessionID, open: c.OpenObject}
+	s := &SessionStream{parent: ctx, call: call, cancel: cancel, sessionID: options.SessionID, open: c.OpenObject,
+		onAssigned: options.OnAssigned, onSettleFailed: options.OnSettleFailed}
+	for _, d := range options.HeldDeliveries {
+		start.HeldLockIds = append(start.HeldLockIds, d.LockID)
+		delivery := *d
+		delivery.stream = s
+		s.held = append(s.held, &delivery)
+	}
 	if err := call.Send(&pb.ConsumeSessionRequest{Payload: &pb.ConsumeSessionRequest_Start{Start: start}}); err != nil && !errors.Is(err, io.EOF) {
 		// io.EOF means the stream already ended; Receive reports why.
 		cancel()
@@ -90,17 +107,25 @@ func (s *SessionStream) SessionID() string {
 }
 
 // Receive blocks for the next delivery. It returns io.EOF when the stream ends cleanly (for
-// example, the session drained after SessionIdleTimeout), a *Error for a failed claim or a lost
-// lease, or the context's error after cancellation. Once it returns an error, it keeps returning it.
+// example, the session drained after SessionIdleTimeout, or the server is shutting down: see Drained), a
+// *Error for a failed claim or a lost lease, or the context's error after cancellation. Once it returns an
+// error, it keeps returning it.
 func (s *SessionStream) Receive() (*SessionDelivery, error) {
 	if s.finished != nil {
 		return nil, s.finished
 	}
 	for {
+		if s.assigned && len(s.held) > 0 {
+			d := s.held[0]
+			s.held = s.held[1:]
+			return d, nil
+		}
 		resp, err := s.call.Recv()
 		if err != nil {
 			if s.parent.Err() != nil {
 				err = s.parent.Err()
+			} else if s.draining {
+				err = io.EOF
 			}
 			s.cancel() // the stream is over; release it
 			return nil, s.finish(err)
@@ -111,7 +136,14 @@ func (s *SessionStream) Receive() (*SessionDelivery, error) {
 			s.mu.Lock()
 			s.sessionID = p.SessionAssigned.SessionId
 			s.mu.Unlock()
+			s.assigned = true
+			if s.onAssigned != nil {
+				s.onAssigned(p.SessionAssigned.SessionId, p.SessionAssigned.ResumeToken)
+			}
 		case *pb.ConsumeSessionResponse_Delivered:
+			if s.draining {
+				continue // it can't be settled here: the server returns it when the session is resumed
+			}
 			d := p.Delivered
 			return &SessionDelivery{
 				SessionID: s.SessionID(), LockID: d.LockId,
@@ -120,15 +152,31 @@ func (s *SessionStream) Receive() (*SessionDelivery, error) {
 				Body:          bodyOf(d.GetPayload(), d.GetPayloadRaw(), d.ContentType, d.ObjectClaimToken, d.PayloadSize, d.PayloadIsText, s.open), stream: s,
 				ApplicationProperties: properties(d.ApplicationProperties),
 			}, nil
+		case *pb.ConsumeSessionResponse_Draining:
+			// The server applies the settlements already sent, then ends the stream.
+			s.draining = true
+			_ = s.Close()
 		case *pb.ConsumeSessionResponse_Error:
+			if p.Error.LockId != "" {
+				if s.onSettleFailed != nil {
+					s.onSettleFailed(p.Error.LockId, lockError(p.Error.ErrorCode, p.Error.Message, 0))
+				}
+				continue
+			}
 			return nil, s.finish(&Error{Code: Code(p.Error.ErrorCode), Message: p.Error.Message})
 		case *pb.ConsumeSessionResponse_SessionLost:
 			return nil, s.finish(&Error{Code: CodeSessionLost, Message: p.SessionLost.Message})
 		case *pb.ConsumeSessionResponse_SessionDrained:
+			s.drained = true
 			return nil, s.finish(io.EOF)
 		}
 	}
 }
+
+// Drained reports, once Receive has returned io.EOF, whether the session ran out of messages and was
+// released. If it didn't, and you didn't Close the stream, the server is shutting down and still holds the
+// session for you: resume it on another stream.
+func (s *SessionStream) Drained() bool { return s.drained }
 
 func (s *SessionStream) finish(err error) error {
 	s.finished = err
@@ -149,6 +197,13 @@ func (s *SessionStream) Close() error {
 	return s.closeErr
 }
 
+// StopDelivering winds the stream down before it is closed: the server delivers nothing more, and at
+// once returns every unsettled item except stillToSettle (lock ids), without counting it as a
+// delivery. The stream stays open to settle those.
+func (s *SessionStream) StopDelivering(stillToSettle []string) error {
+	return s.send(&pb.ConsumeSessionRequest{Payload: &pb.ConsumeSessionRequest_Stopping{Stopping: &pb.ConsumeSessionStopping{RunningLockIds: stillToSettle}}})
+}
+
 func (s *SessionStream) send(req *pb.ConsumeSessionRequest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -162,7 +217,8 @@ func (s *SessionStream) send(req *pb.ConsumeSessionRequest) error {
 	return err
 }
 
-// Ack permanently removes the item.
+// Ack permanently removes the item. A rejection arrives later through
+// [ConsumeSessionOptions.OnSettleFailed]; the error here only covers sending the frame.
 func (d *SessionDelivery) Ack() error {
 	return d.stream.send(&pb.ConsumeSessionRequest{Payload: &pb.ConsumeSessionRequest_Ack{Ack: &pb.ConsumeSessionAck{LockId: d.LockID}}})
 }

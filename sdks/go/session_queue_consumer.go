@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math/rand/v2"
+	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -31,9 +32,10 @@ type SessionMessage struct {
 	lostReason func() string
 }
 
-// LockLostReason is SESSION_LOST once the session's lease has been lost, and "" while it is held. Once
-// it is set, the handler's context is cancelled too: the session may already be with another consumer,
-// and this message won't be settled.
+// LockLostReason is why the session was lost, or "" while it is held. Once it is set, the handler's
+// context is cancelled too: the session may already be with another consumer, and this message won't be
+// settled. SESSION_LOST means its lease ran out or was taken, and STREAM_LOST that the consumer couldn't
+// reconnect within [SessionQueueConsumerOptions.LeaseDuration].
 func (m SessionMessage) LockLostReason() string {
 	if m.lostReason == nil {
 		return ""
@@ -66,7 +68,8 @@ type SessionQueueConsumerOptions struct {
 	TargetSessionID string
 	// LeaseDuration, PrefetchCount and SessionIdleTimeout are passed to each stream; see
 	// [ConsumeSessionOptions]. Session order holds only at the default PrefetchCount of 1 when
-	// messages are nacked.
+	// messages are nacked. LeaseDuration is also how long the consumer has to reconnect after a break
+	// before it loses the session, and how long a session waits for another consumer after a crash.
 	LeaseDuration      time.Duration
 	PrefetchCount      int
 	SessionIdleTimeout time.Duration
@@ -82,8 +85,9 @@ type SessionQueueConsumerOptions struct {
 
 // SessionQueueConsumer consumes a session-enabled queue with MaxConcurrentSessions independent
 // slots. Each slot loops over a [Client.ConsumeSession] stream: claim a session, hand each message
-// to the handler, settle it, and repeat until the session drains; then claim another. All slots
-// share the one Client and its gRPC connection.
+// to the handler, settle it, and repeat until the session drains; then claim another. If the stream
+// breaks, or its server shuts down, the handler carries on: the slot resumes the session on another
+// stream, and settles the message there. All slots share the one Client and its gRPC connection.
 type SessionQueueConsumer struct {
 	client  *Client
 	queueID string
@@ -159,9 +163,9 @@ func (c *SessionQueueConsumer) Start(ctx context.Context) {
 }
 
 // Stop stops claiming sessions, lets in-flight handlers finish and settle for up to DrainTimeout,
-// then closes the streams, which releases their sessions. Unsettled prefetched messages return
-// with their sessions. It returns context.DeadlineExceeded if handlers had to be cancelled, or
-// ctx's error if ctx ends first. Calling Stop more than once is harmless.
+// reconnecting if it has to, then closes the streams, which releases their sessions. Prefetched messages
+// no handler has started return at once, without counting as deliveries. It returns
+// context.DeadlineExceeded if handlers had to be cancelled, or ctx's error if ctx ends first. Calling Stop more than once is harmless.
 func (c *SessionQueueConsumer) Stop(ctx context.Context) error {
 	c.stop()
 	select {
@@ -208,7 +212,7 @@ func (c *SessionQueueConsumer) runSlot() {
 	defer c.slots.Done()
 	backoff := c.options.MinBackoff
 	for c.stopCtx.Err() == nil {
-		if c.consumeOneSession() {
+		if newClaimedSession(c).run() {
 			backoff = c.options.MinBackoff
 			continue
 		}
@@ -219,83 +223,172 @@ func (c *SessionQueueConsumer) runSlot() {
 	}
 }
 
-type received struct {
-	delivery *SessionDelivery
-	err      error
+// sessionMessage is one message, from its delivery until it is settled. It outlives the stream that
+// delivered it. Everything is guarded by its session's mu.
+type sessionMessage struct {
+	delivery  *SessionDelivery // settles on the latest stream, which is open only while connected
+	connected bool
+
+	settle    func(*SessionDelivery) error // how it was settled; nil until then
+	sent      bool                         // whether that has been written to a stream
+	settledAt time.Time
 }
 
-// consumeOneSession runs one stream to its end and reports whether a session was claimed (so the
-// slot retries at once rather than backing off).
-func (c *SessionQueueConsumer) consumeOneSession() (claimed bool) {
-	stream, err := c.client.ConsumeSession(c.handlerCtx, c.queueID, &ConsumeSessionOptions{
-		SessionID:          c.options.TargetSessionID,
-		LeaseDuration:      c.options.LeaseDuration,
-		PrefetchCount:      c.options.PrefetchCount,
-		SessionIdleTimeout: c.options.SessionIdleTimeout,
-	})
-	if err != nil {
-		return false
+// claimedSession is one session, from its claim until it is drained, lost or given up. It outlives its
+// streams: if one breaks, or its server shuts down, a running handler carries on while another stream
+// resumes the session.
+type claimedSession struct {
+	c *SessionQueueConsumer
+
+	ctx      context.Context // the handlers': cancelled once the session is lost
+	cancel   context.CancelFunc
+	closeCtx context.Context // closes the stream, and ends the session with it
+	close    context.CancelFunc
+
+	handlers sync.WaitGroup
+
+	// Guards everything below.
+	mu           sync.Mutex
+	lostReason   string
+	waiting      []*sessionMessage // for the handler, in order
+	running      *sessionMessage   // until its settlement is recorded
+	busy         bool              // from a handler's start until its message's settlement is sent
+	settled      []*sessionMessage // oldest first, until the server must have received it
+	abandoned    bool
+	reconnecting *time.Timer // set while there is no stream
+
+	// Written from the stream's Receive, which only run calls.
+	sessionID   string
+	resumeToken string
+}
+
+func newClaimedSession(c *SessionQueueConsumer) *claimedSession {
+	s := &claimedSession{c: c, sessionID: c.options.TargetSessionID}
+	s.ctx, s.cancel = context.WithCancel(c.handlerCtx)
+	s.closeCtx, s.close = context.WithCancel(context.Background())
+	return s
+}
+
+func (s *claimedSession) window() int { return max(s.c.options.PrefetchCount, 1) }
+
+// run returns once the session is over and its handler has finished. It reports whether a session was
+// claimed at all (so the slot retries at once rather than backing off).
+func (s *claimedSession) run() (claimed bool) {
+	defer s.close()
+	defer s.cancel()
+	// On stop the stream stays open until the running message is settled on it, then closes: closing
+	// it under a handler would lose that message's ack.
+	defer context.AfterFunc(s.c.stopCtx, s.closeIfDone)()
+	defer context.AfterFunc(s.c.handlerCtx, s.closeIfDone)()
+
+	backoff := time.Second
+	for s.closeCtx.Err() == nil {
+		openedAt := time.Now()
+		worked, over := s.serveStream()
+		claimed = claimed || worked || s.resumeToken != ""
+		if over || s.resumeToken == "" || s.closeCtx.Err() != nil {
+			break
+		}
+		s.streamEnded()
+
+		// A stream that worked is reopened at once, but for a short random delay, so that a gateway's
+		// consumers don't all reconnect together when it goes away.
+		wait := backoff
+		if worked || time.Since(openedAt) >= streamWorkedAfter {
+			wait, backoff = rand.N(maxReconnectJitter), time.Second
+		} else {
+			backoff = min(backoff*2, maxBackoffHoldingLocks)
+		}
+		if s.c.sleep(s.closeCtx, wait) != nil {
+			break
+		}
 	}
 
-	// Receive blocks, so it runs on its own goroutine; the slot also watches for Stop. The channel holds
-	// a whole window, so the stream is read even while a handler runs, and a lost session cancels it.
-	sessionCtx, cancel := context.WithCancel(c.handlerCtx)
+	s.mu.Lock()
+	s.abandoned = true // start nothing more
+	s.stopReconnectTimer()
+	s.mu.Unlock()
+	s.handlers.Wait()
+	return claimed
+}
+
+// serveStream runs one stream until it breaks, or the server ends it, or the session is to be closed. It
+// reports whether the stream worked (it delivered something, or the server ended it), and whether the
+// session is over with it.
+func (s *claimedSession) serveStream() (worked, over bool) {
+	reclaiming, held := s.takeReclaimable()
+
+	// Not handlerCtx: cancelling that must close the stream, not break it, or its lease would be kept.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(s.c.handlerCtx))
 	defer cancel()
-	var lost atomic.Bool
-	deliveries := make(chan received, max(c.options.PrefetchCount, 1)+1)
-	go func() {
-		for {
-			d, err := stream.Receive()
-			if isSessionLost(err) {
-				lost.Store(true)
-				cancel()
-			}
-			deliveries <- received{d, err}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	opened := context.AfterFunc(s.closeCtx, cancel) // stop waiting for a connection
+	stream, err := s.c.client.ConsumeSession(ctx, s.c.queueID, &ConsumeSessionOptions{
+		SessionID:          s.sessionID,
+		LeaseDuration:      s.c.options.LeaseDuration,
+		PrefetchCount:      s.c.options.PrefetchCount,
+		SessionIdleTimeout: s.c.options.SessionIdleTimeout,
+		ResumeToken:        s.resumeToken,
+		HeldDeliveries:     held,
+		OnAssigned:         s.assigned,
+		OnSettleFailed:     s.settleFailed,
+	})
+	opened()
+	if err != nil {
+		return false, false
+	}
 
-	streamEnded := false
+	ended, closerDone := make(chan struct{}), make(chan struct{})
 	defer func() {
-		// Half-close, then wait for the server to apply what was sent and end the stream, so the
-		// session is released by the time the slot moves on. Prefetched messages are left unsettled.
-		_ = stream.Close()
-		for !streamEnded {
-			streamEnded = (<-deliveries).err != nil
-		}
+		close(ended)
+		cancel() // in case it's blocked sending
+		<-closerDone
 	}()
-
-	for {
-		if c.stopCtx.Err() != nil {
-			return true // don't start another message once stopping, even if one is ready
+	go func() {
+		defer close(closerDone)
+		select {
+		case <-s.c.stopCtx.Done():
+			s.closeIfDone()
+			if s.closeCtx.Err() == nil {
+				_ = stream.StopDelivering(s.stillToSettle())
+			}
+		case <-s.closeCtx.Done():
+		case <-ended:
+			return
 		}
 		select {
-		case <-c.stopCtx.Done():
-			return true
-		case r := <-deliveries:
-			if r.err != nil {
-				streamEnded = true
-				return claimed || claimedDespite(r.err)
-			}
-			claimed = true
-			if lost.Load() {
-				return true // what was prefetched went with the session
-			}
-			if abandon := c.handle(sessionCtx, r.delivery, &lost); abandon {
-				return true
-			}
+		case <-s.closeCtx.Done():
+			_ = stream.Close()
+		case <-ended:
 		}
-	}
-}
+	}()
 
-// claimedDespite: a stream that ended this way had claimed its session.
-func claimedDespite(err error) bool {
-	if errors.Is(err, io.EOF) {
-		return true // ended cleanly after a claim (drained)
+	// The stream is always read, even while a handler runs, so a lost session is seen at once. Once it
+	// is closed, this waits for the server to end it, so the session is released when the slot moves on.
+	for {
+		d, err := stream.Receive()
+		switch {
+		case err == nil:
+		case errors.Is(err, io.EOF):
+			return true, stream.Drained()
+		case isSessionLost(err):
+			s.lose("SESSION_LOST")
+			return true, true
+		default:
+			return worked, false
+		}
+
+		if m, ok := reclaiming[d.LockID]; ok {
+			delete(reclaiming, d.LockID)
+			s.reclaimed(m, d)
+			continue
+		}
+		worked = true
+		s.mu.Lock()
+		// Once stopping, it's never started: the server returns it.
+		s.waiting = append(s.waiting, &sessionMessage{delivery: d, connected: true})
+		s.startNext()
+		s.mu.Unlock()
 	}
-	return isSessionLost(err)
 }
 
 func isSessionLost(err error) bool {
@@ -303,40 +396,252 @@ func isSessionLost(err error) bool {
 	return errors.As(err, &mqErr) && mqErr.Code == CodeSessionLost
 }
 
-// handle runs the handler and settles the message; it reports whether to abandon the session.
-func (c *SessionQueueConsumer) handle(ctx context.Context, d *SessionDelivery, lost *atomic.Bool) (abandon bool) {
-	err := c.handler(ctx, SessionMessage{
-		QueueID: c.queueID, SessionID: d.SessionID, LockID: d.LockID, Priority: d.Priority,
-		MessageExpiry: d.MessageExpiry, Body: d.Body, ApplicationProperties: d.ApplicationProperties,
-		lostReason: func() string {
-			if lost.Load() {
-				return "SESSION_LOST"
-			}
-			return ""
-		},
+func (s *claimedSession) assigned(sessionID, resumeToken string) {
+	s.sessionID, s.resumeToken = sessionID, resumeToken
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopReconnectTimer()
+}
+
+// stopReconnectTimer: call it holding mu.
+func (s *claimedSession) stopReconnectTimer() {
+	if s.reconnecting != nil {
+		s.reconnecting.Stop()
+		s.reconnecting = nil
+	}
+}
+
+// streamEnded leaves the session for the next stream to resume, and gives it up once its lease must
+// have run out.
+func (s *claimedSession) streamEnded() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	s.settled = slices.DeleteFunc(s.settled, func(m *sessionMessage) bool {
+		return m.connected && m.sent && now.Sub(m.settledAt) > breakNoticedWithin
 	})
-	if lost.Load() {
-		return true // no longer this consumer's to settle
-	}
-	if err == nil {
-		_ = d.Ack()
-		return false
-	}
-	if c.stopCtx.Err() != nil {
-		return true // stopping: leave it to return with the session
+	for _, m := range slices.Concat(s.settled, s.held()) {
+		m.connected = false
 	}
 
-	switch c.options.OnHandlerError {
+	if s.reconnecting == nil {
+		lease := s.c.options.LeaseDuration
+		if lease <= 0 {
+			lease = 30 * time.Second
+		}
+		var timer *time.Timer
+		timer = time.AfterFunc(min(lease, maxLockTTL), func() {
+			s.mu.Lock()
+			reconnected := s.reconnecting != timer
+			s.mu.Unlock()
+			if !reconnected {
+				s.lose("STREAM_LOST")
+				s.close()
+			}
+		})
+		s.reconnecting = timer
+	}
+}
+
+// held is the messages not yet settled, in order. Call it holding mu.
+func (s *claimedSession) held() []*sessionMessage {
+	if s.running == nil {
+		return slices.Clone(s.waiting)
+	}
+	return append([]*sessionMessage{s.running}, s.waiting...)
+}
+
+// takeReclaimable is what the next stream reclaims: every message still held, every settlement not
+// sent yet, and the last ones sent, which the server may not have received. It never delivers past
+// the window, so each delivery shows that earlier settlements arrived: at most a window of messages
+// is in doubt.
+func (s *claimedSession) takeReclaimable() (map[string]*sessionMessage, []*SessionDelivery) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := s.held()
+	inDoubt := s.window() - len(held)
+	for _, m := range s.settled {
+		if !m.sent {
+			inDoubt--
+		}
+	}
+	var keep []*sessionMessage
+	for _, m := range slices.Backward(s.settled) {
+		if m.sent {
+			if inDoubt <= 0 {
+				continue
+			}
+			inDoubt--
+		}
+		keep = append(keep, m)
+	}
+	slices.Reverse(keep)
+	s.settled = keep
+
+	reclaiming := map[string]*sessionMessage{}
+	var deliveries []*SessionDelivery
+	for _, m := range slices.Concat(keep, held) {
+		reclaiming[m.delivery.LockID] = m
+		deliveries = append(deliveries, m.delivery)
+	}
+	return reclaiming, deliveries
+}
+
+// reclaimed: a message from an earlier stream is on this one, so carry on from wherever it had got to.
+func (s *claimedSession) reclaimed(m *sessionMessage, d *SessionDelivery) {
+	s.mu.Lock()
+	m.delivery, m.connected, m.sent = d, true, false
+	settled := m.settle != nil
+	s.startNext()
+	s.mu.Unlock()
+
+	if settled {
+		s.sendSettlement(m)
+		s.closeIfDone()
+	}
+}
+
+// stillToSettle is what the server mustn't return when this consumer stops: the message with a running
+// handler, and ones whose settlement it may not have received.
+func (s *claimedSession) stillToSettle() (lockIDs []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.settled {
+		lockIDs = append(lockIDs, m.delivery.LockID)
+	}
+	if s.running != nil {
+		lockIDs = append(lockIDs, s.running.delivery.LockID)
+	}
+	return lockIDs
+}
+
+func (s *claimedSession) settleFailed(_ string, err error) {
+	var mqErr *Error
+	if errors.As(err, &mqErr) && mqErr.Code == CodeLockNotFound {
+		return // settled already: a settlement is sent again when the first may not have arrived
+	}
+	// The item stays locked for as long as the session is held, so let the session go: it is then
+	// delivered again, in order.
+	s.mu.Lock()
+	s.abandoned = true
+	s.mu.Unlock()
+	s.closeIfDone()
+}
+
+// lose records why the session was lost, and cancels its handler. Only the first reason counts.
+func (s *claimedSession) lose(reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lostReason == "" {
+		s.lostReason = reason
+		s.cancel()
+	}
+}
+
+func (s *claimedSession) lost() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lostReason
+}
+
+// startNext starts the next message if no handler is running. One whose stream broke waits to be
+// reclaimed first, as the session may be gone. Call it holding mu.
+func (s *claimedSession) startNext() {
+	if s.busy || s.abandoned || s.c.stopCtx.Err() != nil || s.lostReason != "" || len(s.waiting) == 0 || !s.waiting[0].connected {
+		return
+	}
+	m := s.waiting[0]
+	s.waiting = s.waiting[1:]
+	s.running, s.busy = m, true
+	d := m.delivery
+	s.handlers.Add(1)
+	go func() {
+		defer s.handlers.Done()
+		s.handle(m, d)
+	}()
+}
+
+func (s *claimedSession) handle(m *sessionMessage, d *SessionDelivery) {
+	settle, abandon := s.runHandler(d)
+	s.mu.Lock()
+	s.running = nil
+	s.abandoned = s.abandoned || abandon
+	send := false
+	if settle != nil {
+		// It may be kept to send again, which needs only the lock id.
+		m.delivery = &SessionDelivery{LockID: d.LockID, stream: m.delivery.stream}
+		m.settle, m.settledAt = settle, time.Now()
+		s.settled = append(s.settled, m)
+		for len(s.settled) > s.window() && s.settled[0].sent {
+			s.settled = s.settled[1:]
+		}
+		send = m.connected // else the next stream sends it
+	}
+	s.mu.Unlock()
+	if send {
+		s.sendSettlement(m)
+	}
+
+	s.mu.Lock()
+	s.busy = false
+	s.startNext()
+	s.mu.Unlock()
+	s.closeIfDone()
+}
+
+// sendSettlement writes the settlement. If the stream has broken, the next one sends it.
+func (s *claimedSession) sendSettlement(m *sessionMessage) {
+	s.mu.Lock()
+	d := m.delivery
+	s.mu.Unlock()
+	if m.settle(d) != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m.delivery == d {
+		m.sent = true
+	}
+}
+
+// closeIfDone, once stopping or giving the session up, has the stream closed when no handler is running
+// and every settlement has been sent. Past the drain timeout it no longer waits for a stream to send
+// them on.
+func (s *claimedSession) closeIfDone() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.busy || (!s.abandoned && s.c.stopCtx.Err() == nil) {
+		return
+	}
+	if s.c.handlerCtx.Err() != nil || !slices.ContainsFunc(s.settled, func(m *sessionMessage) bool { return !m.sent }) {
+		s.close()
+	}
+}
+
+// runHandler returns how to settle the message (nil to leave it: it returns, or has returned, with the
+// session), and whether to give the session up.
+func (s *claimedSession) runHandler(d *SessionDelivery) (settle func(*SessionDelivery) error, abandon bool) {
+	err := s.c.handler(s.ctx, SessionMessage{
+		QueueID: s.c.queueID, SessionID: d.SessionID, LockID: d.LockID, Priority: d.Priority,
+		MessageExpiry: d.MessageExpiry, Body: d.Body, ApplicationProperties: d.ApplicationProperties, lostReason: s.lost,
+	})
+	switch {
+	case s.lost() != "":
+		return nil, true // no longer this consumer's to settle
+	case err == nil:
+		return (*SessionDelivery).Ack, false
+	case s.c.stopCtx.Err() != nil:
+		return nil, true // stopping: leave it to return with the session
+	}
+
+	switch s.c.options.OnHandlerError {
 	case NackMessage:
-		_ = d.Nack()
-		return false
+		return (*SessionDelivery).Nack, false
 	case AbandonSession:
-		return true
+		return nil, true
 	case DeadLetterAndAbandonSession:
-		_ = d.DeadLetter()
-		return true
+		return (*SessionDelivery).DeadLetter, true
 	default:
-		_ = d.DeadLetter()
-		return false
+		return (*SessionDelivery).DeadLetter, false
 	}
 }

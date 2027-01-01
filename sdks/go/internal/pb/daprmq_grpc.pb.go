@@ -81,8 +81,9 @@ type DaprMQClient interface {
 	ReleaseSession(ctx context.Context, in *ReleaseSessionRequest, opts ...grpc.CallOption) (*ReleaseSessionResponse, error)
 	// Managed consume loop for exactly one session per call: claims a session (any-available or
 	// targeted), streams delivered items back, accepts Ack/DeadLetter/Nack, and renews the lease on the
-	// server's own schedule for as long as the stream stays open - no client heartbeat needed. On
-	// disconnect the server releases the session immediately, faster than the lease TTL would.
+	// server's own schedule for as long as the stream stays open - no client heartbeat needed. Closing the
+	// stream releases the session at once. If the stream breaks instead, the client keeps the session
+	// until its lease runs out, and can resume it on a new stream (ConsumeSessionStart.resume_token).
 	// One stream = one session (see plan §2.4.1) - a client wanting N concurrent sessions opens N
 	// of these streams, which multiplex cheaply over one gRPC channel/HTTP2 connection.
 	ConsumeSession(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ConsumeSessionRequest, ConsumeSessionResponse], error)
@@ -318,8 +319,9 @@ type DaprMQServer interface {
 	ReleaseSession(context.Context, *ReleaseSessionRequest) (*ReleaseSessionResponse, error)
 	// Managed consume loop for exactly one session per call: claims a session (any-available or
 	// targeted), streams delivered items back, accepts Ack/DeadLetter/Nack, and renews the lease on the
-	// server's own schedule for as long as the stream stays open - no client heartbeat needed. On
-	// disconnect the server releases the session immediately, faster than the lease TTL would.
+	// server's own schedule for as long as the stream stays open - no client heartbeat needed. Closing the
+	// stream releases the session at once. If the stream breaks instead, the client keeps the session
+	// until its lease runs out, and can resume it on a new stream (ConsumeSessionStart.resume_token).
 	// One stream = one session (see plan §2.4.1) - a client wanting N concurrent sessions opens N
 	// of these streams, which multiplex cheaply over one gRPC channel/HTTP2 connection.
 	ConsumeSession(grpc.BidiStreamingServer[ConsumeSessionRequest, ConsumeSessionResponse]) error

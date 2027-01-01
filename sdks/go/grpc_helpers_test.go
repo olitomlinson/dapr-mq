@@ -103,7 +103,7 @@ func (s *consumeScript) serve(frames ...*pb.ConsumeSessionResponse) func(pb.Dapr
 
 func assigned(sessionID string) *pb.ConsumeSessionResponse {
 	return &pb.ConsumeSessionResponse{Payload: &pb.ConsumeSessionResponse_SessionAssigned{
-		SessionAssigned: &pb.SessionAssigned{SessionId: sessionID, LeaseExpiresAt: 1700000000},
+		SessionAssigned: &pb.SessionAssigned{SessionId: sessionID, LeaseExpiresAt: 1700000000, ResumeToken: "T"},
 	}}
 }
 
@@ -128,5 +128,11 @@ func sessionLost(message string) *pb.ConsumeSessionResponse {
 func drained(sessionID string) *pb.ConsumeSessionResponse {
 	return &pb.ConsumeSessionResponse{Payload: &pb.ConsumeSessionResponse_SessionDrained{
 		SessionDrained: &pb.SessionDrained{SessionId: sessionID},
+	}}
+}
+
+func settleRejected(lockID, code string) *pb.ConsumeSessionResponse {
+	return &pb.ConsumeSessionResponse{Payload: &pb.ConsumeSessionResponse_Error{
+		Error: &pb.SessionError{ErrorCode: code, Message: "rejected", LockId: lockID},
 	}}
 }
