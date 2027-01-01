@@ -146,7 +146,7 @@ REST + gRPC unary for `AcceptSession`/`RenewSessionLease`/`ReleaseSession` (admi
 
 ### Resuming on another stream
 
-A stream that breaks, or whose gateway is shutting down, leaves the lease to run, and the client can resume the session on another stream ([proposal](../../proposals/open/surviving-disconnects.md)). `SessionCoordinatorActor.ResumeSession` does it in one turn:
+A stream that breaks, or whose gateway is shutting down, leaves the lease to run, and the client can resume the session on another stream ([proposal](../../proposals/done/surviving-disconnects.md)). `SessionCoordinatorActor.ResumeSession` does it in one turn:
 
 - **It issues a new lease id.** The old gateway may not have noticed the break, and would go on renewing, dequeuing and releasing. With the old lease id, all of that is refused.
 - **The resume token is the lease id the session was claimed with** (`SessionLockState.ClaimedLeaseId`), and doesn't change. If the reply to a resume is lost, the client can try again with the same token.

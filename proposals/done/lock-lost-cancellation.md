@@ -1,6 +1,7 @@
 # Cancel a handler when its message's lock is lost
 
-**Status:** proposed. Revised 2026-12-27 after checking how the Azure Service Bus .NET SDK handles a lost lock
+**Status:** implemented (2026-12-31): the server in #176, .NET in #178, Go and TypeScript in #187, Python and Java in #189.
+Revised 2026-12-27 after checking how the Azure Service Bus .NET SDK handles a lost lock
 (see [How Service Bus does it](#how-service-bus-does-it)).
 
 ## Context
@@ -177,4 +178,5 @@ instead of an opt-in event.
 1. **A token per message or per slot?** Per message is exact for `Consume`. For sessions, one token
    per stream covers it, because `SessionLost` affects the whole session.
 2. **Should a lost prefetched message be reported to the application** (for example through
-   `OnLockLost`), or only dropped?
+   `OnLockLost`), or only dropped? *Built:* the consumers only drop it. `OnLockLost` on a `Consume` stream reports
+   every lost lock.
