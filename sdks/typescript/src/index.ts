@@ -34,6 +34,8 @@ export type {
   ApplicationProperties,
   MessageExpiry,
   ConsumeOptions,
+  ConsumeSessionOptions,
+  SessionResume,
   ConsumeStop,
   HeldLock,
   NackResult,

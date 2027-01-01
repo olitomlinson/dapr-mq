@@ -42,6 +42,7 @@ import type {
   MessageExpiry,
   NackResult,
   QueueDelivery,
+  ConsumeSessionOptions,
   SessionDelivery,
   SessionLease,
 } from "./types.js";
@@ -724,34 +725,32 @@ export class DaprMQClient {
    * cancelling the call: the server applies every settlement already sent, then ends the stream and
    * releases the session. Nothing more is handed out meanwhile, settling afterwards rejects, and the
    * call is cancelled only if the server hasn't ended it within 5 s.
+   *
+   * If the connection breaks instead, or the server shuts down, the lease is left to run, for another
+   * stream to resume the session: see `resume`. SessionQueueConsumer does that for you.
    */
-  async *consumeSession(
-    queueId: string,
-    options: {
-      sessionId?: string;
-      leaseSeconds?: number;
-      prefetchCount?: number;
-      sessionIdleTimeoutSeconds?: number;
-      signal?: AbortSignal;
-    } = {},
-  ): AsyncGenerator<SessionDelivery, void, void> {
-    const { sessionId, leaseSeconds = 30, prefetchCount = 1, sessionIdleTimeoutSeconds = 0, signal } = options;
+  async *consumeSession(queueId: string, options: ConsumeSessionOptions = {}): AsyncGenerator<SessionDelivery, void, void> {
+    const { sessionId, leaseSeconds = 30, prefetchCount = 1, sessionIdleTimeoutSeconds = 0, resume, stopping, signal } = options;
     const call = this.grpcClient.consumeSession();
 
     const queue = new AsyncMessageQueue<ConsumeSessionResponseMessage>();
     let serverEnded!: () => void;
     const finished = new Promise<void>((resolve) => (serverEnded = resolve));
+    let over = false;
     call.on("data", (msg) => queue.push(msg));
     call.on("end", () => {
+      over = true;
       queue.end();
       serverEnded();
     });
     call.on("error", (err: Error) => {
+      over = true;
       queue.fail(err);
       serverEnded();
     });
 
     let halfClosed = false;
+    let serverDraining = false;
     let drainExpired = false;
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const halfClose = () => {
@@ -769,15 +768,37 @@ export class DaprMQClient {
         call.cancel();
       }, DaprMQClient.sessionDrainTimeoutMs);
     };
-    const settle = async (request: ConsumeSessionRequestMessage) => {
-      if (halfClosed) {
-        throw new DaprMQError("The session stream is closing; this message can no longer be settled on it.");
+    const send = async (request: ConsumeSessionRequestMessage) => {
+      if (halfClosed || over) {
+        throw new StreamClosedError("The session stream is closed; this message can no longer be settled on it.");
       }
       call.write(request);
     };
+    const actions = (lockId: string) => ({
+      ack: () => send({ ack: { lockId } }),
+      deadLetter: () => send({ deadLetter: { lockId } }),
+      nack: () => send({ nack: { lockId } }),
+    });
+    const windDown = () => {
+      send({ stopping: { runningLockIds: stopping!.stillToSettle() } }).catch(() => {}); // closed: nothing to wind down
+    };
 
     try {
-      call.write({ start: { queueId, sessionId, leaseSeconds, prefetchCount, sessionIdleTimeoutSeconds } });
+      call.write({
+        start: {
+          queueId,
+          sessionId,
+          leaseSeconds,
+          prefetchCount,
+          sessionIdleTimeoutSeconds,
+          resumeToken: resume?.token,
+          heldLockIds: resume?.held.map((delivery) => delivery.lockId),
+        },
+      });
+      stopping?.signal.addEventListener("abort", windDown);
+      if (stopping?.signal.aborted) {
+        windDown();
+      }
       signal?.addEventListener("abort", halfClose);
       if (signal?.aborted) {
         halfClose();
@@ -792,6 +813,13 @@ export class DaprMQClient {
         switch (response.payload) {
           case "sessionAssigned":
             assignedSessionId = response.sessionAssigned!.sessionId;
+            options.onAssigned?.(assignedSessionId, response.sessionAssigned!.resumeToken);
+            for (const delivery of resume?.held ?? []) {
+              if (halfClosed) {
+                break;
+              }
+              yield { ...delivery, ...actions(delivery.lockId) };
+            }
             break;
 
           case "delivered": {
@@ -804,14 +832,22 @@ export class DaprMQClient {
               ...expiryOf(delivered),
               applicationProperties: propertiesOf(delivered),
               ...deliveredPayload({ ...delivered, ...grpcPayload(delivered) }, this.open),
-              ack: () => settle({ ack: { lockId: delivered.lockId } }),
-              deadLetter: () => settle({ deadLetter: { lockId: delivered.lockId } }),
-              nack: () => settle({ nack: { lockId: delivered.lockId } }),
+              ...actions(delivered.lockId),
             };
             break;
           }
 
+          case "draining":
+            // The server applies the settlements already sent, then ends the stream.
+            serverDraining = true;
+            halfClose();
+            break;
+
           case "error":
+            if (response.error!.lockId) {
+              options.onSettleFailed?.(response.error!.lockId, this.mapLockError(response.error!.errorCode, response.error!.message));
+              break;
+            }
             throw this.mapSessionError(response.error!.errorCode, response.error!.message);
 
           case "sessionLost":
@@ -821,14 +857,16 @@ export class DaprMQClient {
             // Terminal, not an error - end the generator cleanly, same as the stream ending on
             // its own. SessionQueueConsumer's runSlot loop already treats a clean end as "claim
             // another".
+            options.onDrained?.();
             return;
         }
       }
     } catch (err) {
-      if (!drainExpired) {
+      if (!drainExpired && !serverDraining) {
         throw err; // a drain that ran out cancels the call, which fails the read
       }
     } finally {
+      stopping?.signal.removeEventListener("abort", windDown);
       signal?.removeEventListener("abort", halfClose);
       // However the stream stopped, let the server apply what it was sent before the call ends.
       halfClose();

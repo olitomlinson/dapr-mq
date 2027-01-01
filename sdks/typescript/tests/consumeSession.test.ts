@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DaprMQClient } from "../src/client.js";
-import { DaprMQError, NoSessionsAvailableError, SessionLostError } from "../src/errors.js";
+import { DaprMQError, LockNotFoundError, NoSessionsAvailableError, SessionLostError } from "../src/errors.js";
 import { FakeDuplexStream, fakeGrpcClient } from "./fakeGrpcClient.js";
 import type { SessionDelivery } from "../src/types.js";
 
@@ -32,12 +32,12 @@ describe("DaprMQClient.consumeSession", () => {
 
     stream.emitData({ payload: "sessionAssigned", sessionAssigned: { sessionId: "order-42", leaseExpiresAt: 1780000200.0 } });
     stream.emitData({ payload: "delivered", delivered: { lockId: "L1", body: "payload", payload: '{"task":"x"}', priority: 0, lockExpiresAt: 123.0 } });
-    stream.emitEnd();
 
     const deliveries: SessionDelivery[] = [];
     for await (const delivery of client.consumeSession("q", {})) {
       deliveries.push(delivery);
       await delivery.ack();
+      stream.emitEnd();
     }
 
     expect(deliveries).toHaveLength(1);
@@ -113,10 +113,10 @@ describe("DaprMQClient.consumeSession", () => {
 
     stream.emitData({ payload: "sessionAssigned", sessionAssigned: { sessionId: "s1", leaseExpiresAt: 1.0 } });
     stream.emitData({ payload: "delivered", delivered: { lockId: "L2", body: "payload", payload: "{}", priority: 1, lockExpiresAt: 1.0 } });
-    stream.emitEnd();
 
     for await (const delivery of client.consumeSession("q", { sessionId: "s1" })) {
       await delivery.deadLetter();
+      stream.emitEnd();
     }
 
     expect(stream.written[1].deadLetter?.lockId).toBe("L2");
@@ -128,10 +128,10 @@ describe("DaprMQClient.consumeSession", () => {
 
     stream.emitData({ payload: "sessionAssigned", sessionAssigned: { sessionId: "s1", leaseExpiresAt: 1.0 } });
     stream.emitData({ payload: "delivered", delivered: { lockId: "L3", body: "payload", payload: "{}", priority: 1, lockExpiresAt: 1.0 } });
-    stream.emitEnd();
 
     for await (const delivery of client.consumeSession("q", { sessionId: "s1" })) {
       await delivery.nack();
+      stream.emitEnd();
     }
 
     expect(stream.written[1].nack?.lockId).toBe("L3");
@@ -225,5 +225,104 @@ describe("DaprMQClient.consumeSession", () => {
       await expect(kept[0].ack()).rejects.toThrow(DaprMQError);
       expect(stream.written).toHaveLength(1); // just the Start frame
     });
+  });
+});
+
+describe("DaprMQClient.consumeSession resuming a session", () => {
+  const assigned = { payload: "sessionAssigned", sessionAssigned: { sessionId: "s1", leaseExpiresAt: 1, resumeToken: "T" } } as const;
+  const delivered = (lockId: string, text = "{}") =>
+    ({ payload: "delivered", delivered: { lockId, body: "payload", payload: text, priority: 0, lockExpiresAt: 1, objectClaimToken: "", payloadSize: 0, contentType: "" } }) as const;
+
+  it("sends the token and held locks, and hands those out again to settle on this stream", async () => {
+    const first = new FakeDuplexStream();
+    first.emitData(assigned);
+    first.emitData(delivered("L1", '{"n":1}'));
+    first.emitEnd();
+    const held: SessionDelivery[] = [];
+    let claimed: string[] = [];
+    for await (const delivery of createClient(first).consumeSession("q", { onAssigned: (id, token) => (claimed = [id, token]) })) {
+      held.push(delivery);
+    }
+    expect(claimed).toEqual(["s1", "T"]);
+    await expect(held[0].ack()).rejects.toThrow(DaprMQError); // that stream has gone
+
+    const second = new FakeDuplexStream(0);
+    second.emitData(assigned);
+    second.emitData(delivered("L2"));
+    const seen: [string, string | undefined][] = [];
+    for await (const delivery of createClient(second).consumeSession("q", { sessionId: "s1", resume: { token: "T", held } })) {
+      seen.push([delivery.lockId, delivery.text]);
+      await delivery.ack();
+      if (seen.length === 2) {
+        break;
+      }
+    }
+
+    expect(seen).toEqual([["L1", '{"n":1}'], ["L2", "{}"]]);
+    expect(second.written[0].start).toMatchObject({ sessionId: "s1", resumeToken: "T", heldLockIds: ["L1"] });
+    expect(second.written.slice(1).map((r) => r.ack?.lockId)).toEqual(["L1", "L2"]);
+  });
+
+  it("hands out nothing held when the session was lost", async () => {
+    const stream = new FakeDuplexStream(0);
+    stream.emitData({ payload: "sessionLost", sessionLost: { message: "lease ran out" } });
+    const held = [{ lockId: "L1" } as SessionDelivery];
+
+    await expect(async () => {
+      for await (const _ of createClient(stream).consumeSession("q", { sessionId: "s1", resume: { token: "T", held } })) {
+        expect.fail("nothing was resumed");
+      }
+    }).rejects.toThrow(SessionLostError);
+  });
+
+  it("ends when the server is draining, without saying the session is drained", async () => {
+    const stream = new FakeDuplexStream(0);
+    stream.emitData(assigned);
+    stream.emitData({ payload: "draining", draining: {} });
+    stream.emitData(delivered("L1"));
+    let drained = false;
+
+    for await (const _ of createClient(stream).consumeSession("q", { onDrained: () => (drained = true) })) {
+      expect.fail("nothing is handed out after draining");
+    }
+
+    expect(drained).toBe(false);
+    expect(stream.ended).toBe(true);
+  });
+
+  it("reports a rejected settlement, and carries on", async () => {
+    const stream = new FakeDuplexStream(0);
+    stream.emitData(assigned);
+    stream.emitData({ payload: "error", error: { errorCode: "LOCK_NOT_FOUND", message: "gone", lockId: "L0" } });
+    stream.emitData(delivered("L1"));
+    stream.emitData({ payload: "sessionDrained", sessionDrained: { sessionId: "s1" } });
+    const rejected: [string, DaprMQError][] = [];
+    const seen: string[] = [];
+    let drained = false;
+
+    for await (const delivery of createClient(stream).consumeSession("q", {
+      onSettleFailed: (lockId, error) => rejected.push([lockId, error]),
+      onDrained: () => (drained = true),
+    })) {
+      seen.push(delivery.lockId);
+    }
+
+    expect(rejected).toEqual([["L0", expect.any(LockNotFoundError)]]);
+    expect(seen).toEqual(["L1"]);
+    expect(drained).toBe(true);
+  });
+
+  it("tells the server what is still running when stopping", async () => {
+    const stream = new FakeDuplexStream(0);
+    stream.emitData(assigned);
+    stream.emitData(delivered("L1"));
+    const stop = new AbortController();
+
+    for await (const _ of createClient(stream).consumeSession("q", { stopping: { signal: stop.signal, stillToSettle: () => ["L1"] } })) {
+      stop.abort();
+      break;
+    }
+
+    expect(stream.written[1].stopping).toEqual({ runningLockIds: ["L1"] });
   });
 });
