@@ -1,0 +1,74 @@
+{
+  "schemaVersion" : 2,
+  "runId" : "20270101T152838Z_java_ci-ubuntu-latest_queue-drain-slow",
+  "timestampUtc" : "2027-01-01T15:28:38.455337003Z",
+  "sdk" : {
+    "name" : "java",
+    "version" : null,
+    "runtime" : "OpenJDK 64-Bit Server VM 17.0.21.1"
+  },
+  "environment" : {
+    "label" : "ci-ubuntu-latest",
+    "gitSha" : "8cb75e8ac2a985d866ecfdf0790eb02e3aedb381",
+    "gitBranch" : "main",
+    "gitDirty" : false,
+    "os" : "Linux 7.0.0-1024-azure",
+    "cpuCount" : 4
+  },
+  "topology" : {
+    "apiReplicas" : 1,
+    "schedulerReplicas" : 3,
+    "loadBalancer" : false,
+    "server" : "testcontainers daprmq-api:test"
+  },
+  "scale" : "pr",
+  "scenario" : {
+    "id" : "P-05",
+    "name" : "queue-drain",
+    "profile" : "queue-drain-slow",
+    "key" : "queue:3000@100ms/active100",
+    "params" : {
+      "messages" : 3000,
+      "settleMs" : 100,
+      "maxActiveMessages" : 100,
+      "maxConcurrentHandlers" : 0,
+      "strictOrder" : false,
+      "publishIntervalMs" : 0,
+      "publishJitterMs" : 0,
+      "tailEvery" : 0,
+      "tailMs" : 0
+    }
+  },
+  "metrics" : {
+    "seedSeconds" : 0.154989595,
+    "wallClockSeconds" : 3.727745454,
+    "messagesPerSecond" : 804.7759797496087,
+    "idealSeconds" : 3.0,
+    "efficiency" : 0.8047759797496088,
+    "timeToFirstMessageSeconds" : 0.015339819999999999,
+    "peakConcurrentHandlers" : 100,
+    "deliveryLatencyMs" : {
+      "count" : 3000,
+      "mean" : 1909.2856666666667,
+      "p50" : 1945.0,
+      "p95" : 3455.0,
+      "p99" : 3679.0,
+      "max" : 3680.0
+    },
+    "messagesHandled" : 3000,
+    "duplicates" : 0,
+    "missing" : 0,
+    "orderViolations" : 355
+  },
+  "checks" : {
+    "passed" : true,
+    "failures" : [ ]
+  },
+  "timeline" : {
+    "bucketMs" : 1000,
+    "series" : {
+      "messagesPerSecond" : [ 800, 757, 800, 643 ],
+      "busyHandlers" : [ 83.395, 80.037, 81.476, 55.397 ]
+    }
+  }
+}
