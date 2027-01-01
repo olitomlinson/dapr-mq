@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -237,6 +238,119 @@ func TestCancellingTheContextEndsTheStream(t *testing.T) {
 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("want context.Canceled, got %v", err)
+	}
+}
+
+// --- Resuming a session on another stream ---
+
+func TestConsumeSessionResumingSendsTheTokenAndHeldLocksAndRedeliversThemOnThisStream(t *testing.T) {
+	first := newConsumeScript()
+	client := newGRPCClient(t, &fakeServer{consume: first.serve(assigned("s1"), delivered("L1", `{"n":1}`))}, nil)
+	var id, token string
+	stream, err := client.ConsumeSession(bg, "q", &ConsumeSessionOptions{OnAssigned: func(s, t string) { id, token = s, t }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	held, err := stream.Receive()
+	if err != nil || id != "s1" || token != "T" {
+		t.Fatalf("%v, assigned %q %q", err, id, token)
+	}
+
+	second := newConsumeScript()
+	client = newGRPCClient(t, &fakeServer{consume: second.serve(assigned("s1"), delivered("L2", `{}`))}, nil)
+	stream, err = client.ConsumeSession(bg, "q", &ConsumeSessionOptions{SessionID: id, ResumeToken: token, HeldDeliveries: []*SessionDelivery{held}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	if start := <-second.start; start.GetSessionId() != "s1" || start.ResumeToken != "T" || !slices.Equal(start.HeldLockIds, []string{"L1"}) {
+		t.Fatalf("start = %+v", start)
+	}
+	for _, want := range []string{"L1", "L2"} {
+		d, err := stream.Receive()
+		if err != nil || d.LockID != want || (want == "L1" && d.Text != `{"n":1}`) {
+			t.Fatalf("delivery = %+v, %v", d, err)
+		}
+		if err := d.Ack(); err != nil {
+			t.Fatal(err)
+		}
+		if got := receiveSettled(t, second); got.GetAck().GetLockId() != want {
+			t.Fatalf("settled = %+v", got)
+		}
+	}
+}
+
+func TestConsumeSessionFailingToResumeDoesNotReturnHeldDeliveries(t *testing.T) {
+	client := newGRPCClient(t, &fakeServer{consume: newConsumeScript().serve(sessionLost("lease ran out"))}, nil)
+	stream, err := client.ConsumeSession(bg, "q", &ConsumeSessionOptions{SessionID: "s1", ResumeToken: "T", HeldDeliveries: []*SessionDelivery{{LockID: "L1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+
+	_, err = stream.Receive()
+
+	requireCode(t, err, CodeSessionLost)
+}
+
+func TestConsumeSessionServerDrainingEndsTheStreamWithoutSayingTheSessionIsDrained(t *testing.T) {
+	client := newGRPCClient(t, &fakeServer{consume: func(stream pb.DaprMQ_ConsumeSessionServer) error {
+		_, _ = stream.Recv() // the start
+		if err := stream.Send(assigned("s1")); err != nil {
+			return err
+		}
+		_ = stream.Send(&pb.ConsumeSessionResponse{Payload: &pb.ConsumeSessionResponse_Draining{Draining: &pb.ConsumeSessionDraining{}}})
+		_ = stream.Send(delivered("L1", `1`))
+		_, _ = stream.Recv() // the client closes it
+		return nil
+	}}, nil)
+	stream, err := client.ConsumeSession(bg, "q", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if d, err := stream.Receive(); !errors.Is(err, io.EOF) || stream.Drained() {
+		t.Fatalf("Receive = %+v, %v; drained %v", d, err, stream.Drained())
+	}
+}
+
+func TestConsumeSessionSettleRejectedIsReportedAndTheStreamCarriesOn(t *testing.T) {
+	script := newConsumeScript()
+	client := newGRPCClient(t, &fakeServer{consume: script.serve(assigned("s1"), settleRejected("L0", "LOCK_NOT_FOUND"), delivered("L1", `1`), drained("s1"))}, nil)
+	var rejected string
+	var reason error
+	stream, err := client.ConsumeSession(bg, "q", &ConsumeSessionOptions{OnSettleFailed: func(lockID string, err error) { rejected, reason = lockID, err }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+
+	d, err := stream.Receive()
+	if err != nil || d.LockID != "L1" || rejected != "L0" {
+		t.Fatalf("delivery = %+v, %v; rejected %q", d, err, rejected)
+	}
+	requireCode(t, reason, CodeLockNotFound)
+	if _, err := stream.Receive(); !errors.Is(err, io.EOF) || !stream.Drained() {
+		t.Fatalf("Receive = %v, drained %v", err, stream.Drained())
+	}
+}
+
+func TestConsumeSessionStopDeliveringTellsTheServerWhatIsStillRunning(t *testing.T) {
+	script := newConsumeScript()
+	client := newGRPCClient(t, &fakeServer{consume: script.serve(assigned("s1"))}, nil)
+	stream, err := client.ConsumeSession(bg, "q", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+
+	if err := stream.StopDelivering([]string{"L1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := receiveSettled(t, script); !slices.Equal(got.GetStopping().GetRunningLockIds(), []string{"L1"}) {
+		t.Fatalf("sent %+v", got)
 	}
 }
 

@@ -266,6 +266,21 @@ type ConsumeSessionOptions struct {
 	// SessionIdleTimeout ends the stream (io.EOF) once no message has arrived for this long,
 	// releasing the session. Default: the lease duration.
 	SessionIdleTimeout time.Duration
+	// ResumeToken, with SessionID, carries on with a session claimed by a stream that broke, or ended
+	// because its server was shutting down (see [SessionStream.Drained]): both come from that stream's
+	// OnAssigned. The server keeps the session for it until its lease runs out, after which Receive
+	// returns CodeSessionLost. If the session can't be reached, it returns a gRPC Unavailable error: try again.
+	ResumeToken string
+	// HeldDeliveries, with ResumeToken, are the earlier stream's deliveries still held, or settled without
+	// knowing that the settlement arrived (at most 1000). Receive returns them again first, to settle on this
+	// stream. The server returns the session's other items to their positions, without counting a delivery.
+	HeldDeliveries []*SessionDelivery
+	// OnAssigned, if set, is called from Receive when the session is claimed or resumed. The token is
+	// for ResumeToken, and stays the same however often the session is resumed.
+	OnAssigned func(sessionID, resumeToken string)
+	// OnSettleFailed, if set, is called from Receive when the server rejects an Ack, Nack or DeadLetter.
+	// The stream carries on. CodeLockNotFound after resuming means it was already settled.
+	OnSettleFailed func(lockID string, err error)
 }
 
 // ConsumeOptions configures [Client.Consume]. A nil value uses the defaults.

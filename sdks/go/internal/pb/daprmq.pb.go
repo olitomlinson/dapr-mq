@@ -2608,6 +2608,7 @@ type ConsumeSessionRequest struct {
 	//	*ConsumeSessionRequest_Ack
 	//	*ConsumeSessionRequest_DeadLetter
 	//	*ConsumeSessionRequest_Nack
+	//	*ConsumeSessionRequest_Stopping
 	Payload       isConsumeSessionRequest_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2686,6 +2687,15 @@ func (x *ConsumeSessionRequest) GetNack() *ConsumeSessionNack {
 	return nil
 }
 
+func (x *ConsumeSessionRequest) GetStopping() *ConsumeSessionStopping {
+	if x != nil {
+		if x, ok := x.Payload.(*ConsumeSessionRequest_Stopping); ok {
+			return x.Stopping
+		}
+	}
+	return nil
+}
+
 type isConsumeSessionRequest_Payload interface {
 	isConsumeSessionRequest_Payload()
 }
@@ -2711,6 +2721,11 @@ type ConsumeSessionRequest_Nack struct {
 	Nack *ConsumeSessionNack `protobuf:"bytes,4,opt,name=nack,proto3,oneof"`
 }
 
+type ConsumeSessionRequest_Stopping struct {
+	// The client is shutting down: deliver nothing more and return what no handler is running.
+	Stopping *ConsumeSessionStopping `protobuf:"bytes,5,opt,name=stopping,proto3,oneof"`
+}
+
 func (*ConsumeSessionRequest_Start) isConsumeSessionRequest_Payload() {}
 
 func (*ConsumeSessionRequest_Ack) isConsumeSessionRequest_Payload() {}
@@ -2718,6 +2733,8 @@ func (*ConsumeSessionRequest_Ack) isConsumeSessionRequest_Payload() {}
 func (*ConsumeSessionRequest_DeadLetter) isConsumeSessionRequest_Payload() {}
 
 func (*ConsumeSessionRequest_Nack) isConsumeSessionRequest_Payload() {}
+
+func (*ConsumeSessionRequest_Stopping) isConsumeSessionRequest_Payload() {}
 
 // Claims a session (any-available or targeted) and configures the managed dequeue loop. Must be
 // the first message sent on a ConsumeSession stream.
@@ -2739,8 +2756,16 @@ type ConsumeSessionStart struct {
 	// than holding it and its lease indefinitely. 0/unset = default to lease_seconds. Mirrors Azure
 	// Service Bus's ServiceBusSessionProcessorOptions.SessionIdleTimeout.
 	SessionIdleTimeoutSeconds int32 `protobuf:"varint,5,opt,name=session_idle_timeout_seconds,json=sessionIdleTimeoutSeconds,proto3" json:"session_idle_timeout_seconds,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// Resume a session claimed on an earlier stream that broke or was drained: the token from its
+	// SessionAssigned. Needs session_id. Answered with SessionAssigned, or SessionLost if the lease has
+	// run out. The earlier stream, if it's still open, loses the session.
+	ResumeToken string `protobuf:"bytes,6,opt,name=resume_token,json=resumeToken,proto3" json:"resume_token,omitempty"`
+	// With resume_token: every item the client still holds or has settled without knowing that the settle
+	// arrived (at most 1000). Any other item delivered on the earlier stream never reached the client, so
+	// it returns to its position in the session, without counting as a delivery.
+	HeldLockIds   []string `protobuf:"bytes,7,rep,name=held_lock_ids,json=heldLockIds,proto3" json:"held_lock_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ConsumeSessionStart) Reset() {
@@ -2806,6 +2831,20 @@ func (x *ConsumeSessionStart) GetSessionIdleTimeoutSeconds() int32 {
 		return x.SessionIdleTimeoutSeconds
 	}
 	return 0
+}
+
+func (x *ConsumeSessionStart) GetResumeToken() string {
+	if x != nil {
+		return x.ResumeToken
+	}
+	return ""
+}
+
+func (x *ConsumeSessionStart) GetHeldLockIds() []string {
+	if x != nil {
+		return x.HeldLockIds
+	}
+	return nil
 }
 
 // Acknowledge and permanently remove a previously delivered item.
@@ -2943,6 +2982,52 @@ func (x *ConsumeSessionNack) GetLockId() string {
 	return ""
 }
 
+type ConsumeSessionStopping struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Items handlers are still running. The server returns every other unsettled item to its position at once,
+	// without counting it as a delivery, and keeps the lease until the client closes the stream.
+	RunningLockIds []string `protobuf:"bytes,1,rep,name=running_lock_ids,json=runningLockIds,proto3" json:"running_lock_ids,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ConsumeSessionStopping) Reset() {
+	*x = ConsumeSessionStopping{}
+	mi := &file_daprmq_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConsumeSessionStopping) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConsumeSessionStopping) ProtoMessage() {}
+
+func (x *ConsumeSessionStopping) ProtoReflect() protoreflect.Message {
+	mi := &file_daprmq_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConsumeSessionStopping.ProtoReflect.Descriptor instead.
+func (*ConsumeSessionStopping) Descriptor() ([]byte, []int) {
+	return file_daprmq_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *ConsumeSessionStopping) GetRunningLockIds() []string {
+	if x != nil {
+		return x.RunningLockIds
+	}
+	return nil
+}
+
 // Server -> client frame on the ConsumeSession stream.
 type ConsumeSessionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2953,6 +3038,7 @@ type ConsumeSessionResponse struct {
 	//	*ConsumeSessionResponse_Error
 	//	*ConsumeSessionResponse_SessionLost
 	//	*ConsumeSessionResponse_SessionDrained
+	//	*ConsumeSessionResponse_Draining
 	Payload       isConsumeSessionResponse_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2960,7 +3046,7 @@ type ConsumeSessionResponse struct {
 
 func (x *ConsumeSessionResponse) Reset() {
 	*x = ConsumeSessionResponse{}
-	mi := &file_daprmq_proto_msgTypes[39]
+	mi := &file_daprmq_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2972,7 +3058,7 @@ func (x *ConsumeSessionResponse) String() string {
 func (*ConsumeSessionResponse) ProtoMessage() {}
 
 func (x *ConsumeSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[39]
+	mi := &file_daprmq_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2985,7 +3071,7 @@ func (x *ConsumeSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeSessionResponse.ProtoReflect.Descriptor instead.
 func (*ConsumeSessionResponse) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{39}
+	return file_daprmq_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ConsumeSessionResponse) GetPayload() isConsumeSessionResponse_Payload {
@@ -3040,6 +3126,15 @@ func (x *ConsumeSessionResponse) GetSessionDrained() *SessionDrained {
 	return nil
 }
 
+func (x *ConsumeSessionResponse) GetDraining() *ConsumeSessionDraining {
+	if x != nil {
+		if x, ok := x.Payload.(*ConsumeSessionResponse_Draining); ok {
+			return x.Draining
+		}
+	}
+	return nil
+}
+
 type isConsumeSessionResponse_Payload interface {
 	isConsumeSessionResponse_Payload()
 }
@@ -3055,8 +3150,9 @@ type ConsumeSessionResponse_Delivered struct {
 }
 
 type ConsumeSessionResponse_Error struct {
-	// Terminal - no further messages follow. The initial claim failed (see AcceptSession's
-	// ErrorCode table) or the stream's first message wasn't Start.
+	// With lock_id: that item's Ack, Nack or DeadLetter was rejected, and the stream carries on.
+	// Without: terminal - no further messages follow. The initial claim failed (see AcceptSession's
+	// ErrorCode table) or the stream's first message wasn't a valid Start.
 	Error *SessionError `protobuf:"bytes,3,opt,name=error,proto3,oneof"`
 }
 
@@ -3075,6 +3171,12 @@ type ConsumeSessionResponse_SessionDrained struct {
 	SessionDrained *SessionDrained `protobuf:"bytes,5,opt,name=session_drained,json=sessionDrained,proto3,oneof"`
 }
 
+type ConsumeSessionResponse_Draining struct {
+	// This server is shutting down and delivers nothing more. Close the stream, which keeps the lease,
+	// and resume the session on a new one.
+	Draining *ConsumeSessionDraining `protobuf:"bytes,6,opt,name=draining,proto3,oneof"`
+}
+
 func (*ConsumeSessionResponse_SessionAssigned) isConsumeSessionResponse_Payload() {}
 
 func (*ConsumeSessionResponse_Delivered) isConsumeSessionResponse_Payload() {}
@@ -3085,18 +3187,58 @@ func (*ConsumeSessionResponse_SessionLost) isConsumeSessionResponse_Payload() {}
 
 func (*ConsumeSessionResponse_SessionDrained) isConsumeSessionResponse_Payload() {}
 
+func (*ConsumeSessionResponse_Draining) isConsumeSessionResponse_Payload() {}
+
+type ConsumeSessionDraining struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConsumeSessionDraining) Reset() {
+	*x = ConsumeSessionDraining{}
+	mi := &file_daprmq_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConsumeSessionDraining) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConsumeSessionDraining) ProtoMessage() {}
+
+func (x *ConsumeSessionDraining) ProtoReflect() protoreflect.Message {
+	mi := &file_daprmq_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConsumeSessionDraining.ProtoReflect.Descriptor instead.
+func (*ConsumeSessionDraining) Descriptor() ([]byte, []int) {
+	return file_daprmq_proto_rawDescGZIP(), []int{41}
+}
+
 // Sent once, immediately after AcceptSession succeeds server-side.
 type SessionAssigned struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	SessionId      string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	LeaseExpiresAt float64                `protobuf:"fixed64,2,opt,name=lease_expires_at,json=leaseExpiresAt,proto3" json:"lease_expires_at,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Resumes this session on another stream while its lease lasts. The same for every stream of one claim.
+	ResumeToken   string `protobuf:"bytes,3,opt,name=resume_token,json=resumeToken,proto3" json:"resume_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SessionAssigned) Reset() {
 	*x = SessionAssigned{}
-	mi := &file_daprmq_proto_msgTypes[40]
+	mi := &file_daprmq_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3108,7 +3250,7 @@ func (x *SessionAssigned) String() string {
 func (*SessionAssigned) ProtoMessage() {}
 
 func (x *SessionAssigned) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[40]
+	mi := &file_daprmq_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3121,7 +3263,7 @@ func (x *SessionAssigned) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionAssigned.ProtoReflect.Descriptor instead.
 func (*SessionAssigned) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{40}
+	return file_daprmq_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SessionAssigned) GetSessionId() string {
@@ -3136,6 +3278,13 @@ func (x *SessionAssigned) GetLeaseExpiresAt() float64 {
 		return x.LeaseExpiresAt
 	}
 	return 0
+}
+
+func (x *SessionAssigned) GetResumeToken() string {
+	if x != nil {
+		return x.ResumeToken
+	}
+	return ""
 }
 
 // One delivered, locked item - the streaming equivalent of one DequeueLockedSuccess entry.
@@ -3174,7 +3323,7 @@ type SessionDelivered struct {
 
 func (x *SessionDelivered) Reset() {
 	*x = SessionDelivered{}
-	mi := &file_daprmq_proto_msgTypes[41]
+	mi := &file_daprmq_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3186,7 +3335,7 @@ func (x *SessionDelivered) String() string {
 func (*SessionDelivered) ProtoMessage() {}
 
 func (x *SessionDelivered) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[41]
+	mi := &file_daprmq_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3199,7 +3348,7 @@ func (x *SessionDelivered) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionDelivered.ProtoReflect.Descriptor instead.
 func (*SessionDelivered) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{41}
+	return file_daprmq_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *SessionDelivered) GetLockId() string {
@@ -3324,15 +3473,17 @@ func (*SessionDelivered_PayloadRaw) isSessionDelivered_Body() {}
 type SessionError struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// e.g. SESSION_NOT_FOUND, SESSION_LOCKED, NO_SESSIONS_AVAILABLE, SESSION_ACTOR_UNAVAILABLE
-	ErrorCode     string `protobuf:"bytes,1,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
-	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	ErrorCode string `protobuf:"bytes,1,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	Message   string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	// Set when a settle was rejected: the item it was for.
+	LockId        string `protobuf:"bytes,3,opt,name=lock_id,json=lockId,proto3" json:"lock_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SessionError) Reset() {
 	*x = SessionError{}
-	mi := &file_daprmq_proto_msgTypes[42]
+	mi := &file_daprmq_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3344,7 +3495,7 @@ func (x *SessionError) String() string {
 func (*SessionError) ProtoMessage() {}
 
 func (x *SessionError) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[42]
+	mi := &file_daprmq_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3357,7 +3508,7 @@ func (x *SessionError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionError.ProtoReflect.Descriptor instead.
 func (*SessionError) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{42}
+	return file_daprmq_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *SessionError) GetErrorCode() string {
@@ -3374,6 +3525,13 @@ func (x *SessionError) GetMessage() string {
 	return ""
 }
 
+func (x *SessionError) GetLockId() string {
+	if x != nil {
+		return x.LockId
+	}
+	return ""
+}
+
 // Terminal - the lease could not be maintained after a successful claim.
 type SessionLost struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3384,7 +3542,7 @@ type SessionLost struct {
 
 func (x *SessionLost) Reset() {
 	*x = SessionLost{}
-	mi := &file_daprmq_proto_msgTypes[43]
+	mi := &file_daprmq_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3396,7 +3554,7 @@ func (x *SessionLost) String() string {
 func (*SessionLost) ProtoMessage() {}
 
 func (x *SessionLost) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[43]
+	mi := &file_daprmq_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3409,7 +3567,7 @@ func (x *SessionLost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionLost.ProtoReflect.Descriptor instead.
 func (*SessionLost) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{43}
+	return file_daprmq_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SessionLost) GetMessage() string {
@@ -3430,7 +3588,7 @@ type SessionDrained struct {
 
 func (x *SessionDrained) Reset() {
 	*x = SessionDrained{}
-	mi := &file_daprmq_proto_msgTypes[44]
+	mi := &file_daprmq_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3442,7 +3600,7 @@ func (x *SessionDrained) String() string {
 func (*SessionDrained) ProtoMessage() {}
 
 func (x *SessionDrained) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[44]
+	mi := &file_daprmq_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3455,7 +3613,7 @@ func (x *SessionDrained) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionDrained.ProtoReflect.Descriptor instead.
 func (*SessionDrained) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{44}
+	return file_daprmq_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SessionDrained) GetSessionId() string {
@@ -3483,7 +3641,7 @@ type ConsumeRequest struct {
 
 func (x *ConsumeRequest) Reset() {
 	*x = ConsumeRequest{}
-	mi := &file_daprmq_proto_msgTypes[45]
+	mi := &file_daprmq_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3495,7 +3653,7 @@ func (x *ConsumeRequest) String() string {
 func (*ConsumeRequest) ProtoMessage() {}
 
 func (x *ConsumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[45]
+	mi := &file_daprmq_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3508,7 +3666,7 @@ func (x *ConsumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeRequest.ProtoReflect.Descriptor instead.
 func (*ConsumeRequest) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{45}
+	return file_daprmq_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ConsumeRequest) GetPayload() isConsumeRequest_Payload {
@@ -3654,7 +3812,7 @@ type ConsumeStart struct {
 
 func (x *ConsumeStart) Reset() {
 	*x = ConsumeStart{}
-	mi := &file_daprmq_proto_msgTypes[46]
+	mi := &file_daprmq_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3666,7 +3824,7 @@ func (x *ConsumeStart) String() string {
 func (*ConsumeStart) ProtoMessage() {}
 
 func (x *ConsumeStart) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[46]
+	mi := &file_daprmq_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3679,7 +3837,7 @@ func (x *ConsumeStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeStart.ProtoReflect.Descriptor instead.
 func (*ConsumeStart) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{46}
+	return file_daprmq_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ConsumeStart) GetQueueId() string {
@@ -3743,7 +3901,7 @@ type ConsumeHeldLock struct {
 
 func (x *ConsumeHeldLock) Reset() {
 	*x = ConsumeHeldLock{}
-	mi := &file_daprmq_proto_msgTypes[47]
+	mi := &file_daprmq_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3755,7 +3913,7 @@ func (x *ConsumeHeldLock) String() string {
 func (*ConsumeHeldLock) ProtoMessage() {}
 
 func (x *ConsumeHeldLock) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[47]
+	mi := &file_daprmq_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3768,7 +3926,7 @@ func (x *ConsumeHeldLock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeHeldLock.ProtoReflect.Descriptor instead.
 func (*ConsumeHeldLock) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{47}
+	return file_daprmq_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ConsumeHeldLock) GetLockId() string {
@@ -3794,7 +3952,7 @@ type ConsumeStarted struct {
 
 func (x *ConsumeStarted) Reset() {
 	*x = ConsumeStarted{}
-	mi := &file_daprmq_proto_msgTypes[48]
+	mi := &file_daprmq_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3806,7 +3964,7 @@ func (x *ConsumeStarted) String() string {
 func (*ConsumeStarted) ProtoMessage() {}
 
 func (x *ConsumeStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[48]
+	mi := &file_daprmq_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3819,7 +3977,7 @@ func (x *ConsumeStarted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeStarted.ProtoReflect.Descriptor instead.
 func (*ConsumeStarted) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{48}
+	return file_daprmq_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ConsumeStarted) GetLockIds() []string {
@@ -3842,7 +4000,7 @@ type ConsumeStopping struct {
 
 func (x *ConsumeStopping) Reset() {
 	*x = ConsumeStopping{}
-	mi := &file_daprmq_proto_msgTypes[49]
+	mi := &file_daprmq_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3854,7 +4012,7 @@ func (x *ConsumeStopping) String() string {
 func (*ConsumeStopping) ProtoMessage() {}
 
 func (x *ConsumeStopping) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[49]
+	mi := &file_daprmq_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3867,7 +4025,7 @@ func (x *ConsumeStopping) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeStopping.ProtoReflect.Descriptor instead.
 func (*ConsumeStopping) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{49}
+	return file_daprmq_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ConsumeStopping) GetRunningLockIds() []string {
@@ -3886,7 +4044,7 @@ type ConsumeAck struct {
 
 func (x *ConsumeAck) Reset() {
 	*x = ConsumeAck{}
-	mi := &file_daprmq_proto_msgTypes[50]
+	mi := &file_daprmq_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3898,7 +4056,7 @@ func (x *ConsumeAck) String() string {
 func (*ConsumeAck) ProtoMessage() {}
 
 func (x *ConsumeAck) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[50]
+	mi := &file_daprmq_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3911,7 +4069,7 @@ func (x *ConsumeAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeAck.ProtoReflect.Descriptor instead.
 func (*ConsumeAck) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{50}
+	return file_daprmq_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ConsumeAck) GetLockId() string {
@@ -3930,7 +4088,7 @@ type ConsumeNack struct {
 
 func (x *ConsumeNack) Reset() {
 	*x = ConsumeNack{}
-	mi := &file_daprmq_proto_msgTypes[51]
+	mi := &file_daprmq_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3942,7 +4100,7 @@ func (x *ConsumeNack) String() string {
 func (*ConsumeNack) ProtoMessage() {}
 
 func (x *ConsumeNack) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[51]
+	mi := &file_daprmq_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3955,7 +4113,7 @@ func (x *ConsumeNack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeNack.ProtoReflect.Descriptor instead.
 func (*ConsumeNack) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{51}
+	return file_daprmq_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ConsumeNack) GetLockId() string {
@@ -3974,7 +4132,7 @@ type ConsumeDeadLetter struct {
 
 func (x *ConsumeDeadLetter) Reset() {
 	*x = ConsumeDeadLetter{}
-	mi := &file_daprmq_proto_msgTypes[52]
+	mi := &file_daprmq_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3986,7 +4144,7 @@ func (x *ConsumeDeadLetter) String() string {
 func (*ConsumeDeadLetter) ProtoMessage() {}
 
 func (x *ConsumeDeadLetter) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[52]
+	mi := &file_daprmq_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3999,7 +4157,7 @@ func (x *ConsumeDeadLetter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeDeadLetter.ProtoReflect.Descriptor instead.
 func (*ConsumeDeadLetter) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{52}
+	return file_daprmq_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ConsumeDeadLetter) GetLockId() string {
@@ -4026,7 +4184,7 @@ type ConsumeResponse struct {
 
 func (x *ConsumeResponse) Reset() {
 	*x = ConsumeResponse{}
-	mi := &file_daprmq_proto_msgTypes[53]
+	mi := &file_daprmq_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4038,7 +4196,7 @@ func (x *ConsumeResponse) String() string {
 func (*ConsumeResponse) ProtoMessage() {}
 
 func (x *ConsumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[53]
+	mi := &file_daprmq_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4051,7 +4209,7 @@ func (x *ConsumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeResponse.ProtoReflect.Descriptor instead.
 func (*ConsumeResponse) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{53}
+	return file_daprmq_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ConsumeResponse) GetPayload() isConsumeResponse_Payload {
@@ -4156,7 +4314,7 @@ type ConsumeDraining struct {
 
 func (x *ConsumeDraining) Reset() {
 	*x = ConsumeDraining{}
-	mi := &file_daprmq_proto_msgTypes[54]
+	mi := &file_daprmq_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4168,7 +4326,7 @@ func (x *ConsumeDraining) String() string {
 func (*ConsumeDraining) ProtoMessage() {}
 
 func (x *ConsumeDraining) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[54]
+	mi := &file_daprmq_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4181,7 +4339,7 @@ func (x *ConsumeDraining) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeDraining.ProtoReflect.Descriptor instead.
 func (*ConsumeDraining) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{54}
+	return file_daprmq_proto_rawDescGZIP(), []int{56}
 }
 
 // One delivered, locked item.
@@ -4222,7 +4380,7 @@ type ConsumeDelivered struct {
 
 func (x *ConsumeDelivered) Reset() {
 	*x = ConsumeDelivered{}
-	mi := &file_daprmq_proto_msgTypes[55]
+	mi := &file_daprmq_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4234,7 +4392,7 @@ func (x *ConsumeDelivered) String() string {
 func (*ConsumeDelivered) ProtoMessage() {}
 
 func (x *ConsumeDelivered) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[55]
+	mi := &file_daprmq_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4247,7 +4405,7 @@ func (x *ConsumeDelivered) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeDelivered.ProtoReflect.Descriptor instead.
 func (*ConsumeDelivered) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{55}
+	return file_daprmq_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ConsumeDelivered) GetLockId() string {
@@ -4386,7 +4544,7 @@ type ConsumeSettleFailed struct {
 
 func (x *ConsumeSettleFailed) Reset() {
 	*x = ConsumeSettleFailed{}
-	mi := &file_daprmq_proto_msgTypes[56]
+	mi := &file_daprmq_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4398,7 +4556,7 @@ func (x *ConsumeSettleFailed) String() string {
 func (*ConsumeSettleFailed) ProtoMessage() {}
 
 func (x *ConsumeSettleFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[56]
+	mi := &file_daprmq_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4411,7 +4569,7 @@ func (x *ConsumeSettleFailed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeSettleFailed.ProtoReflect.Descriptor instead.
 func (*ConsumeSettleFailed) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{56}
+	return file_daprmq_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ConsumeSettleFailed) GetLockId() string {
@@ -4448,7 +4606,7 @@ type ConsumeLockLost struct {
 
 func (x *ConsumeLockLost) Reset() {
 	*x = ConsumeLockLost{}
-	mi := &file_daprmq_proto_msgTypes[57]
+	mi := &file_daprmq_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4460,7 +4618,7 @@ func (x *ConsumeLockLost) String() string {
 func (*ConsumeLockLost) ProtoMessage() {}
 
 func (x *ConsumeLockLost) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[57]
+	mi := &file_daprmq_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4473,7 +4631,7 @@ func (x *ConsumeLockLost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeLockLost.ProtoReflect.Descriptor instead.
 func (*ConsumeLockLost) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{57}
+	return file_daprmq_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ConsumeLockLost) GetLockId() string {
@@ -4500,7 +4658,7 @@ type ConsumeError struct {
 
 func (x *ConsumeError) Reset() {
 	*x = ConsumeError{}
-	mi := &file_daprmq_proto_msgTypes[58]
+	mi := &file_daprmq_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4512,7 +4670,7 @@ func (x *ConsumeError) String() string {
 func (*ConsumeError) ProtoMessage() {}
 
 func (x *ConsumeError) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[58]
+	mi := &file_daprmq_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4525,7 +4683,7 @@ func (x *ConsumeError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsumeError.ProtoReflect.Descriptor instead.
 func (*ConsumeError) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{58}
+	return file_daprmq_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ConsumeError) GetErrorCode() string {
@@ -4551,7 +4709,7 @@ type GetObjectRequest struct {
 
 func (x *GetObjectRequest) Reset() {
 	*x = GetObjectRequest{}
-	mi := &file_daprmq_proto_msgTypes[59]
+	mi := &file_daprmq_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4563,7 +4721,7 @@ func (x *GetObjectRequest) String() string {
 func (*GetObjectRequest) ProtoMessage() {}
 
 func (x *GetObjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[59]
+	mi := &file_daprmq_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4576,7 +4734,7 @@ func (x *GetObjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetObjectRequest.ProtoReflect.Descriptor instead.
 func (*GetObjectRequest) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{59}
+	return file_daprmq_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *GetObjectRequest) GetObjectClaimToken() string {
@@ -4598,7 +4756,7 @@ type ObjectChunk struct {
 
 func (x *ObjectChunk) Reset() {
 	*x = ObjectChunk{}
-	mi := &file_daprmq_proto_msgTypes[60]
+	mi := &file_daprmq_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4610,7 +4768,7 @@ func (x *ObjectChunk) String() string {
 func (*ObjectChunk) ProtoMessage() {}
 
 func (x *ObjectChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_daprmq_proto_msgTypes[60]
+	mi := &file_daprmq_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4623,7 +4781,7 @@ func (x *ObjectChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObjectChunk.ProtoReflect.Descriptor instead.
 func (*ObjectChunk) Descriptor() ([]byte, []int) {
-	return file_daprmq_proto_rawDescGZIP(), []int{60}
+	return file_daprmq_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ObjectChunk) GetData() []byte {
@@ -4844,39 +5002,47 @@ const file_daprmq_proto_rawDesc = "" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x19\n" +
 	"\blease_id\x18\x03 \x01(\tR\aleaseId\"2\n" +
 	"\x16ReleaseSessionResponse\x12\x18\n" +
-	"\asuccess\x18\x01 \x01(\bR\asuccess\"\xfd\x01\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\"\xbb\x02\n" +
 	"\x15ConsumeSessionRequest\x123\n" +
 	"\x05start\x18\x01 \x01(\v2\x1b.daprmq.ConsumeSessionStartH\x00R\x05start\x12-\n" +
 	"\x03ack\x18\x02 \x01(\v2\x19.daprmq.ConsumeSessionAckH\x00R\x03ack\x12C\n" +
 	"\vdead_letter\x18\x03 \x01(\v2 .daprmq.ConsumeSessionDeadLetterH\x00R\n" +
 	"deadLetter\x120\n" +
-	"\x04nack\x18\x04 \x01(\v2\x1a.daprmq.ConsumeSessionNackH\x00R\x04nackB\t\n" +
-	"\apayload\"\xf0\x01\n" +
+	"\x04nack\x18\x04 \x01(\v2\x1a.daprmq.ConsumeSessionNackH\x00R\x04nack\x12<\n" +
+	"\bstopping\x18\x05 \x01(\v2\x1e.daprmq.ConsumeSessionStoppingH\x00R\bstoppingB\t\n" +
+	"\apayload\"\xb7\x02\n" +
 	"\x13ConsumeSessionStart\x12\x19\n" +
 	"\bqueue_id\x18\x01 \x01(\tR\aqueueId\x12\"\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tH\x00R\tsessionId\x88\x01\x01\x12#\n" +
 	"\rlease_seconds\x18\x03 \x01(\x05R\fleaseSeconds\x12%\n" +
 	"\x0eprefetch_count\x18\x04 \x01(\x05R\rprefetchCount\x12?\n" +
-	"\x1csession_idle_timeout_seconds\x18\x05 \x01(\x05R\x19sessionIdleTimeoutSecondsB\r\n" +
+	"\x1csession_idle_timeout_seconds\x18\x05 \x01(\x05R\x19sessionIdleTimeoutSeconds\x12!\n" +
+	"\fresume_token\x18\x06 \x01(\tR\vresumeToken\x12\"\n" +
+	"\rheld_lock_ids\x18\a \x03(\tR\vheldLockIdsB\r\n" +
 	"\v_session_id\",\n" +
 	"\x11ConsumeSessionAck\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\"3\n" +
 	"\x18ConsumeSessionDeadLetter\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\"-\n" +
 	"\x12ConsumeSessionNack\x12\x17\n" +
-	"\alock_id\x18\x01 \x01(\tR\x06lockId\"\xce\x02\n" +
+	"\alock_id\x18\x01 \x01(\tR\x06lockId\"B\n" +
+	"\x16ConsumeSessionStopping\x12(\n" +
+	"\x10running_lock_ids\x18\x01 \x03(\tR\x0erunningLockIds\"\x8c\x03\n" +
 	"\x16ConsumeSessionResponse\x12D\n" +
 	"\x10session_assigned\x18\x01 \x01(\v2\x17.daprmq.SessionAssignedH\x00R\x0fsessionAssigned\x128\n" +
 	"\tdelivered\x18\x02 \x01(\v2\x18.daprmq.SessionDeliveredH\x00R\tdelivered\x12,\n" +
 	"\x05error\x18\x03 \x01(\v2\x14.daprmq.SessionErrorH\x00R\x05error\x128\n" +
 	"\fsession_lost\x18\x04 \x01(\v2\x13.daprmq.SessionLostH\x00R\vsessionLost\x12A\n" +
-	"\x0fsession_drained\x18\x05 \x01(\v2\x16.daprmq.SessionDrainedH\x00R\x0esessionDrainedB\t\n" +
-	"\apayload\"Z\n" +
+	"\x0fsession_drained\x18\x05 \x01(\v2\x16.daprmq.SessionDrainedH\x00R\x0esessionDrained\x12<\n" +
+	"\bdraining\x18\x06 \x01(\v2\x1e.daprmq.ConsumeSessionDrainingH\x00R\bdrainingB\t\n" +
+	"\apayload\"\x18\n" +
+	"\x16ConsumeSessionDraining\"}\n" +
 	"\x0fSessionAssigned\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12(\n" +
-	"\x10lease_expires_at\x18\x02 \x01(\x01R\x0eleaseExpiresAt\"\xe6\x05\n" +
+	"\x10lease_expires_at\x18\x02 \x01(\x01R\x0eleaseExpiresAt\x12!\n" +
+	"\fresume_token\x18\x03 \x01(\tR\vresumeToken\"\xe6\x05\n" +
 	"\x10SessionDelivered\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\x12\x1a\n" +
 	"\apayload\x18\x02 \x01(\tH\x00R\apayload\x12!\n" +
@@ -4900,11 +5066,12 @@ const file_daprmq_proto_rawDesc = "" +
 	"\n" +
 	"_expiry_atB\x15\n" +
 	"\x13_expiry_ttl_secondsB\x1e\n" +
-	"\x1c_original_expiry_ttl_seconds\"G\n" +
+	"\x1c_original_expiry_ttl_seconds\"`\n" +
 	"\fSessionError\x12\x1d\n" +
 	"\n" +
 	"error_code\x18\x01 \x01(\tR\terrorCode\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"'\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x17\n" +
+	"\alock_id\x18\x03 \x01(\tR\x06lockId\"'\n" +
 	"\vSessionLost\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"/\n" +
 	"\x0eSessionDrained\x12\x1d\n" +
@@ -5030,7 +5197,7 @@ func file_daprmq_proto_rawDescGZIP() []byte {
 }
 
 var file_daprmq_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_daprmq_proto_msgTypes = make([]protoimpl.MessageInfo, 65)
+var file_daprmq_proto_msgTypes = make([]protoimpl.MessageInfo, 67)
 var file_daprmq_proto_goTypes = []any{
 	(ConsumeLockRenewal)(0),           // 0: daprmq.ConsumeLockRenewal
 	(*ApplicationProperties)(nil),     // 1: daprmq.ApplicationProperties
@@ -5072,38 +5239,40 @@ var file_daprmq_proto_goTypes = []any{
 	(*ConsumeSessionAck)(nil),         // 37: daprmq.ConsumeSessionAck
 	(*ConsumeSessionDeadLetter)(nil),  // 38: daprmq.ConsumeSessionDeadLetter
 	(*ConsumeSessionNack)(nil),        // 39: daprmq.ConsumeSessionNack
-	(*ConsumeSessionResponse)(nil),    // 40: daprmq.ConsumeSessionResponse
-	(*SessionAssigned)(nil),           // 41: daprmq.SessionAssigned
-	(*SessionDelivered)(nil),          // 42: daprmq.SessionDelivered
-	(*SessionError)(nil),              // 43: daprmq.SessionError
-	(*SessionLost)(nil),               // 44: daprmq.SessionLost
-	(*SessionDrained)(nil),            // 45: daprmq.SessionDrained
-	(*ConsumeRequest)(nil),            // 46: daprmq.ConsumeRequest
-	(*ConsumeStart)(nil),              // 47: daprmq.ConsumeStart
-	(*ConsumeHeldLock)(nil),           // 48: daprmq.ConsumeHeldLock
-	(*ConsumeStarted)(nil),            // 49: daprmq.ConsumeStarted
-	(*ConsumeStopping)(nil),           // 50: daprmq.ConsumeStopping
-	(*ConsumeAck)(nil),                // 51: daprmq.ConsumeAck
-	(*ConsumeNack)(nil),               // 52: daprmq.ConsumeNack
-	(*ConsumeDeadLetter)(nil),         // 53: daprmq.ConsumeDeadLetter
-	(*ConsumeResponse)(nil),           // 54: daprmq.ConsumeResponse
-	(*ConsumeDraining)(nil),           // 55: daprmq.ConsumeDraining
-	(*ConsumeDelivered)(nil),          // 56: daprmq.ConsumeDelivered
-	(*ConsumeSettleFailed)(nil),       // 57: daprmq.ConsumeSettleFailed
-	(*ConsumeLockLost)(nil),           // 58: daprmq.ConsumeLockLost
-	(*ConsumeError)(nil),              // 59: daprmq.ConsumeError
-	(*GetObjectRequest)(nil),          // 60: daprmq.GetObjectRequest
-	(*ObjectChunk)(nil),               // 61: daprmq.ObjectChunk
-	nil,                               // 62: daprmq.ApplicationProperties.ValuesEntry
-	nil,                               // 63: daprmq.EnqueueItem.ApplicationPropertiesEntry
-	nil,                               // 64: daprmq.SessionDelivered.ApplicationPropertiesEntry
-	nil,                               // 65: daprmq.ConsumeDelivered.ApplicationPropertiesEntry
-	(*timestamppb.Timestamp)(nil),     // 66: google.protobuf.Timestamp
+	(*ConsumeSessionStopping)(nil),    // 40: daprmq.ConsumeSessionStopping
+	(*ConsumeSessionResponse)(nil),    // 41: daprmq.ConsumeSessionResponse
+	(*ConsumeSessionDraining)(nil),    // 42: daprmq.ConsumeSessionDraining
+	(*SessionAssigned)(nil),           // 43: daprmq.SessionAssigned
+	(*SessionDelivered)(nil),          // 44: daprmq.SessionDelivered
+	(*SessionError)(nil),              // 45: daprmq.SessionError
+	(*SessionLost)(nil),               // 46: daprmq.SessionLost
+	(*SessionDrained)(nil),            // 47: daprmq.SessionDrained
+	(*ConsumeRequest)(nil),            // 48: daprmq.ConsumeRequest
+	(*ConsumeStart)(nil),              // 49: daprmq.ConsumeStart
+	(*ConsumeHeldLock)(nil),           // 50: daprmq.ConsumeHeldLock
+	(*ConsumeStarted)(nil),            // 51: daprmq.ConsumeStarted
+	(*ConsumeStopping)(nil),           // 52: daprmq.ConsumeStopping
+	(*ConsumeAck)(nil),                // 53: daprmq.ConsumeAck
+	(*ConsumeNack)(nil),               // 54: daprmq.ConsumeNack
+	(*ConsumeDeadLetter)(nil),         // 55: daprmq.ConsumeDeadLetter
+	(*ConsumeResponse)(nil),           // 56: daprmq.ConsumeResponse
+	(*ConsumeDraining)(nil),           // 57: daprmq.ConsumeDraining
+	(*ConsumeDelivered)(nil),          // 58: daprmq.ConsumeDelivered
+	(*ConsumeSettleFailed)(nil),       // 59: daprmq.ConsumeSettleFailed
+	(*ConsumeLockLost)(nil),           // 60: daprmq.ConsumeLockLost
+	(*ConsumeError)(nil),              // 61: daprmq.ConsumeError
+	(*GetObjectRequest)(nil),          // 62: daprmq.GetObjectRequest
+	(*ObjectChunk)(nil),               // 63: daprmq.ObjectChunk
+	nil,                               // 64: daprmq.ApplicationProperties.ValuesEntry
+	nil,                               // 65: daprmq.EnqueueItem.ApplicationPropertiesEntry
+	nil,                               // 66: daprmq.SessionDelivered.ApplicationPropertiesEntry
+	nil,                               // 67: daprmq.ConsumeDelivered.ApplicationPropertiesEntry
+	(*timestamppb.Timestamp)(nil),     // 68: google.protobuf.Timestamp
 }
 var file_daprmq_proto_depIdxs = []int32{
-	62, // 0: daprmq.ApplicationProperties.values:type_name -> daprmq.ApplicationProperties.ValuesEntry
-	66, // 1: daprmq.EnqueueItem.deliver_at:type_name -> google.protobuf.Timestamp
-	63, // 2: daprmq.EnqueueItem.application_properties:type_name -> daprmq.EnqueueItem.ApplicationPropertiesEntry
+	64, // 0: daprmq.ApplicationProperties.values:type_name -> daprmq.ApplicationProperties.ValuesEntry
+	68, // 1: daprmq.EnqueueItem.deliver_at:type_name -> google.protobuf.Timestamp
+	65, // 2: daprmq.EnqueueItem.application_properties:type_name -> daprmq.EnqueueItem.ApplicationPropertiesEntry
 	3,  // 3: daprmq.EnqueueRequest.items:type_name -> daprmq.EnqueueItem
 	10, // 4: daprmq.DequeueResponse.success:type_name -> daprmq.DequeueSuccess
 	11, // 5: daprmq.DequeueResponse.empty:type_name -> daprmq.DequeueEmpty
@@ -5122,61 +5291,63 @@ var file_daprmq_proto_depIdxs = []int32{
 	37, // 18: daprmq.ConsumeSessionRequest.ack:type_name -> daprmq.ConsumeSessionAck
 	38, // 19: daprmq.ConsumeSessionRequest.dead_letter:type_name -> daprmq.ConsumeSessionDeadLetter
 	39, // 20: daprmq.ConsumeSessionRequest.nack:type_name -> daprmq.ConsumeSessionNack
-	41, // 21: daprmq.ConsumeSessionResponse.session_assigned:type_name -> daprmq.SessionAssigned
-	42, // 22: daprmq.ConsumeSessionResponse.delivered:type_name -> daprmq.SessionDelivered
-	43, // 23: daprmq.ConsumeSessionResponse.error:type_name -> daprmq.SessionError
-	44, // 24: daprmq.ConsumeSessionResponse.session_lost:type_name -> daprmq.SessionLost
-	45, // 25: daprmq.ConsumeSessionResponse.session_drained:type_name -> daprmq.SessionDrained
-	64, // 26: daprmq.SessionDelivered.application_properties:type_name -> daprmq.SessionDelivered.ApplicationPropertiesEntry
-	47, // 27: daprmq.ConsumeRequest.start:type_name -> daprmq.ConsumeStart
-	51, // 28: daprmq.ConsumeRequest.ack:type_name -> daprmq.ConsumeAck
-	52, // 29: daprmq.ConsumeRequest.nack:type_name -> daprmq.ConsumeNack
-	53, // 30: daprmq.ConsumeRequest.dead_letter:type_name -> daprmq.ConsumeDeadLetter
-	49, // 31: daprmq.ConsumeRequest.started:type_name -> daprmq.ConsumeStarted
-	50, // 32: daprmq.ConsumeRequest.stopping:type_name -> daprmq.ConsumeStopping
-	0,  // 33: daprmq.ConsumeStart.lock_renewal:type_name -> daprmq.ConsumeLockRenewal
-	48, // 34: daprmq.ConsumeStart.held_locks:type_name -> daprmq.ConsumeHeldLock
-	56, // 35: daprmq.ConsumeResponse.delivered:type_name -> daprmq.ConsumeDelivered
-	57, // 36: daprmq.ConsumeResponse.settle_failed:type_name -> daprmq.ConsumeSettleFailed
-	59, // 37: daprmq.ConsumeResponse.error:type_name -> daprmq.ConsumeError
-	58, // 38: daprmq.ConsumeResponse.lock_lost:type_name -> daprmq.ConsumeLockLost
-	55, // 39: daprmq.ConsumeResponse.draining:type_name -> daprmq.ConsumeDraining
-	65, // 40: daprmq.ConsumeDelivered.application_properties:type_name -> daprmq.ConsumeDelivered.ApplicationPropertiesEntry
-	4,  // 41: daprmq.DaprMQ.Enqueue:input_type -> daprmq.EnqueueRequest
-	8,  // 42: daprmq.DaprMQ.Dequeue:input_type -> daprmq.DequeueRequest
-	13, // 43: daprmq.DaprMQ.DequeueLocked:input_type -> daprmq.DequeueLockedRequest
-	16, // 44: daprmq.DaprMQ.Acknowledge:input_type -> daprmq.AcknowledgeRequest
-	18, // 45: daprmq.DaprMQ.AcknowledgeBatch:input_type -> daprmq.AcknowledgeBatchRequest
-	21, // 46: daprmq.DaprMQ.Nack:input_type -> daprmq.NackRequest
-	23, // 47: daprmq.DaprMQ.ExtendLock:input_type -> daprmq.ExtendLockRequest
-	25, // 48: daprmq.DaprMQ.DeadLetter:input_type -> daprmq.DeadLetterRequest
-	29, // 49: daprmq.DaprMQ.AcceptSession:input_type -> daprmq.AcceptSessionRequest
-	31, // 50: daprmq.DaprMQ.RenewSessionLease:input_type -> daprmq.RenewSessionLeaseRequest
-	33, // 51: daprmq.DaprMQ.ReleaseSession:input_type -> daprmq.ReleaseSessionRequest
-	35, // 52: daprmq.DaprMQ.ConsumeSession:input_type -> daprmq.ConsumeSessionRequest
-	46, // 53: daprmq.DaprMQ.Consume:input_type -> daprmq.ConsumeRequest
-	6,  // 54: daprmq.DaprMQ.CancelScheduled:input_type -> daprmq.CancelScheduledRequest
-	60, // 55: daprmq.DaprMQ.GetObject:input_type -> daprmq.GetObjectRequest
-	5,  // 56: daprmq.DaprMQ.Enqueue:output_type -> daprmq.EnqueueResponse
-	9,  // 57: daprmq.DaprMQ.Dequeue:output_type -> daprmq.DequeueResponse
-	14, // 58: daprmq.DaprMQ.DequeueLocked:output_type -> daprmq.DequeueLockedResponse
-	17, // 59: daprmq.DaprMQ.Acknowledge:output_type -> daprmq.AcknowledgeResponse
-	20, // 60: daprmq.DaprMQ.AcknowledgeBatch:output_type -> daprmq.AcknowledgeBatchResponse
-	22, // 61: daprmq.DaprMQ.Nack:output_type -> daprmq.NackResponse
-	24, // 62: daprmq.DaprMQ.ExtendLock:output_type -> daprmq.ExtendLockResponse
-	26, // 63: daprmq.DaprMQ.DeadLetter:output_type -> daprmq.DeadLetterResponse
-	30, // 64: daprmq.DaprMQ.AcceptSession:output_type -> daprmq.AcceptSessionResponse
-	32, // 65: daprmq.DaprMQ.RenewSessionLease:output_type -> daprmq.RenewSessionLeaseResponse
-	34, // 66: daprmq.DaprMQ.ReleaseSession:output_type -> daprmq.ReleaseSessionResponse
-	40, // 67: daprmq.DaprMQ.ConsumeSession:output_type -> daprmq.ConsumeSessionResponse
-	54, // 68: daprmq.DaprMQ.Consume:output_type -> daprmq.ConsumeResponse
-	7,  // 69: daprmq.DaprMQ.CancelScheduled:output_type -> daprmq.CancelScheduledResponse
-	61, // 70: daprmq.DaprMQ.GetObject:output_type -> daprmq.ObjectChunk
-	56, // [56:71] is the sub-list for method output_type
-	41, // [41:56] is the sub-list for method input_type
-	41, // [41:41] is the sub-list for extension type_name
-	41, // [41:41] is the sub-list for extension extendee
-	0,  // [0:41] is the sub-list for field type_name
+	40, // 21: daprmq.ConsumeSessionRequest.stopping:type_name -> daprmq.ConsumeSessionStopping
+	43, // 22: daprmq.ConsumeSessionResponse.session_assigned:type_name -> daprmq.SessionAssigned
+	44, // 23: daprmq.ConsumeSessionResponse.delivered:type_name -> daprmq.SessionDelivered
+	45, // 24: daprmq.ConsumeSessionResponse.error:type_name -> daprmq.SessionError
+	46, // 25: daprmq.ConsumeSessionResponse.session_lost:type_name -> daprmq.SessionLost
+	47, // 26: daprmq.ConsumeSessionResponse.session_drained:type_name -> daprmq.SessionDrained
+	42, // 27: daprmq.ConsumeSessionResponse.draining:type_name -> daprmq.ConsumeSessionDraining
+	66, // 28: daprmq.SessionDelivered.application_properties:type_name -> daprmq.SessionDelivered.ApplicationPropertiesEntry
+	49, // 29: daprmq.ConsumeRequest.start:type_name -> daprmq.ConsumeStart
+	53, // 30: daprmq.ConsumeRequest.ack:type_name -> daprmq.ConsumeAck
+	54, // 31: daprmq.ConsumeRequest.nack:type_name -> daprmq.ConsumeNack
+	55, // 32: daprmq.ConsumeRequest.dead_letter:type_name -> daprmq.ConsumeDeadLetter
+	51, // 33: daprmq.ConsumeRequest.started:type_name -> daprmq.ConsumeStarted
+	52, // 34: daprmq.ConsumeRequest.stopping:type_name -> daprmq.ConsumeStopping
+	0,  // 35: daprmq.ConsumeStart.lock_renewal:type_name -> daprmq.ConsumeLockRenewal
+	50, // 36: daprmq.ConsumeStart.held_locks:type_name -> daprmq.ConsumeHeldLock
+	58, // 37: daprmq.ConsumeResponse.delivered:type_name -> daprmq.ConsumeDelivered
+	59, // 38: daprmq.ConsumeResponse.settle_failed:type_name -> daprmq.ConsumeSettleFailed
+	61, // 39: daprmq.ConsumeResponse.error:type_name -> daprmq.ConsumeError
+	60, // 40: daprmq.ConsumeResponse.lock_lost:type_name -> daprmq.ConsumeLockLost
+	57, // 41: daprmq.ConsumeResponse.draining:type_name -> daprmq.ConsumeDraining
+	67, // 42: daprmq.ConsumeDelivered.application_properties:type_name -> daprmq.ConsumeDelivered.ApplicationPropertiesEntry
+	4,  // 43: daprmq.DaprMQ.Enqueue:input_type -> daprmq.EnqueueRequest
+	8,  // 44: daprmq.DaprMQ.Dequeue:input_type -> daprmq.DequeueRequest
+	13, // 45: daprmq.DaprMQ.DequeueLocked:input_type -> daprmq.DequeueLockedRequest
+	16, // 46: daprmq.DaprMQ.Acknowledge:input_type -> daprmq.AcknowledgeRequest
+	18, // 47: daprmq.DaprMQ.AcknowledgeBatch:input_type -> daprmq.AcknowledgeBatchRequest
+	21, // 48: daprmq.DaprMQ.Nack:input_type -> daprmq.NackRequest
+	23, // 49: daprmq.DaprMQ.ExtendLock:input_type -> daprmq.ExtendLockRequest
+	25, // 50: daprmq.DaprMQ.DeadLetter:input_type -> daprmq.DeadLetterRequest
+	29, // 51: daprmq.DaprMQ.AcceptSession:input_type -> daprmq.AcceptSessionRequest
+	31, // 52: daprmq.DaprMQ.RenewSessionLease:input_type -> daprmq.RenewSessionLeaseRequest
+	33, // 53: daprmq.DaprMQ.ReleaseSession:input_type -> daprmq.ReleaseSessionRequest
+	35, // 54: daprmq.DaprMQ.ConsumeSession:input_type -> daprmq.ConsumeSessionRequest
+	48, // 55: daprmq.DaprMQ.Consume:input_type -> daprmq.ConsumeRequest
+	6,  // 56: daprmq.DaprMQ.CancelScheduled:input_type -> daprmq.CancelScheduledRequest
+	62, // 57: daprmq.DaprMQ.GetObject:input_type -> daprmq.GetObjectRequest
+	5,  // 58: daprmq.DaprMQ.Enqueue:output_type -> daprmq.EnqueueResponse
+	9,  // 59: daprmq.DaprMQ.Dequeue:output_type -> daprmq.DequeueResponse
+	14, // 60: daprmq.DaprMQ.DequeueLocked:output_type -> daprmq.DequeueLockedResponse
+	17, // 61: daprmq.DaprMQ.Acknowledge:output_type -> daprmq.AcknowledgeResponse
+	20, // 62: daprmq.DaprMQ.AcknowledgeBatch:output_type -> daprmq.AcknowledgeBatchResponse
+	22, // 63: daprmq.DaprMQ.Nack:output_type -> daprmq.NackResponse
+	24, // 64: daprmq.DaprMQ.ExtendLock:output_type -> daprmq.ExtendLockResponse
+	26, // 65: daprmq.DaprMQ.DeadLetter:output_type -> daprmq.DeadLetterResponse
+	30, // 66: daprmq.DaprMQ.AcceptSession:output_type -> daprmq.AcceptSessionResponse
+	32, // 67: daprmq.DaprMQ.RenewSessionLease:output_type -> daprmq.RenewSessionLeaseResponse
+	34, // 68: daprmq.DaprMQ.ReleaseSession:output_type -> daprmq.ReleaseSessionResponse
+	41, // 69: daprmq.DaprMQ.ConsumeSession:output_type -> daprmq.ConsumeSessionResponse
+	56, // 70: daprmq.DaprMQ.Consume:output_type -> daprmq.ConsumeResponse
+	7,  // 71: daprmq.DaprMQ.CancelScheduled:output_type -> daprmq.CancelScheduledResponse
+	63, // 72: daprmq.DaprMQ.GetObject:output_type -> daprmq.ObjectChunk
+	58, // [58:73] is the sub-list for method output_type
+	43, // [43:58] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_daprmq_proto_init() }
@@ -5219,20 +5390,22 @@ func file_daprmq_proto_init() {
 		(*ConsumeSessionRequest_Ack)(nil),
 		(*ConsumeSessionRequest_DeadLetter)(nil),
 		(*ConsumeSessionRequest_Nack)(nil),
+		(*ConsumeSessionRequest_Stopping)(nil),
 	}
 	file_daprmq_proto_msgTypes[35].OneofWrappers = []any{}
-	file_daprmq_proto_msgTypes[39].OneofWrappers = []any{
+	file_daprmq_proto_msgTypes[40].OneofWrappers = []any{
 		(*ConsumeSessionResponse_SessionAssigned)(nil),
 		(*ConsumeSessionResponse_Delivered)(nil),
 		(*ConsumeSessionResponse_Error)(nil),
 		(*ConsumeSessionResponse_SessionLost)(nil),
 		(*ConsumeSessionResponse_SessionDrained)(nil),
+		(*ConsumeSessionResponse_Draining)(nil),
 	}
-	file_daprmq_proto_msgTypes[41].OneofWrappers = []any{
+	file_daprmq_proto_msgTypes[43].OneofWrappers = []any{
 		(*SessionDelivered_Payload)(nil),
 		(*SessionDelivered_PayloadRaw)(nil),
 	}
-	file_daprmq_proto_msgTypes[45].OneofWrappers = []any{
+	file_daprmq_proto_msgTypes[47].OneofWrappers = []any{
 		(*ConsumeRequest_Start)(nil),
 		(*ConsumeRequest_Ack)(nil),
 		(*ConsumeRequest_Nack)(nil),
@@ -5240,15 +5413,15 @@ func file_daprmq_proto_init() {
 		(*ConsumeRequest_Started)(nil),
 		(*ConsumeRequest_Stopping)(nil),
 	}
-	file_daprmq_proto_msgTypes[47].OneofWrappers = []any{}
-	file_daprmq_proto_msgTypes[53].OneofWrappers = []any{
+	file_daprmq_proto_msgTypes[49].OneofWrappers = []any{}
+	file_daprmq_proto_msgTypes[55].OneofWrappers = []any{
 		(*ConsumeResponse_Delivered)(nil),
 		(*ConsumeResponse_SettleFailed)(nil),
 		(*ConsumeResponse_Error)(nil),
 		(*ConsumeResponse_LockLost)(nil),
 		(*ConsumeResponse_Draining)(nil),
 	}
-	file_daprmq_proto_msgTypes[55].OneofWrappers = []any{
+	file_daprmq_proto_msgTypes[57].OneofWrappers = []any{
 		(*ConsumeDelivered_Payload)(nil),
 		(*ConsumeDelivered_PayloadRaw)(nil),
 	}
@@ -5258,7 +5431,7 @@ func file_daprmq_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_daprmq_proto_rawDesc), len(file_daprmq_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   65,
+			NumMessages:   67,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
