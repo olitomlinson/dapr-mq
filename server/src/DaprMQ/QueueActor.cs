@@ -234,7 +234,7 @@ public record IdempotencyMarker
 /// QueueActor - A FIFO queue-based Dapr actor with priority support.
 /// Implements segmented storage (100 items per segment) for scalable queue operations.
 /// </summary>
-public class QueueActor : Actor, IQueueActor, IRemindable
+public class QueueActor : DaprMQActor, IQueueActor, IRemindable
 {
     private readonly IQueueActorInvoker _actorInvoker;
     private readonly IdempotencyConfig _idempotencyConfig;
@@ -504,7 +504,8 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         ISessionActivityReporter sessionActivityReporter,
         SessionDirectoryConfig sessionDirectoryConfig,
         ExpiryConfig expiryConfig,
-        PayloadStoreConfig? payloadConfig = null) : base(host)
+        PayloadStoreConfig? payloadConfig = null,
+        SidecarRestarts? restarts = null) : base(host, restarts)
     {
         _payloadConfig = payloadConfig ?? new PayloadStoreConfig();
         _actorInvoker = queueActorInvoker ?? throw new ArgumentNullException(nameof(queueActorInvoker));
@@ -569,6 +570,19 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         if (catalogEntry != null)
         {
             _catalogRegistrar.Register(catalogEntry);
+        }
+    }
+
+    protected override void ForgetMemory()
+    {
+        _registrationBackstopPending = false;
+        _expiredLeaseReported = null;
+        _settledLocks.Clear();
+        _blobsToReap.Clear();
+        if (TryGetSessionIdentity(out var queueId, out var sessionId))
+        {
+            // Another worker may have told the coordinator something else since.
+            _sessionActivityReporter.ResetReported(queueId, sessionId);
         }
     }
 

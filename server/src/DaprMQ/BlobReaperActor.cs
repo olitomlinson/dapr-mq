@@ -22,7 +22,7 @@ public record BlobReaperActorState
 /// BlobReaperActor - deletes offloaded object-store blobs after a delay, using a self-rescheduling
 /// reminder so a transient deletion failure gets retried a few times before giving up.
 /// </summary>
-public class BlobReaperActor : Actor, IBlobReaperActor, IRemindable
+public class BlobReaperActor : DaprMQActor, IBlobReaperActor, IRemindable
 {
     private readonly IObjectStore _objectStore;
     private const string StateKey = "reap-state";
@@ -30,7 +30,7 @@ public class BlobReaperActor : Actor, IBlobReaperActor, IRemindable
     private const int MaxAttempts = 3;
     private static readonly TimeSpan RetryPeriod = TimeSpan.FromMinutes(1);
 
-    public BlobReaperActor(ActorHost host, IObjectStore objectStore) : base(host)
+    public BlobReaperActor(ActorHost host, IObjectStore objectStore, SidecarRestarts? restarts = null) : base(host, restarts)
     {
         _objectStore = objectStore ?? throw new ArgumentNullException(nameof(objectStore));
     }
