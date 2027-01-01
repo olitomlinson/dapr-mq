@@ -88,3 +88,20 @@ WITH changes AS (
 SELECT run_id, at AS from_at, next_at AS to_at, remaining, extract(epoch FROM next_at - at)::double precision AS seconds
 FROM progress
 WHERE remaining > 0 AND next_at IS NOT NULL;
+
+-- What chaos.py did to the run. recovered_at is when as many pods were ready as before; null if never.
+CREATE TABLE IF NOT EXISTS faults (
+    id           uuid PRIMARY KEY,
+    run_id       text NOT NULL,
+    name         text NOT NULL,
+    targets      text NOT NULL,
+    at           timestamptz NOT NULL DEFAULT clock_timestamp(),
+    recovered_at timestamptz
+);
+
+-- Each fault with the longest stall that any of the time up to the next fault was part of.
+CREATE OR REPLACE VIEW fault_effects AS
+SELECT f.*, extract(epoch FROM recovered_at - at)::double precision AS ready_seconds,
+       coalesce((SELECT max(s.seconds) FROM stalls s
+                 WHERE s.run_id = f.run_id AND s.to_at > f.at AND s.from_at < f.until), 0) AS longest_stall_seconds
+FROM (SELECT *, coalesce(lead(at) OVER (PARTITION BY run_id ORDER BY at), 'infinity') AS until FROM faults) f;

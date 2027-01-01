@@ -43,7 +43,7 @@ jobs:
       - name: Unit tests
         run: dotnet test tools/k8s-throughput/ThroughputTest.Tests
 
-      - name: Diagnostics tests
+      - name: Diagnostics and chaos tests
         run: python3 -m unittest discover -s tools/k8s-throughput -p 'test_*.py'
 
       - uses: azure/setup-helm@v4
@@ -59,12 +59,13 @@ jobs:
           helm template t tools/k8s-throughput/chart --set-string runId=ci --set scaling.fastScaleUp=true > /dev/null
           helm template t tools/k8s-throughput/chart --set-string runId=ci --set-string ledger.connectionString=Host=ledger > /dev/null
 
-      - name: run.sh
+      - name: run.sh and chaos.py
         run: |
           bash -n tools/k8s-throughput/run.sh
           tools/k8s-throughput/run.sh --help > /dev/null
-          bash -n tools/k8s-throughput/failover.sh
-          tools/k8s-throughput/failover.sh --help > /dev/null
+          for profile in rollout crash infra failover; do
+            tools/k8s-throughput/chaos.py --context kind-ci --profile "$profile" --dry-run
+          done
 
       - uses: docker/setup-buildx-action@v3
 

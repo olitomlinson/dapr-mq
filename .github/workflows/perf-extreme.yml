@@ -16,8 +16,8 @@ name: Performance (extreme)
 # session drains (k8s-session-drain-r<N>, k8s-session-drain-10per-r<N>), and publish alongside the
 # SDK runs under sdk-dotnet-k8s.
 #
-# The k8s-failover job deletes the pod hosting a session queue's coordinator part-way through a
-# drain, and fails unless every message is still handled, in order.
+# The k8s-chaos jobs kill and restart pods part-way through drains (tools/k8s-throughput/chaos.py), and
+# fail unless every message is still handled, in order.
 #
 # On the nightly schedule no inputs are given, so every input below is read with its default as a
 # fallback. The on/off inputs test for the schedule instead: a missing input is null, and null
@@ -88,10 +88,14 @@ on:
         description: 'Consumer replica counts for the short-session series'
         required: false
         default: '10,20'
-      k8s_failover:
-        description: "Run the failover check: delete the session coordinator's host mid-drain"
+      k8s_chaos:
+        description: 'Run the chaos checks: kill and restart pods mid-drain'
         type: boolean
         default: true
+      chaos_seed:
+        description: 'Seed of the chaos schedules (default: this run''s id)'
+        required: false
+        default: ''
       publish:
         description: 'Commit results to the perf-results branch'
         type: boolean
@@ -438,12 +442,22 @@ jobs:
           kubectl logs -n daprmq-throughput -l app.kubernetes.io/component=run --tail=200 || true
           kubectl logs -n daprmq -l app.kubernetes.io/component=operator -c daprmq --tail=200 --prefix || true
 
-  # Not a performance run: a correctness check that runs on its own cluster and publishes nothing.
-  k8s-failover:
-    name: Kubernetes failover (session coordinator moves mid-drain)
-    if: (github.event_name == 'schedule' || inputs.k8s_failover)
+  # Not performance runs: they break DaprMQ during a drain and check that nothing was lost. Each profile
+  # has its own cluster, and nothing is published.
+  k8s-chaos:
+    name: Kubernetes chaos (${{ matrix.profile }})
+    if: (github.event_name == 'schedule' || inputs.k8s_chaos)
     runs-on: ${{ (inputs.runner || 'ubuntu-latest') }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { profile: rollout, workloads: queue sessions }
+          - { profile: crash, workloads: queue sessions }
+          - { profile: infra, workloads: queue sessions }
+          # Short sessions, so that the coordinator is busy handing out claims when it moves.
+          - { profile: failover, workloads: sessions, options: --messages 30000 --sessions 3000 }
     steps:
       - uses: actions/checkout@v4
 
@@ -461,26 +475,51 @@ jobs:
           ./k8s-base-deploy.sh --context kind-daprmq
           ./daprmq-deploy.sh --context kind-daprmq --skip-examples
 
-      - name: Delete the coordinator's host mid-drain
+      - name: Drain under faults
+        env:
+          # A different schedule every night. To run one again, dispatch with its seed.
+          SEED: ${{ (inputs.chaos_seed || github.run_id) }}
+          PROFILE: ${{ matrix.profile }}
+          WORKLOADS: ${{ matrix.workloads }}
+          OPTIONS: ${{ matrix.options }}
         run: |
-          set -o pipefail
-          tools/k8s-throughput/failover.sh --context kind-daprmq --kill-after 60 --replicas 10 \
-            --messages 100000 --sessions 10000 --fast-scale-up --timeout 2400 \
-            --env-label ci-failover --out failover-results | tee failover.log
-          {
-            echo '## Kubernetes failover'
-            echo '```'
-            grep '^failover:' failover.log
-            sed -n '/== results/,$p' failover.log
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for workload in $WORKLOADS; do
+            log="chaos-$workload.log"
+            # shellcheck disable=SC2086 # OPTIONS is a list
+            tools/k8s-throughput/chaos.py --context kind-daprmq --profile "$PROFILE" --workload "$workload" \
+              --seed "$SEED" --env-label ci-chaos --out chaos-results $OPTIONS 2>&1 | tee "$log"
+            code=${PIPESTATUS[0]}
+            (( code == 0 )) || status=$code
+            {
+              echo "## Chaos: $PROFILE, $workload"
+              echo '```'
+              grep '^chaos:' "$log"
+              sed -n '/== results/,/^chaos:/p' "$log" | grep -v '^chaos:' || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $status
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: chaos-${{ matrix.profile }}
+          path: |
+            chaos-results
+            chaos-*.log
+          if-no-files-found: ignore
 
       - name: Diagnostics
         if: failure()
         run: |
           kubectl get pods -A -o wide
-          kubectl logs -n daprmq-throughput -l app.kubernetes.io/component=run --tail=200 || true
           kubectl logs -n daprmq -l app.kubernetes.io/component=worker -c daprmq --tail=200 --prefix || true
+          kubectl logs -n daprmq -l app.kubernetes.io/component=gateway -c daprmq --tail=200 --prefix || true
+          # Why a sidecar that restarted did so, whether or not it was meant to.
+          for pod in $(kubectl get pods -n daprmq -o name); do
+            kubectl logs -n daprmq "$pod" -c daprd --previous --tail=50 --prefix 2>/dev/null || true
+          done
 
   publish:
     name: Report and publish
