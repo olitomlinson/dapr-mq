@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 2,
+  "runId": "20270101T122136Z_python_ci-ubuntu-latest_enqueue-hot",
+  "timestampUtc": "2027-01-01T12:21:36.165951+00:00",
+  "sdk": {
+    "name": "python",
+    "version": "0.0.0a0",
+    "runtime": "CPython 3.12.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "ff93b52e4b052aa423521e78004b6ccfb668232d",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 1,
+    "schedulerReplicas": 3,
+    "loadBalancer": false,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "pr",
+  "scenario": {
+    "id": "P-01",
+    "name": "enqueue",
+    "profile": "enqueue-hot",
+    "key": "enqueue:c8/q1/b1/256B/3+15s",
+    "params": {
+      "concurrency": [
+        8
+      ],
+      "queues": 1,
+      "batchSize": 1,
+      "dequeueCount": 1,
+      "payloadBytes": 256,
+      "seedPerQueue": 0,
+      "warmupSeconds": 3,
+      "durationSeconds": 15
+    }
+  },
+  "metrics": {
+    "opsPerSecond": 231.0,
+    "messagesPerSecond": 231.0,
+    "latencyMs": {
+      "count": 3465,
+      "mean": 34.57020476219369,
+      "p50": 26.98565100001906,
+      "p95": 85.80272000000332,
+      "p99": 181.3028400000021,
+      "max": 267.7949289999924
+    },
+    "ops": 3465,
+    "messages": 3465,
+    "errors": 0
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "steps": [
+    {
+      "concurrency": 8,
+      "queues": 1,
+      "durationSeconds": 15.0,
+      "ops": 3465,
+      "messages": 3465,
+      "errors": 0,
+      "opsPerSecond": 231.0,
+      "messagesPerSecond": 231.0,
+      "latencyMs": {
+        "count": 3465,
+        "mean": 34.57020476219369,
+        "p50": 26.98565100001906,
+        "p95": 85.80272000000332,
+        "p99": 181.3028400000021,
+        "max": 267.7949289999924
+      }
+    }
+  ],
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "opsPerSecond": [
+        239,
+        286,
+        316,
+        211,
+        233,
+        234,
+        232,
+        156,
+        199,
+        221,
+        169,
+        215,
+        270,
+        278,
+        206
+      ],
+      "messagesPerSecond": [
+        239,
+        286,
+        316,
+        211,
+        233,
+        234,
+        232,
+        156,
+        199,
+        221,
+        169,
+        215,
+        270,
+        278,
+        206
+      ],
+      "latencyP50Ms": [
+        26.851,
+        25.731,
+        23.892,
+        26.528,
+        29.752,
+        26.918,
+        25.322,
+        29.217,
+        31.457,
+        27.125,
+        28.342,
+        30.869,
+        25.544,
+        26.572,
+        27.38
+      ],
+      "latencyP95Ms": [
+        53.505,
+        44.523,
+        39.274,
+        119.74,
+        120.909,
+        93.959,
+        77.154,
+        165.74,
+        134.535,
+        88.715,
+        159.163,
+        129.64,
+        47.512,
+        46.092,
+        102.161
+      ],
+      "latencyP99Ms": [
+        218.739,
+        54.068,
+        59.758,
+        136.459,
+        137.413,
+        134.861,
+        96.768,
+        168.371,
+        218.104,
+        138.831,
+        246.484,
+        181.812,
+        131.016,
+        63.42,
+        266.323
+      ],
+      "errors": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "concurrency": [
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8
+      ]
+    }
+  }
+}
