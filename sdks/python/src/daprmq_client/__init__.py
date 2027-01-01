@@ -52,6 +52,7 @@ from .types import (
     RetryOptions,
     SessionDelivery,
     SessionLease,
+    SessionResume,
 )
 
 __all__ = [
@@ -96,6 +97,7 @@ __all__ = [
     "SessionDelivery",
     "QueueDelivery",
     "HeldLock",
+    "SessionResume",
     "ConsumeStop",
     "SessionQueueConsumer",
     "SessionQueueConsumerOptions",

@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, replace
 
 import pytest
 
-from daprmq_client import NoSessionsAvailableError, SessionDelivery, SessionLostError
+from daprmq_client import DaprMQError, LockNotFoundError, NoSessionsAvailableError, SessionDelivery, SessionLostError
 from daprmq_client.session_queue_consumer import (
     SessionHandlerFailureAction,
     SessionMessageContext,
@@ -441,3 +441,240 @@ def test_raises_when_target_session_id_set_without_max_concurrent_sessions_1() -
         SessionQueueConsumer(
             client, "q", SessionQueueConsumerOptions(target_session_id="s1", max_concurrent_sessions=2), handler
         )
+
+
+# --- Resuming a session on another stream ---
+
+
+class ScriptedClient:
+    """A client whose nth consume_session stream hands out the lock ids of scripts[n], assigned session s1 with
+    token T. As the real client does, it hands held deliveries out again first, and hands out nothing once
+    ``cancel`` is set. Settlements are recorded by stream."""
+
+    def __init__(self, *scripts: Callable[..., AsyncIterator[str]]) -> None:
+        self.scripts = list(scripts)
+        self.opened: list[dict] = []
+        self.settles: list[str] = []
+
+    async def consume_session(self, queue_id: str, **options) -> AsyncIterator[SessionDelivery]:
+        self.opened.append(options)
+        n = len(self.opened)
+        if not self.scripts:
+            raise NoSessionsAvailableError("none")
+        script = self.scripts.pop(0)
+        options["on_assigned"]("s1", "T")
+        for held in options["resume"].held if options["resume"] else ():
+            yield self._delivery(held.lock_id, n)
+        async for lock_id in script(options["cancel"]):
+            yield self._delivery(lock_id, n)
+
+    def _delivery(self, lock_id: str, n: int) -> SessionDelivery:
+        def record(how: str) -> Callable[[], Awaitable[None]]:
+            async def settle() -> None:
+                self.settles.append(f"{how} {lock_id} on {n}")
+
+            return settle
+
+        return replace(make_delivery("s1", lock_id).delivery, ack=record("ack"), nack=record("nack"), dead_letter=record("dead-letter"))
+
+
+def deliver_then_end(when: asyncio.Event, error: Exception | None, *lock_ids: str):
+    """Hands out the lock ids, then fails (or, for a server shutting down, just ends) once told."""
+
+    async def script(cancel: asyncio.Event) -> AsyncIterator[str]:
+        for lock_id in lock_ids:
+            yield lock_id
+        waits = [asyncio.ensure_future(when.wait()), asyncio.ensure_future(cancel.wait())]
+        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        for wait in waits:
+            wait.cancel()
+        if error is not None and not cancel.is_set():
+            raise error
+
+    return script
+
+
+def stays_open(*lock_ids: str):
+    return deliver_then_end(asyncio.Event(), None, *lock_ids)
+
+
+def broken() -> Exception:
+    return ConnectionResetError("reset")
+
+
+def already() -> asyncio.Event:
+    event = asyncio.Event()
+    event.set()
+    return event
+
+
+async def until(condition, what: str) -> None:
+    await wait_until(condition)
+    assert condition(), f"timed out waiting for {what}"
+
+
+def resuming_consumer(client, handler, *, delay=None, **options) -> SessionQueueConsumer:
+    consumer = SessionQueueConsumer(
+        client, "q", SessionQueueConsumerOptions(max_concurrent_sessions=1, prefetch_count=2, drain_timeout_seconds=1, **options), handler
+    )
+    consumer.delay = delay or (lambda _seconds: asyncio.sleep(0.01))
+    return consumer
+
+
+@pytest.mark.parametrize("error", [broken(), None], ids=["broken", "server shutting down"])
+async def test_stream_ends_under_a_handler_it_carries_on_and_settles_on_the_stream_that_resumed_the_session(error) -> None:
+    end, finish = asyncio.Event(), asyncio.Event()
+    client = ScriptedClient(deliver_then_end(end, error, "L1", "L2"), stays_open("L3"))
+    contexts: list[SessionMessageContext] = []
+
+    async def handler(ctx: SessionMessageContext) -> None:
+        contexts.append(ctx)
+        if ctx.lock_id == "L1":
+            await finish.wait()
+
+    async with resuming_consumer(client, handler):
+        await until(lambda: len(contexts) == 1, "L1 to start")
+        end.set()
+        await until(lambda: len(client.opened) == 2, "the session to be resumed")
+        finish.set()
+        await until(lambda: len(client.settles) == 3, "every message to be settled")
+
+    assert client.settles == ["ack L1 on 2", "ack L2 on 2", "ack L3 on 2"]
+    first, second = client.opened
+    assert first["resume"] is None
+    assert (second["session_id"], second["resume"].token) == ("s1", "T")
+    assert [d.lock_id for d in second["resume"].held] == ["L1", "L2"]
+    assert [c.lock_id for c in contexts] == ["L1", "L2", "L3"]  # in order, once each
+    assert [c.lock_lost_reason for c in contexts] == [None] * 3
+
+
+async def test_an_ack_made_while_disconnected_is_sent_on_the_next_stream_and_nothing_else_starts_until_then() -> None:
+    end, finish, reconnect = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    client = ScriptedClient(deliver_then_end(end, broken(), "L1", "L2"), stays_open())
+    handled: list[str] = []
+
+    async def handler(ctx: SessionMessageContext) -> None:
+        handled.append(ctx.lock_id)
+        await finish.wait()
+
+    async with resuming_consumer(client, handler, delay=lambda _seconds: reconnect.wait()):
+        await until(lambda: handled == ["L1"], "L1 to start")
+        end.set()
+        await asyncio.sleep(0.03)
+        finish.set()
+        await asyncio.sleep(0.05)
+        assert handled == ["L1"]
+        assert client.settles == []
+
+        reconnect.set()
+        await until(lambda: len(client.settles) == 2, "both to be settled")
+
+    assert client.settles == ["ack L1 on 2", "ack L2 on 2"]
+
+
+async def test_an_ack_sent_just_before_the_break_is_sent_again_as_it_may_not_have_arrived() -> None:
+    end = asyncio.Event()
+    client = ScriptedClient(deliver_then_end(end, broken(), "L1"), stays_open())
+
+    async def handler(_ctx: SessionMessageContext) -> None:
+        pass
+
+    async with resuming_consumer(client, handler):
+        await until(lambda: len(client.settles) == 1, "the first ack")
+        end.set()
+        await until(lambda: len(client.settles) == 2, "the second ack")
+        # The server says it was settled already; that's no reason to let go of the session.
+        client.opened[1]["on_settle_failed"]("L1", LockNotFoundError("gone"))
+        await asyncio.sleep(0.05)
+        assert len(client.opened) == 2
+
+    assert client.settles == ["ack L1 on 1", "ack L1 on 2"]
+
+
+async def test_not_reconnected_within_the_lease_cancels_the_handler_and_claims_anew() -> None:
+    client = ScriptedClient(deliver_then_end(already(), broken(), "L1"))
+
+    class RefusingClient:
+        def consume_session(self, queue_id: str, **options) -> AsyncIterator[SessionDelivery]:
+            if options.get("resume") is None:
+                return client.consume_session(queue_id, **options)
+            client.opened.append(options)
+            return throwing_sequence(broken())
+
+    reasons: list[str | None] = []
+
+    async def handler(ctx: SessionMessageContext) -> None:
+        try:
+            await asyncio.sleep(60)
+        finally:
+            reasons.append(ctx.lock_lost_reason)
+
+    async with resuming_consumer(RefusingClient(), handler, lease_seconds=1):
+        await until(lambda: len(reasons) == 1, "the handler to be cancelled")
+        await until(lambda: client.opened[-1]["resume"] is None, "a new claim")
+
+    assert reasons == ["STREAM_LOST"]
+    assert sum(o["resume"] is not None for o in client.opened) > 1  # it kept trying until then
+    assert client.opened[-1]["session_id"] is None  # any session
+
+
+async def test_session_lost_while_resuming_tells_the_handler_and_claims_anew() -> None:
+    async def lost(_cancel: asyncio.Event) -> AsyncIterator[str]:
+        raise SessionLostError("lease ran out")
+        yield  # pragma: no cover - makes this an async generator
+
+    client = ScriptedClient(deliver_then_end(already(), broken(), "L1"), lost)
+    reasons: list[str | None] = []
+
+    async def handler(ctx: SessionMessageContext) -> None:
+        try:
+            await asyncio.sleep(60)
+        finally:
+            reasons.append(ctx.lock_lost_reason)
+
+    async with resuming_consumer(client, handler):
+        await until(lambda: len(client.opened) > 2, "a new claim")
+
+    assert reasons == ["SESSION_LOST"]
+    assert (client.opened[2]["session_id"], client.opened[2]["resume"]) == (None, None)
+    assert client.settles == []
+
+
+async def test_stop_while_disconnected_still_acks_through_the_next_stream() -> None:
+    end, finish = asyncio.Event(), asyncio.Event()
+    client = ScriptedClient(deliver_then_end(end, broken(), "L1", "L2"), stays_open())
+    handled: list[str] = []
+
+    async def handler(ctx: SessionMessageContext) -> None:
+        handled.append(ctx.lock_id)
+        await finish.wait()
+
+    consumer = resuming_consumer(client, handler)
+    consumer.start()
+    await until(lambda: handled == ["L1"], "L1 to start")
+    stopping = asyncio.ensure_future(consumer.stop())
+    await asyncio.sleep(0)
+    end.set()
+    await until(lambda: len(client.opened) == 2, "the session to be resumed")
+    stop = client.opened[1]["stopping"]
+    assert stop.event.is_set()
+    assert stop.still_to_settle() == ["L1"]  # L2 is the server's to return
+    finish.set()
+    await asyncio.wait_for(stopping, timeout=2)
+
+    assert client.settles == ["ack L1 on 2"]
+    assert handled == ["L1"]
+
+
+async def test_a_rejected_settlement_lets_the_session_go_so_the_item_is_delivered_again_in_order() -> None:
+    client = ScriptedClient(stays_open("L1"))
+
+    async def handler(_ctx: SessionMessageContext) -> None:
+        pass
+
+    async with resuming_consumer(client, handler):
+        await until(lambda: len(client.settles) == 1, "the ack")
+        client.opened[0]["on_settle_failed"]("L1", DaprMQError("dead-letter queue unreachable", "DLQ_ENQUEUE_FAILED"))
+        await until(lambda: len(client.opened) > 1, "a new claim")
+
+    assert client.opened[1]["resume"] is None

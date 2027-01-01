@@ -1,6 +1,6 @@
 # Surviving disconnects and rollouts
 
-**Status:** in progress (2026-12-30): phases 1 to 3 are built, and reclaiming is the only behaviour. Phase 4 (sessions) is built in the server, .NET, Go and TypeScript; Python and Java remain. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
+**Status:** in progress (2026-12-30): phases 1 to 3 are built, and reclaiming is the only behaviour. Phase 4 (sessions) is built in the server, .NET, Go, TypeScript and Python; Java remains. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
 
 ## Context
 
