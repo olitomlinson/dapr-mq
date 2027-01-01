@@ -32,6 +32,7 @@ public static class ActorMethodNames
     public const string RenewSessionLease = "RenewSessionLease";
     public const string ReleaseSession = "ReleaseSession";
     public const string ReleaseAndAcceptSession = "ReleaseAndAcceptSession";
+    public const string ResumeSession = "ResumeSession";
     public const string ReportSessionChanges = "ReportSessionChanges";
 
     public const string Schedule = "Schedule";

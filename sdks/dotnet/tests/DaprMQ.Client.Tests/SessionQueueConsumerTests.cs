@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -66,7 +67,7 @@ public class SessionQueueConsumerTests
 
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
             .Returns(SingleItemThenComplete(recording.Delivery));
 
         var consumer = new SessionQueueConsumer(
@@ -95,7 +96,7 @@ public class SessionQueueConsumerTests
 
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
             .Returns(SingleItemThenComplete(recording.Delivery));
 
         var consumer = new SessionQueueConsumer(
@@ -119,7 +120,7 @@ public class SessionQueueConsumerTests
 
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
             .Returns(() =>
             {
                 callCount++;
@@ -153,7 +154,7 @@ public class SessionQueueConsumerTests
 
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
             .Returns(() => ThrowingSequence(new NoSessionsAvailableException("none")));
 
         var consumer = new SessionQueueConsumer(
@@ -184,7 +185,7 @@ public class SessionQueueConsumerTests
 
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
             .Returns(SingleItemThenComplete(recording.Delivery));
 
         var consumer = new SessionQueueConsumer(
@@ -213,7 +214,7 @@ public class SessionQueueConsumerTests
 
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
             .Returns(SingleItemThenComplete(recording.Delivery));
 
         var consumer = new SessionQueueConsumer(
@@ -243,7 +244,7 @@ public class SessionQueueConsumerTests
 
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
             .Returns(SingleItemThenComplete(recording.Delivery));
 
         var consumer = new SessionQueueConsumer(
@@ -264,7 +265,7 @@ public class SessionQueueConsumerTests
         Assert.False(recording.Acked);
         // The slot must still be alive (not crashed) - re-invoking ConsumeSessionAsync at least
         // once more after the abandoned attempt proves the loop kept going.
-        mockClient.Verify(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()),
+        mockClient.Verify(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()),
             Times.AtLeast(2));
     }
 
@@ -287,8 +288,8 @@ public class SessionQueueConsumerTests
     {
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, It.IsAny<int>(), It.IsAny<CancellationToken>(), It.IsAny<int>()))
-            .Returns((string _, string? _, int _, int _, CancellationToken ct, int _) => DeliverThenWait(items, ct));
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, It.IsAny<int>(), It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
+            .Returns((string _, string? _, int _, int _, CancellationToken ct, int _, ConsumeSessionOptions? _) => DeliverThenWait(items, ct));
         return mockClient;
     }
 
@@ -314,8 +315,8 @@ public class SessionQueueConsumerTests
         }
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
-            .Returns((string _, string? _, int _, int _, CancellationToken ct, int _) => Stream(ct));
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
+            .Returns((string _, string? _, int _, int _, CancellationToken ct, int _, ConsumeSessionOptions? _) => Stream(ct));
         bool handlerCancelled = false, streamClosedUnderHandler = false;
 
         var consumer = new SessionQueueConsumer(
@@ -367,8 +368,8 @@ public class SessionQueueConsumerTests
         var claims = 0;
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 2, It.IsAny<CancellationToken>(), It.IsAny<int>()))
-            .Returns((string _, string? _, int _, int _, CancellationToken ct, int _) =>
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 2, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
+            .Returns((string _, string? _, int _, int _, CancellationToken ct, int _, ConsumeSessionOptions? _) =>
                 Interlocked.Increment(ref claims) == 1 ? LosesItsSession() : StaysOpen(ct));
 
         var consumer = new SessionQueueConsumer(
@@ -450,8 +451,8 @@ public class SessionQueueConsumerTests
         var opened = new TaskCompletionSource<CancellationToken>();
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
-            .Returns((string _, string? _, int _, int _, CancellationToken ct, int _) =>
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
+            .Returns((string _, string? _, int _, int _, CancellationToken ct, int _, ConsumeSessionOptions? _) =>
             {
                 opened.TrySetResult(ct);
                 return DeliverThenWait([], ct);
@@ -499,7 +500,7 @@ public class SessionQueueConsumerTests
     {
         var mockClient = new Mock<IDaprMQClient>();
         mockClient
-            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Setup(c => c.ConsumeSessionAsync("q", null, 30, 1, It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
             .Returns(() => ThrowingSequence(new NoSessionsAvailableException("none")));
 
         var consumer = new SessionQueueConsumer(
@@ -524,5 +525,290 @@ public class SessionQueueConsumerTests
             mockClient.Object, "q",
             new SessionQueueConsumerOptions { TargetSessionId = "s1", MaxConcurrentSessions = 2 },
             (_, _) => Task.CompletedTask));
+    }
+
+    // --- Resuming a session on another stream ---
+
+    /// <summary>
+    /// A client whose nth ConsumeSession stream runs <paramref name="streams"/>[n], assigned session s1 with token T.
+    /// Resumed deliveries are yielded again first, as the real client does, and settles are recorded by stream.
+    /// </summary>
+    private sealed class ScriptedClient
+    {
+        public delegate IAsyncEnumerable<SessionDelivery> Script(ConsumeSessionOptions options, CancellationToken ct);
+
+        private readonly ConcurrentQueue<Script> _streams = new();
+        public readonly ConcurrentQueue<(string? SessionId, ConsumeSessionOptions Options)> Opened = new();
+        public readonly ConcurrentQueue<string> Settles = new();
+        public Mock<IDaprMQClient> Mock { get; } = new();
+
+        public ScriptedClient(params Script[] streams)
+        {
+            foreach (var stream in streams)
+            {
+                _streams.Enqueue(stream);
+            }
+            Mock.Setup(c => c.ConsumeSessionAsync("q", It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
+                .Returns((string _, string? sessionId, int _, int _, CancellationToken ct, int _, ConsumeSessionOptions? options) => RunAsync(sessionId, options!, ct));
+        }
+
+        private async IAsyncEnumerable<SessionDelivery> RunAsync(string? sessionId, ConsumeSessionOptions options, [EnumeratorCancellation] CancellationToken ct)
+        {
+            Opened.Enqueue((sessionId, options));
+            var n = Opened.Count;
+            if (!_streams.TryDequeue(out var script))
+            {
+                throw new NoSessionsAvailableException("none");
+            }
+            options.OnAssigned!("s1", "T");
+            foreach (var held in options.Resume?.Held ?? [])
+            {
+                yield return Delivery(held.LockId, n);
+            }
+            await foreach (var delivery in script(options, ct))
+            {
+                yield return Delivery(delivery.LockId, n);
+            }
+        }
+
+        private SessionDelivery Delivery(string lockId, int stream)
+        {
+            Task Record(string how)
+            {
+                Settles.Enqueue($"{how} {lockId} on {stream}");
+                return Task.CompletedTask;
+            }
+            return new SessionDelivery
+            {
+                SessionId = "s1", LockId = lockId, Text = "{}", Priority = 0, LockExpiresAt = 0,
+                AckAsync = _ => Record("ack"), NackAsync = _ => Record("nack"), DeadLetterAsync = _ => Record("dead-letter")
+            };
+        }
+    }
+
+    private static SessionDelivery Item(string lockId) => new RecordingDelivery("s1", lockId).Delivery;
+
+    /// <summary>Delivers the items, then breaks (or, for a server shutting down, just ends) once told.</summary>
+    private static ScriptedClient.Script DeliverThenEnd(Task when, Exception? error, params string[] lockIds)
+    {
+        return Run;
+        async IAsyncEnumerable<SessionDelivery> Run(ConsumeSessionOptions options, [EnumeratorCancellation] CancellationToken ct)
+        {
+            foreach (var lockId in lockIds)
+            {
+                yield return Item(lockId);
+            }
+            await when.WaitAsync(ct);
+            if (error != null)
+            {
+                throw error;
+            }
+        }
+    }
+
+    private static ScriptedClient.Script StaysOpen(params string[] lockIds) => (_, ct) => DeliverThenWait(lockIds.Select(Item), ct);
+
+    private static SessionQueueConsumer ConsumerOf(ScriptedClient client, Func<SessionMessageContext, CancellationToken, Task> handler,
+        int prefetchCount = 2, int leaseSeconds = 30) =>
+        new(client.Mock.Object, "q", new SessionQueueConsumerOptions { MaxConcurrentSessions = 1, PrefetchCount = prefetchCount, LeaseSeconds = leaseSeconds }, handler)
+        {
+            DelayAsync = (_, ct) => Task.Delay(10, ct)
+        };
+
+    [Theory]
+    [InlineData(true)] // the connection broke
+    [InlineData(false)] // the server is shutting down
+    public async Task StreamEndsUnderAHandler_ItCarriesOn_AndSettlesOnTheStreamThatResumedTheSession(bool broke)
+    {
+        var end = new TaskCompletionSource();
+        var finish = new TaskCompletionSource();
+        var client = new ScriptedClient(DeliverThenEnd(end.Task, broke ? new IOException("reset") : null, "L1", "L2"), StaysOpen("L3"));
+        var contexts = new ConcurrentQueue<SessionMessageContext>();
+        await using var consumer = ConsumerOf(client, async (ctx, ct) =>
+        {
+            contexts.Enqueue(ctx);
+            if (ctx.LockId == "L1")
+            {
+                await finish.Task.WaitAsync(ct);
+            }
+        });
+        await consumer.StartAsync();
+        await WaitUntilAsync(() => contexts.Count == 1, TimeSpan.FromSeconds(2));
+
+        end.SetResult();
+        await WaitUntilAsync(() => client.Opened.Count == 2, TimeSpan.FromSeconds(2));
+        finish.SetResult();
+        await WaitUntilAsync(() => client.Settles.Count == 3, TimeSpan.FromSeconds(2));
+        await consumer.StopAsync();
+
+        Assert.Equal(["ack L1 on 2", "ack L2 on 2", "ack L3 on 2"], client.Settles);
+        Assert.Null(client.Opened.First().Options.Resume);
+        var (sessionId, resumed) = client.Opened.ElementAt(1);
+        Assert.Equal(("s1", "T"), (sessionId, resumed.Resume!.Token));
+        Assert.Equal(["L1", "L2"], resumed.Resume.Held.Select(d => d.LockId));
+        Assert.Equal(["L1", "L2", "L3"], contexts.Select(c => c.LockId)); // in order, once each
+        Assert.All(contexts, c => Assert.Null(c.LockLostReason));
+    }
+
+    [Fact]
+    public async Task HandlerFinishesWhileDisconnected_ItsAckIsSentOnTheNextStream_AndNothingElseStartsUntilThen()
+    {
+        var end = new TaskCompletionSource();
+        var reconnect = new TaskCompletionSource();
+        var finish = new TaskCompletionSource();
+        var client = new ScriptedClient(DeliverThenEnd(end.Task, new IOException("reset"), "L1", "L2"), StaysOpen());
+        var handled = new ConcurrentQueue<string>();
+        await using var consumer = new SessionQueueConsumer(client.Mock.Object, "q",
+            new SessionQueueConsumerOptions { MaxConcurrentSessions = 1, PrefetchCount = 2 },
+            async (ctx, _) =>
+            {
+                handled.Enqueue(ctx.LockId);
+                await finish.Task;
+            })
+        {
+            DelayAsync = (_, _) => reconnect.Task
+        };
+        await consumer.StartAsync();
+        await WaitUntilAsync(() => handled.Count == 1, TimeSpan.FromSeconds(2));
+        end.SetResult();
+        await Task.Delay(50);
+
+        finish.SetResult();
+        await Task.Delay(100);
+        Assert.Equal(["L1"], handled);
+        Assert.Empty(client.Settles);
+
+        reconnect.SetResult();
+        await WaitUntilAsync(() => client.Settles.Count == 2, TimeSpan.FromSeconds(2));
+        await consumer.StopAsync();
+        Assert.Equal(["ack L1 on 2", "ack L2 on 2"], client.Settles);
+    }
+
+    [Fact]
+    public async Task AckSentJustBeforeTheBreak_IsSentAgain_AsItMayNotHaveArrived()
+    {
+        var end = new TaskCompletionSource();
+        var client = new ScriptedClient(DeliverThenEnd(end.Task, new IOException("reset"), "L1"), StaysOpen());
+        await using var consumer = ConsumerOf(client, (_, _) => Task.CompletedTask);
+        await consumer.StartAsync();
+        await WaitUntilAsync(() => client.Settles.Count == 1, TimeSpan.FromSeconds(2));
+
+        end.SetResult();
+        await WaitUntilAsync(() => client.Settles.Count == 2, TimeSpan.FromSeconds(2));
+
+        Assert.Equal(["ack L1 on 1", "ack L1 on 2"], client.Settles);
+        // The server says it was settled already; that's no reason to let go of the session.
+        client.Opened.Last().Options.OnSettleFailed!("L1", new LockNotFoundException("gone"));
+        await Task.Delay(50);
+        Assert.Equal(2, client.Opened.Count);
+    }
+
+    [Fact]
+    public async Task NotReconnectedWithinTheLease_CancelsTheHandler_AndClaimsAnew()
+    {
+        var client = new ScriptedClient(DeliverThenEnd(Task.CompletedTask, new IOException("reset"), "L1"));
+        var lost = new TaskCompletionSource<string?>();
+        var opened = 0;
+        client.Mock.Setup(c => c.ConsumeSessionAsync("q", "s1", It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>(), It.IsAny<int>(), It.IsAny<ConsumeSessionOptions?>()))
+            .Returns(() =>
+            {
+                Interlocked.Increment(ref opened);
+                return ThrowingSequence(new IOException("refused"));
+            });
+        await using var consumer = ConsumerOf(client, async (ctx, ct) =>
+        {
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            finally
+            {
+                lost.TrySetResult(ctx.LockLostReason);
+            }
+        }, leaseSeconds: 1);
+
+        await consumer.StartAsync();
+
+        Assert.Equal("STREAM_LOST", await lost.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(opened > 1, "it should have kept trying to resume until then");
+        await WaitUntilAsync(() => client.Opened.Count > 1, TimeSpan.FromSeconds(2));
+        var next = client.Opened.ElementAt(1);
+        Assert.Null(next.SessionId); // any session
+        Assert.Null(next.Options.Resume);
+    }
+
+    [Fact]
+    public async Task SessionLostWhileResuming_TellsTheHandler_AndClaimsAnew()
+    {
+        static async IAsyncEnumerable<SessionDelivery> Lost(ConsumeSessionOptions _, [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            foreach (var none in Array.Empty<SessionDelivery>())
+            {
+                yield return none;
+            }
+            throw new SessionLostException("lease ran out");
+        }
+        var client = new ScriptedClient(DeliverThenEnd(Task.CompletedTask, new IOException("reset"), "L1"), Lost);
+        var lost = new TaskCompletionSource<string?>();
+        await using var consumer = ConsumerOf(client, async (ctx, ct) =>
+        {
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            finally
+            {
+                lost.TrySetResult(ctx.LockLostReason);
+            }
+        });
+
+        await consumer.StartAsync();
+
+        Assert.Equal("SESSION_LOST", await lost.Task.WaitAsync(TimeSpan.FromSeconds(2)));
+        await WaitUntilAsync(() => client.Opened.Count > 2, TimeSpan.FromSeconds(2));
+        Assert.Null(client.Opened.ElementAt(2).SessionId);
+        Assert.Empty(client.Settles);
+    }
+
+    [Fact]
+    public async Task StopAsync_WhileDisconnected_StillAcksThroughTheNextStream()
+    {
+        var end = new TaskCompletionSource();
+        var finish = new TaskCompletionSource();
+        var started = new TaskCompletionSource();
+        var client = new ScriptedClient(DeliverThenEnd(end.Task, new IOException("reset"), "L1", "L2"), StaysOpen());
+        await using var consumer = ConsumerOf(client, async (_, ct) =>
+        {
+            started.TrySetResult();
+            await finish.Task.WaitAsync(ct);
+        });
+        await consumer.StartAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        var stopping = consumer.StopAsync();
+        end.SetResult();
+        await WaitUntilAsync(() => client.Opened.Count == 2, TimeSpan.FromSeconds(2));
+        var stop = client.Opened.Last().Options.Stopping!;
+        Assert.True(stop.Token.IsCancellationRequested);
+        Assert.Equal(["L1"], stop.RunningLockIds()); // L2 is the server's to return
+        finish.SetResult();
+        await stopping.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(["ack L1 on 2"], client.Settles);
+    }
+
+    [Fact]
+    public async Task SettleRejected_LetsTheSessionGo_SoTheItemIsDeliveredAgainInOrder()
+    {
+        var client = new ScriptedClient(StaysOpen("L1"));
+        await using var consumer = ConsumerOf(client, (_, _) => Task.CompletedTask);
+        await consumer.StartAsync();
+        await WaitUntilAsync(() => client.Settles.Count == 1, TimeSpan.FromSeconds(2));
+
+        client.Opened.First().Options.OnSettleFailed!("L1", new DaprMQException("dead-letter queue unreachable", "DLQ_ENQUEUE_FAILED"));
+
+        await WaitUntilAsync(() => client.Opened.Count > 1, TimeSpan.FromSeconds(2));
+        Assert.Null(client.Opened.ElementAt(1).Options.Resume);
     }
 }

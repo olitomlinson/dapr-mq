@@ -1395,6 +1395,39 @@ public class QueueActorLockExpiryTests
         Assert.Equal(1, ((LockState)state[$"{locked.Items[0].LockId}-lock"]).DeliveryCount);
     }
 
+    [Fact]
+    public async Task ResumedSessionLease_KeepsTheHeldLocks_AndReturnsTheRestInOrderUncounted()
+    {
+        var (actor, state) = await CreateActorAsync(actorId: SessionActorId);
+        await EnqueueAsync(actor, "{\"id\":\"A\"}", "{\"id\":\"B\"}", "{\"id\":\"C\"}", "{\"id\":\"D\"}");
+        var locked = await LeaseAndLockAsync(actor, "lease-1", Now() + 60, 3);
+        var held = locked.Items[0].LockId;
+
+        // B and C were lost with the connection that was delivering them.
+        await actor.SetSessionLease(new SetSessionLeaseRequest { LeaseId = "lease-2", ExpiresAt = Now() + 60, HeldLockIds = [held, "settled-already"] });
+
+        Assert.Equal([held], Assert.IsType<List<string>>(state["locks_session"]));
+        Assert.Equal(1, ((ActorMetadata)state["metadata"]).LockCount);
+        Assert.Equal("INVALID_LEASE_ID", (await actor.Acknowledge(new AcknowledgeRequest { LockId = held, LeaseId = "lease-1" })).ErrorCode);
+        Assert.True((await actor.Acknowledge(new AcknowledgeRequest { LockId = held, LeaseId = "lease-2" })).Success);
+
+        var next = await actor.DequeueLocked(new DequeueLockedRequest { Count = 3, TtlSeconds = 30, LeaseId = "lease-2", AllowCompetingConsumers = true });
+        Assert.Equal(["{\"id\":\"B\"}", "{\"id\":\"C\"}", "{\"id\":\"D\"}"], next.Items.Select(i => i.Payload));
+        Assert.All(next.Items, i => Assert.Equal(0, i.DeliveryCount));
+    }
+
+    [Fact]
+    public async Task RenewedSessionLease_LeavesEveryLock()
+    {
+        var (actor, state) = await CreateActorAsync(actorId: SessionActorId);
+        await EnqueueAsync(actor, "{\"id\":\"A\"}", "{\"id\":\"B\"}");
+        await LeaseAndLockAsync(actor, "lease-1", Now() + 60, 2);
+
+        await actor.SetSessionLease(new SetSessionLeaseRequest { LeaseId = "lease-1", ExpiresAt = Now() + 120 });
+
+        Assert.Equal(2, ((ActorMetadata)state["metadata"]).LockCount);
+    }
+
     /// <summary>
     /// Session form of Sweep_DeadLetterFailure_...: the reclaim must not drop a lock from
     /// "locks_session" or LockCount until its DLQ enqueue has actually succeeded.

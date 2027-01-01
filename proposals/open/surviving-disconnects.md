@@ -1,6 +1,6 @@
 # Surviving disconnects and rollouts
 
-**Status:** in progress (2026-12-30): phases 1 to 3 are built, and reclaiming is the only behaviour; phase 4 (sessions) remains. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
+**Status:** in progress (2026-12-30): phases 1 to 3 are built, and reclaiming is the only behaviour. Phase 4 (sessions) is built in the server and .NET; the other SDKs remain. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
 
 ## Context
 
@@ -100,6 +100,17 @@ termination grace period: both default to 30 seconds, so the SDK docs should say
 The same applies, with the lease in place of the locks. The lease is held by the coordinator actor and not by the
 connection, so another gateway can take it over. `SessionAssigned` gains a resume token, and `ConsumeSessionStart` sends
 it back with the held locks. If the lease has lapsed, the server answers `SessionLost`, as today.
+
+Four things differ from queues:
+
+- **Resuming gives the session a new lease id,** so the old stream can't go on using it if its gateway hasn't noticed the
+  break. The resume token doesn't change.
+- **The server returns items the consumer doesn't list.** Session locks last as long as the lease, so an item lost on its
+  way to the consumer would otherwise be stuck behind the lease.
+- **Renewals no longer lengthen the lease.** Each one used to add a full lease length at the halfway point, so a stream
+  open for an hour left a lease about an hour long. That didn't matter while a break released the session.
+- **A rejected settle names its lock** (`SessionError.lock_id`) and doesn't end the stream, because a settle sent again
+  after a break may be rejected for having arrived the first time.
 
 ### 6. Noticing a dead connection
 
@@ -219,7 +230,7 @@ DaprMQ the gateway does, for as long as it believes the stream is open.
 2. **Server, Helm and .NET: graceful termination** (sections 3 and 4).
 3. **Go, TypeScript, Python and Java,** one PR each, with that SDK's lock-lost change. Then reclaiming becomes the only
    behaviour, and the setting in `Start` goes.
-4. **Sessions** (section 5), server and all SDKs.
+4. **Sessions** (section 5): the server and .NET first, then the other SDKs, one PR each.
 
 ## Open questions
 

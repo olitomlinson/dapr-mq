@@ -94,6 +94,12 @@ public record SetSessionLeaseRequest
 {
     public required string LeaseId { get; init; }
     public required double ExpiresAt { get; init; }
+
+    /// <summary>
+    /// Set when a consumer resumes the session on a new stream: the locks it still holds. The session's
+    /// other locks are on items that never reached it, so they return without counting as a delivery.
+    /// </summary>
+    public List<string>? HeldLockIds { get; init; }
 }
 
 public record SetSessionLeaseResponse
@@ -200,6 +206,18 @@ public record ReleaseSessionResponse
     public bool Success { get; init; }
     public string? ErrorCode { get; init; }
     public string? ErrorMessage { get; init; }
+}
+
+/// <summary>
+/// Moves a claimed session to its consumer's next stream, under a new lease id, so that the stream it
+/// left can no longer use the session. ResumeToken is the lease id the session was claimed with.
+/// </summary>
+public record ResumeSessionRequest
+{
+    public required string SessionId { get; init; }
+    public required string ResumeToken { get; init; }
+    public int LeaseSeconds { get; init; } = 30;
+    public List<string> HeldLockIds { get; init; } = [];
 }
 
 /// <summary>

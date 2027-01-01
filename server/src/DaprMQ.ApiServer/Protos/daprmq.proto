@@ -60,8 +60,9 @@ service DaprMQ {
 
   // Managed consume loop for exactly one session per call: claims a session (any-available or
   // targeted), streams delivered items back, accepts Ack/DeadLetter/Nack, and renews the lease on the
-  // server's own schedule for as long as the stream stays open - no client heartbeat needed. On
-  // disconnect the server releases the session immediately, faster than the lease TTL would.
+  // server's own schedule for as long as the stream stays open - no client heartbeat needed. Closing the
+  // stream releases the session at once. If the stream breaks instead, the client keeps the session
+  // until its lease runs out, and can resume it on a new stream (ConsumeSessionStart.resume_token).
   // One stream = one session (see plan §2.4.1) - a client wanting N concurrent sessions opens N
   // of these streams, which multiplex cheaply over one gRPC channel/HTTP2 connection.
   rpc ConsumeSession(stream ConsumeSessionRequest) returns (stream ConsumeSessionResponse);
@@ -581,6 +582,9 @@ message ConsumeSessionRequest {
 
     // Return a previously delivered item to its original position in the session for redelivery.
     ConsumeSessionNack nack = 4;
+
+    // The client is shutting down: deliver nothing more and return what no handler is running.
+    ConsumeSessionStopping stopping = 5;
   }
 }
 
@@ -607,6 +611,16 @@ message ConsumeSessionStart {
   // than holding it and its lease indefinitely. 0/unset = default to lease_seconds. Mirrors Azure
   // Service Bus's ServiceBusSessionProcessorOptions.SessionIdleTimeout.
   int32 session_idle_timeout_seconds = 5;
+
+  // Resume a session claimed on an earlier stream that broke or was drained: the token from its
+  // SessionAssigned. Needs session_id. Answered with SessionAssigned, or SessionLost if the lease has
+  // run out. The earlier stream, if it's still open, loses the session.
+  string resume_token = 6;
+
+  // With resume_token: every item the client still holds or has settled without knowing that the settle
+  // arrived (at most 1000). Any other item delivered on the earlier stream never reached the client, so
+  // it returns to its position in the session, without counting as a delivery.
+  repeated string held_lock_ids = 7;
 }
 
 // Acknowledge and permanently remove a previously delivered item.
@@ -624,6 +638,12 @@ message ConsumeSessionNack {
   string lock_id = 1;
 }
 
+message ConsumeSessionStopping {
+  // Items handlers are still running. The server returns every other unsettled item to its position at once,
+  // without counting it as a delivery, and keeps the lease until the client closes the stream.
+  repeated string running_lock_ids = 1;
+}
+
 // Server -> client frame on the ConsumeSession stream.
 message ConsumeSessionResponse {
   oneof payload {
@@ -633,8 +653,9 @@ message ConsumeSessionResponse {
     // One per delivered item, ongoing for the life of the session.
     SessionDelivered delivered = 2;
 
-    // Terminal - no further messages follow. The initial claim failed (see AcceptSession's
-    // ErrorCode table) or the stream's first message wasn't Start.
+    // With lock_id: that item's Ack, Nack or DeadLetter was rejected, and the stream carries on.
+    // Without: terminal - no further messages follow. The initial claim failed (see AcceptSession's
+    // ErrorCode table) or the stream's first message wasn't a valid Start.
     SessionError error = 3;
 
     // Terminal - no further messages follow. The claim succeeded but the lease could not be
@@ -647,13 +668,23 @@ message ConsumeSessionResponse {
     // Not an error: the client's consume loop should treat this the same as the stream ending
     // cleanly and go claim another session.
     SessionDrained session_drained = 5;
+
+    // This server is shutting down and delivers nothing more. Close the stream, which keeps the lease,
+    // and resume the session on a new one.
+    ConsumeSessionDraining draining = 6;
   }
+}
+
+message ConsumeSessionDraining {
 }
 
 // Sent once, immediately after AcceptSession succeeds server-side.
 message SessionAssigned {
   string session_id = 1;
   double lease_expires_at = 2;
+
+  // Resumes this session on another stream while its lease lasts. The same for every stream of one claim.
+  string resume_token = 3;
 }
 
 // One delivered, locked item - the streaming equivalent of one DequeueLockedSuccess entry.
@@ -694,6 +725,9 @@ message SessionError {
   // e.g. SESSION_NOT_FOUND, SESSION_LOCKED, NO_SESSIONS_AVAILABLE, SESSION_ACTOR_UNAVAILABLE
   string error_code = 1;
   string message = 2;
+
+  // Set when a settle was rejected: the item it was for.
+  string lock_id = 3;
 }
 
 // Terminal - the lease could not be maintained after a successful claim.

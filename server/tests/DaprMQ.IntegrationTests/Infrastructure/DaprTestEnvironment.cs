@@ -598,6 +598,7 @@ public class DaprTestEnvironment : IAsyncLifetime
     }
 
     /// <summary>One API replica's own gRPC address, not the load balancer's. A restart re-maps it.</summary>
+    public string ApiReplicaUrl(int replica) => $"http://localhost:{_apiReplicas[replica].GetMappedPublicPort(5000)}";
     public string ApiReplicaGrpcUrl(int replica) => $"http://localhost:{_apiReplicas[replica].GetMappedPublicPort(5001)}";
 
     /// <summary>

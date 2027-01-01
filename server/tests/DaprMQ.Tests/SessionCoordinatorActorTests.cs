@@ -1275,4 +1275,81 @@ public class SessionCoordinatorActorTests
 
         Assert.Contains(SessionCoordinatorActor.EvictionReminderName, h.UnregisteredReminders);
     }
+
+    // --- ResumeSession ---
+
+    private static Task<AcceptSessionResponse> ResumeAsync(Harness h, string token, params string[] held) =>
+        h.Actor.ResumeSession(new ResumeSessionRequest { SessionId = "order-42", ResumeToken = token, LeaseSeconds = 40, HeldLockIds = [.. held] });
+
+    [Fact]
+    public async Task Resume_GivesANewLeaseId_AndPassesTheHeldLocksToTheSession()
+    {
+        var h = await CreateAsync();
+        await RegisterAsync(h, "order-42");
+        var claim = await h.Actor.AcceptSession(new AcceptSessionRequest());
+        h.State.Invocations.Clear();
+
+        var resumed = await ResumeAsync(h, claim.LeaseId!, "lock-1");
+
+        Assert.True(resumed.Success);
+        Assert.Equal("order-42", resumed.SessionId);
+        Assert.NotEqual(claim.LeaseId, resumed.LeaseId);
+        Assert.Equal(_time.GetUtcNow().ToUnixTimeMilliseconds() / 1000.0 + 40, resumed.LeaseExpiresAt!.Value, precision: 3);
+        h.Invoker.Verify(i => i.InvokeMethodAsync<SetSessionLeaseRequest, SetSessionLeaseResponse>(
+            It.Is<ActorId>(a => a.GetId() == "orders-session-order-42"), "SetSessionLease",
+            It.Is<SetSessionLeaseRequest>(r => r.LeaseId == resumed.LeaseId && r.HeldLockIds != null && r.HeldLockIds.SequenceEqual(new[] { "lock-1" })),
+            It.IsAny<CancellationToken>()), Times.Once);
+        VerifySavedOnce(h);
+    }
+
+    [Fact]
+    public async Task Resume_ShutsOutTheStreamItLeft()
+    {
+        var h = await CreateAsync();
+        await RegisterAsync(h, "order-42");
+        var claim = await h.Actor.AcceptSession(new AcceptSessionRequest());
+        var resumed = await ResumeAsync(h, claim.LeaseId!);
+
+        Assert.Equal("INVALID_LEASE_ID", (await h.Actor.RenewSessionLease(new RenewSessionLeaseRequest { SessionId = "order-42", LeaseId = claim.LeaseId! })).ErrorCode);
+        Assert.Equal("INVALID_LEASE_ID", (await h.Actor.ReleaseSession(new ReleaseSessionRequest { SessionId = "order-42", LeaseId = claim.LeaseId! })).ErrorCode);
+        Assert.True((await h.Actor.RenewSessionLease(new RenewSessionLeaseRequest { SessionId = "order-42", LeaseId = resumed.LeaseId! })).Success);
+    }
+
+    [Fact]
+    public async Task Resume_AgainWithTheSameToken_Works_AsTheFirstReplyMayNotHaveArrived()
+    {
+        var h = await CreateAsync();
+        await RegisterAsync(h, "order-42");
+        var claim = await h.Actor.AcceptSession(new AcceptSessionRequest());
+
+        Assert.True((await ResumeAsync(h, claim.LeaseId!)).Success);
+        Assert.True((await ResumeAsync(h, claim.LeaseId!)).Success);
+    }
+
+    [Fact]
+    public async Task Resume_AfterTheLeaseLapsed_OrWithAnotherClaimsToken_Fails()
+    {
+        var h = await CreateAsync();
+        await RegisterAsync(h, "order-42");
+        var claim = await h.Actor.AcceptSession(new AcceptSessionRequest());
+        PastLease();
+        Assert.Equal("SESSION_LEASE_EXPIRED", (await ResumeAsync(h, claim.LeaseId!)).ErrorCode);
+
+        await h.Actor.AcceptSession(new AcceptSessionRequest { SessionId = "order-42" });
+        Assert.Equal("INVALID_LEASE_ID", (await ResumeAsync(h, claim.LeaseId!)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Resume_SessionUnreachable_ChangesNothing()
+    {
+        var h = await CreateAsync();
+        await RegisterAsync(h, "order-42");
+        var claim = await h.Actor.AcceptSession(new AcceptSessionRequest());
+        h.Invoker.Setup(i => i.InvokeMethodAsync<SetSessionLeaseRequest, SetSessionLeaseResponse>(
+                It.IsAny<ActorId>(), It.IsAny<string>(), It.IsAny<SetSessionLeaseRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException());
+
+        Assert.Equal("SESSION_ACTOR_UNAVAILABLE", (await ResumeAsync(h, claim.LeaseId!)).ErrorCode);
+        Assert.Equal(claim.LeaseId, ((SessionLockState)h.Data["session-lock_order-42"]).LeaseId);
+    }
 }

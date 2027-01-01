@@ -162,7 +162,7 @@ public record SessionLease(string SessionId, string LeaseId, double LeaseExpires
 /// (the server tracks the lease internally and applies it when it calls Acknowledge/DeadLetter
 /// on the caller's behalf), so AckAsync/DeadLetterAsync/NackAsync are the only way to resolve this item.
 /// </summary>
-public sealed class SessionDelivery : IDeliveredPayload
+public sealed record SessionDelivery : IDeliveredPayload
 {
     /// <summary>The producer's application properties: string key/value pairs delivered with the item. Empty if none.</summary>
     public IReadOnlyDictionary<string, string> ApplicationProperties { get; init; } = ApplicationPropertyMaps.Empty;
@@ -202,6 +202,45 @@ public sealed class SessionDelivery : IDeliveredPayload
     /// <summary>Returns the item to the front of the session for redelivery.</summary>
     public required Func<CancellationToken, Task> NackAsync { get; init; }
 }
+
+/// <summary>What <see cref="IDaprMQClient.ConsumeSessionAsync"/> needs to outlive its stream, and callbacks from its reader.</summary>
+public sealed record ConsumeSessionOptions
+{
+    /// <summary>
+    /// Resumes a session from a stream that broke, or ended because its server was shutting down, instead
+    /// of claiming one. The session must be named too. Throws <see cref="Exceptions.SessionLostException"/>
+    /// if its lease has run out.
+    /// </summary>
+    public SessionResume? Resume { get; init; }
+
+    /// <summary>
+    /// Called once the session is claimed or resumed, with its id and the token that resumes it. The server
+    /// keeps the session for this client until its lease runs out, whatever happens to the connection.
+    /// </summary>
+    public Action<string, string>? OnAssigned { get; init; }
+
+    /// <summary>
+    /// Called when the server has released the session because it stayed empty. A stream that ends without
+    /// this, and that the caller didn't stop, was ended by a server shutting down: resume the session.
+    /// </summary>
+    public Action? OnDrained { get; init; }
+
+    /// <summary>
+    /// Called with the lock id when the server rejects an Ack, Nack or DeadLetter. The stream carries on.
+    /// Without it, a rejection ends the stream with that exception.
+    /// </summary>
+    public Action<string, Exceptions.DaprMQException>? OnSettleFailed { get; init; }
+
+    /// <summary>Winds the stream down before it's closed, so that nothing waits on the last handler. See <see cref="ConsumeStop"/>.</summary>
+    public ConsumeStop? Stopping { get; init; }
+}
+
+/// <summary>
+/// The token from <see cref="ConsumeSessionOptions.OnAssigned"/>, and every delivery from the earlier stream
+/// that isn't known to be settled (at most 1000). They are yielded again first, and are settled through those
+/// new deliveries. The server returns the session's other delivered items to their positions.
+/// </summary>
+public sealed record SessionResume(string Token, IReadOnlyList<SessionDelivery> Held);
 
 /// <summary>Options for <see cref="IDaprMQClient.ConsumeAsync"/>.</summary>
 public record ConsumeOptions
@@ -268,7 +307,7 @@ public record ConsumeOptions
 /// <summary>
 /// Once <paramref name="Token"/> is cancelled, the server delivers nothing more and at once returns every
 /// unsettled item except <paramref name="RunningLockIds"/>, without counting it as a delivery. The stream stays
-/// open to settle the rest, until the token passed to <see cref="IDaprMQClient.ConsumeAsync"/> closes it.
+/// open to settle the rest, until the token passed to the consume call closes it.
 /// </summary>
 /// <param name="RunningLockIds">The lock ids still to be settled, read when the server is told.</param>
 public sealed record ConsumeStop(CancellationToken Token, Func<IReadOnlyCollection<string>> RunningLockIds);

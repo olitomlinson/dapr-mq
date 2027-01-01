@@ -142,7 +142,17 @@ public double? ActiveSessionLeaseExpiresAt { get; init; }
 
 ## Transport
 
-REST + gRPC unary for `AcceptSession`/`RenewSessionLease`/`ReleaseSession` (admin/manual operations, matching the existing dual-surface convention), plus a gRPC bidirectional streaming RPC, `ConsumeSession`, for the managed consume loop. `DaprMQGrpcService.ConsumeSession` is a stateless orchestrator (Dapr actors can't hold a stream open across turns) that calls `AcceptSession` server-side, then runs a poll loop against the derived session actor and a lease-renewal check at roughly `lease_seconds/2`, using the stream's own liveness as the heartbeat — on stream close, the server releases the session immediately, materially faster than waiting out the lease TTL. See [API_REFERENCE.md](../API_REFERENCE.md#sessions) for the wire format.
+REST + gRPC unary for `AcceptSession`/`RenewSessionLease`/`ReleaseSession` (admin/manual operations, matching the existing dual-surface convention), plus a gRPC bidirectional streaming RPC, `ConsumeSession`, for the managed consume loop. `DaprMQGrpcService.ConsumeSession` is a stateless orchestrator (Dapr actors can't hold a stream open across turns) that calls `AcceptSession` server-side, then runs a poll loop against the derived session actor and a lease-renewal check at roughly `lease_seconds/2`, using the stream's own liveness as the heartbeat. When the client closes the stream, the server releases the session immediately, materially faster than waiting out the lease TTL. See [API_REFERENCE.md](../API_REFERENCE.md#sessions) for the wire format.
+
+### Resuming on another stream
+
+A stream that breaks, or whose gateway is shutting down, leaves the lease to run, and the client can resume the session on another stream ([proposal](../../proposals/open/surviving-disconnects.md)). `SessionCoordinatorActor.ResumeSession` does it in one turn:
+
+- **It issues a new lease id.** The old gateway may not have noticed the break, and would go on renewing, dequeuing and releasing. With the old lease id, all of that is refused.
+- **The resume token is the lease id the session was claimed with** (`SessionLockState.ClaimedLeaseId`), and doesn't change. If the reply to a resume is lost, the client can try again with the same token.
+- **It passes the locks the client holds to the session's `QueueActor`** (`SetSessionLeaseRequest.HeldLockIds`), which returns the session's other locks to the front, uncounted. Session locks don't expire while the lease is live, so an item lost on its way to the client would otherwise be stuck for as long as the session was held.
+
+Each renewal on a stream adds only the time that has passed, so the lease always ends one `lease_seconds` after the last renewal. That bounds how long a crashed consumer's session waits.
 
 ## Idle-Drain and Selection Order
 
@@ -164,7 +174,7 @@ the gateway's `SessionReleaseHandoff`: the lease is parked for up to `DAPRMQ_SES
 (default 500ms, 0 turns it off). If the consumer's next any-available stream for that queue starts on the
 same gateway within that time, its claim and this release run as one coordinator turn
 (`ReleaseAndAcceptSession`). If no stream arrives, the lease is released on its own, as on any other
-stream end. Targeted streams, and streams ending any other way, release straight away.
+stream end. Targeted streams, and streams the client closes, release straight away.
 Client SDKs don't need special handling: `SessionQueueConsumer`/`sessionQueueConsumer.ts` already
 treat a clean stream end as "claim another" (the doc comment on `SessionQueueConsumer` already
 promised this before it was actually implemented).

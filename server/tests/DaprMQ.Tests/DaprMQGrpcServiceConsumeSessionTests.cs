@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Dapr.Actors;
 using Grpc.Core;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.Protected;
@@ -32,6 +33,9 @@ public class DaprMQGrpcServiceConsumeSessionTests
         public void Add(T item) => _channel.Writer.TryWrite(item);
 
         public void Complete() => _channel.Writer.TryComplete();
+
+        /// <summary>The connection drops, rather than the client closing the stream.</summary>
+        public void Break() => _channel.Writer.TryComplete(new IOException("connection reset"));
 
         public async Task<bool> MoveNext(CancellationToken cancellationToken)
         {
@@ -488,6 +492,7 @@ public class DaprMQGrpcServiceConsumeSessionTests
 
         var error = h.Writer.Written.First(r => r.PayloadCase == ConsumeSessionResponse.PayloadOneofCase.Error).Error;
         Assert.Equal("LOCK_NOT_FOUND", error.ErrorCode);
+        Assert.Equal("lock-1", error.LockId);
     }
 
     [Fact]
@@ -595,8 +600,8 @@ public class DaprMQGrpcServiceConsumeSessionTests
         var service = CreateService(mockQueueInvoker.Object, mockSessionInvoker.Object);
         var reader = new FakeAsyncStreamReader<ConsumeSessionRequest>();
         var writer = new FakeServerStreamWriter<ConsumeSessionResponse>();
-        // 2-second lease -> ~1-second renewal interval, so the loop hits it quickly.
-        reader.Add(StartRequest("test-queue", "s1", leaseSeconds: 2, prefetchCount: 5));
+        // Retried from the first renewal, after about 1 second, until the 2-second lease has run out.
+        reader.Add(StartRequest("test-queue", "s1", leaseSeconds: 2, prefetchCount: 5, sessionIdleTimeoutSeconds: 30));
 
         var task = service.ConsumeSession(reader, writer, _mockContext.Object);
 
@@ -944,5 +949,245 @@ public class DaprMQGrpcServiceConsumeSessionTests
 
         Assert.Equal(2, h.DequeueRequests.Count);
         await StopAsync(h, task);
+    }
+
+    // --- Resuming a session on another stream (surviving-disconnects.md, section 5) ---
+
+    private readonly CancellationTokenSource _serverStopping = new();
+
+    private DaprMQGrpcService CreateResumableService(RefillHarness h) =>
+        new(_mockLogger.Object, h.QueueInvoker.Object, h.SessionInvoker.Object,
+            lifetime: Mock.Of<IHostApplicationLifetime>(l => l.ApplicationStopping == _serverStopping.Token))
+        {
+            PollInterval = TimeSpan.FromMilliseconds(20)
+        };
+
+    private static ConcurrentQueue<ActorModels.NackRequest> SetupNacks(RefillHarness h)
+    {
+        var nacks = new ConcurrentQueue<ActorModels.NackRequest>();
+        h.QueueInvoker.Setup(i => i.InvokeMethodAsync<ActorModels.NackRequest, ActorModels.NackResponse>(
+                It.IsAny<ActorId>(), "Nack", It.IsAny<ActorModels.NackRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<ActorId, string, ActorModels.NackRequest, CancellationToken>((_, _, r, _) => nacks.Enqueue(r))
+            .ReturnsAsync(new ActorModels.NackResponse { Success = true });
+        return nacks;
+    }
+
+    private static ConcurrentQueue<ActorModels.ResumeSessionRequest> SetupResume(RefillHarness h, ActorModels.AcceptSessionResponse response)
+    {
+        var requests = new ConcurrentQueue<ActorModels.ResumeSessionRequest>();
+        h.SessionInvoker.Setup(i => i.InvokeMethodAsync<ActorModels.ResumeSessionRequest, ActorModels.AcceptSessionResponse>(
+                It.IsAny<ActorId>(), "ResumeSession", It.IsAny<ActorModels.ResumeSessionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<ActorId, string, ActorModels.ResumeSessionRequest, CancellationToken>((_, _, r, _) => requests.Enqueue(r))
+            .ReturnsAsync(response);
+        return requests;
+    }
+
+    private static ConsumeSessionRequest ResumeRequest(int prefetchCount, params string[] held)
+    {
+        var request = StartRequest("test-queue", "s1", prefetchCount: prefetchCount);
+        request.Start.ResumeToken = "claimed-with";
+        request.Start.HeldLockIds.Add(held);
+        return request;
+    }
+
+    private static bool Wrote(RefillHarness h, ConsumeSessionResponse.PayloadOneofCase frame) =>
+        h.Writer.Written.Any(r => r.PayloadCase == frame);
+
+    [Fact]
+    public async Task ConsumeSession_StreamBreaks_KeepsTheLease_AndTheClientHasItsResumeToken()
+    {
+        var h = new RefillHarness(firstBatchSize: 1);
+        var nacks = SetupNacks(h);
+        h.Reader.Add(StartRequest("test-queue"));
+        var task = CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object);
+        await WaitUntilAsync(() => h.DeliveredCount == 1);
+
+        h.Reader.Break();
+        await task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal("lease-1", h.Writer.Written.First().SessionAssigned.ResumeToken);
+        VerifyReleased(h.SessionInvoker, "s1", Times.Never);
+        Assert.Empty(nacks);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_Resuming_CountsTheHeldLocks_AndUsesTheNewLease()
+    {
+        var h = new RefillHarness(firstBatchSize: 1);
+        var resumes = SetupResume(h, new ActorModels.AcceptSessionResponse { Success = true, SessionId = "s1", LeaseId = "lease-2", LeaseExpiresAt = 12345 });
+        h.Reader.Add(ResumeRequest(3, "held-1", "held-2"));
+        var task = CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object);
+        await WaitUntilAsync(() => h.DeliveredCount == 1);
+        h.Reader.Add(new ConsumeSessionRequest { Ack = new ConsumeSessionAck { LockId = "held-1" } });
+        await StopAsync(h, task);
+
+        var resume = Assert.Single(resumes);
+        Assert.Equal(("s1", "claimed-with", 30), (resume.SessionId, resume.ResumeToken, resume.LeaseSeconds));
+        Assert.Equal(["held-1", "held-2"], resume.HeldLockIds);
+        Assert.Equal("claimed-with", h.Writer.Written.First().SessionAssigned.ResumeToken);
+        Assert.Equal((1, "lease-2"), (h.DequeueRequests.First().Count, h.DequeueRequests.First().LeaseId));
+        h.QueueInvoker.Verify(i => i.InvokeMethodAsync<ActorModels.AcknowledgeRequest, ActorModels.AcknowledgeResponse>(
+            It.IsAny<ActorId>(), "Acknowledge", It.Is<ActorModels.AcknowledgeRequest>(r => r.LockId == "held-1" && r.LeaseId == "lease-2"), It.IsAny<CancellationToken>()), Times.Once);
+        h.SessionInvoker.Verify(i => i.InvokeMethodAsync<ActorModels.AcceptSessionRequest, ActorModels.AcceptSessionResponse>(
+            It.IsAny<ActorId>(), "AcceptSession", It.IsAny<ActorModels.AcceptSessionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("SESSION_LEASE_EXPIRED")]
+    [InlineData("INVALID_LEASE_ID")]
+    public async Task ConsumeSession_ResumingALostSession_WritesSessionLost(string errorCode)
+    {
+        var h = new RefillHarness(firstBatchSize: 1);
+        SetupResume(h, new ActorModels.AcceptSessionResponse { Success = false, ErrorCode = errorCode, ErrorMessage = "gone" });
+        h.Reader.Add(ResumeRequest(1));
+
+        await CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(ConsumeSessionResponse.PayloadOneofCase.SessionLost, Assert.Single(h.Writer.Written).PayloadCase);
+        VerifyReleased(h.SessionInvoker, "s1", Times.Never);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_ResumeCannotReachTheActors_IsUnavailable_SoTheClientTriesAgain()
+    {
+        var h = new RefillHarness(firstBatchSize: 1);
+        SetupResume(h, new ActorModels.AcceptSessionResponse { Success = false, ErrorCode = "SESSION_ACTOR_UNAVAILABLE", ErrorMessage = "unreachable" });
+        h.Reader.Add(ResumeRequest(1));
+        var refused = await Assert.ThrowsAsync<RpcException>(() => CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object));
+        Assert.Equal(StatusCode.Unavailable, refused.StatusCode);
+
+        h = new RefillHarness(firstBatchSize: 1);
+        h.SessionInvoker.Setup(i => i.InvokeMethodAsync<ActorModels.ResumeSessionRequest, ActorModels.AcceptSessionResponse>(
+                It.IsAny<ActorId>(), "ResumeSession", It.IsAny<ActorModels.ResumeSessionRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ActorCallException(DeliveryOutcome.Unknown, new TimeoutException()));
+        h.Reader.Add(ResumeRequest(1));
+        refused = await Assert.ThrowsAsync<RpcException>(() => CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object));
+        Assert.Equal(StatusCode.Unavailable, refused.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_ResumeTokenWithoutASession_IsInvalid()
+    {
+        var h = new RefillHarness(firstBatchSize: 1);
+        var request = ResumeRequest(1);
+        request.Start.ClearSessionId();
+        h.Reader.Add(request);
+
+        await CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal("INVALID_ARGUMENT", Assert.Single(h.Writer.Written).Error.ErrorCode);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_ClientStopping_ReturnsWhatIsNotRunning_AndReleasesOnClose()
+    {
+        var h = new RefillHarness(firstBatchSize: 3);
+        var nacks = SetupNacks(h);
+        h.Reader.Add(StartRequest("test-queue", "s1", prefetchCount: 3));
+        var task = CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object);
+        await WaitUntilAsync(() => h.DeliveredCount == 3);
+
+        h.Reader.Add(new ConsumeSessionRequest { Stopping = new ConsumeSessionStopping { RunningLockIds = { "lock-1" } } });
+        await WaitUntilAsync(() => nacks.Count == 2);
+        Assert.Equal(["lock-2", "lock-3"], nacks.Select(n => n.LockId).Order());
+        Assert.All(nacks, n => Assert.Equal((true, "lease-1"), (n.Undelivered, n.LeaseId)));
+        await Task.Delay(100);
+        Assert.Single(h.DequeueRequests); // nothing more is dequeued, though the window has room
+        VerifyReleased(h.SessionInvoker, "s1", Times.Never);
+
+        h.Ack(1, 1);
+        await StopAsync(h, task);
+        VerifyReleased(h.SessionInvoker, "s1", Times.Once);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_ServerStopping_SendsDraining_KeepsSettling_AndKeepsTheLeaseWhenTheClientCloses()
+    {
+        var h = new RefillHarness(firstBatchSize: 2);
+        var nacks = SetupNacks(h);
+        h.Reader.Add(StartRequest("test-queue", "s1", prefetchCount: 2));
+        var task = CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object);
+        await WaitUntilAsync(() => h.DeliveredCount == 2);
+
+        _serverStopping.Cancel();
+        await WaitUntilAsync(() => Wrote(h, ConsumeSessionResponse.PayloadOneofCase.Draining));
+        h.Ack(1, 1);
+        await StopAsync(h, task);
+
+        h.QueueInvoker.Verify(i => i.InvokeMethodAsync<ActorModels.AcknowledgeRequest, ActorModels.AcknowledgeResponse>(
+            It.IsAny<ActorId>(), "Acknowledge", It.IsAny<ActorModels.AcknowledgeRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Single(h.DequeueRequests);
+        Assert.Empty(nacks);
+        VerifyReleased(h.SessionInvoker, "s1", Times.Never);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_OnAStoppingServer_IsRefusedAsUnavailable()
+    {
+        _serverStopping.Cancel();
+        var h = new RefillHarness(firstBatchSize: 1);
+        h.Reader.Add(StartRequest("test-queue", "s1"));
+
+        var refused = await Assert.ThrowsAsync<RpcException>(() => CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object));
+
+        Assert.Equal(StatusCode.Unavailable, refused.StatusCode);
+        h.SessionInvoker.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ConsumeSession_RenewsByTheTimePassed_SoABrokenStreamsLeaseEndsWithinOneLeaseLength()
+    {
+        // The lease is what a crashed consumer's session waits out, so it mustn't grow with the stream's age.
+        var h = new RefillHarness(firstBatchSize: 1);
+        var added = new ConcurrentQueue<int>();
+        h.SessionInvoker.Setup(i => i.InvokeMethodAsync<ActorModels.RenewSessionLeaseRequest, ActorModels.RenewSessionLeaseResponse>(
+                It.IsAny<ActorId>(), "RenewSessionLease", It.IsAny<ActorModels.RenewSessionLeaseRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<ActorId, string, ActorModels.RenewSessionLeaseRequest, CancellationToken>((_, _, r, _) => added.Enqueue(r.AdditionalSeconds))
+            .ReturnsAsync(new ActorModels.RenewSessionLeaseResponse { Success = true, NewExpiresAt = 1 });
+        h.Reader.Add(StartRequest("test-queue", "s1", leaseSeconds: 4));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var task = CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object);
+
+        await WaitUntilAsync(() => added.Count == 2, timeoutMs: 8000);
+        var elapsed = watch.Elapsed.TotalSeconds;
+        await StopAsync(h, task);
+
+        Assert.InRange(added.Sum(), elapsed - 0.5, elapsed + 1.5);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_WorkerGap_KeepsTheStream_AndDequeuesAgain()
+    {
+        var h = new RefillHarness(firstBatchSize: 1);
+        var calls = 0;
+        h.QueueInvoker.Setup(i => i.InvokeMethodAsync<ActorModels.DequeueLockedRequest, ActorModels.DequeueLockedResponse>(
+                It.IsAny<ActorId>(), "DequeueLocked", It.IsAny<ActorModels.DequeueLockedRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Interlocked.Increment(ref calls) == 1
+                ? throw new ActorCallException(DeliveryOutcome.Unknown, new TimeoutException())
+                : Task.FromResult(new ActorModels.DequeueLockedResponse { IsEmpty = true }));
+        h.Reader.Add(StartRequest("test-queue", "s1"));
+        var task = CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object);
+
+        await WaitUntilAsync(() => Volatile.Read(ref calls) >= 3);
+        await StopAsync(h, task);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_SettleCannotReachTheSession_EndsTheStreamAsUnavailable_AndKeepsTheLease()
+    {
+        // The client resumes and sends the settle again: whether it was applied isn't known.
+        var h = new RefillHarness(firstBatchSize: 1);
+        h.QueueInvoker.Setup(i => i.InvokeMethodAsync<ActorModels.AcknowledgeRequest, ActorModels.AcknowledgeResponse>(
+                It.IsAny<ActorId>(), "Acknowledge", It.IsAny<ActorModels.AcknowledgeRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ActorCallException(DeliveryOutcome.Unknown, new TimeoutException()));
+        h.Reader.Add(StartRequest("test-queue", "s1"));
+        var task = CreateResumableService(h).ConsumeSession(h.Reader, h.Writer, _mockContext.Object);
+        await WaitUntilAsync(() => h.DeliveredCount == 1);
+
+        h.Ack(1, 1);
+
+        var ended = await Assert.ThrowsAsync<RpcException>(() => task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(StatusCode.Unavailable, ended.StatusCode);
+        VerifyReleased(h.SessionInvoker, "s1", Times.Never);
     }
 }
