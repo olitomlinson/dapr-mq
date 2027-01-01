@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 2,
+  "runId": "20270101T101916Z_dotnet_ci-ubuntu-latest_queue-drain-tail",
+  "timestampUtc": "2027-01-01T10:19:16.7984202\u002B00:00",
+  "sdk": {
+    "name": "dotnet",
+    "version": "0.0.0-alpha.0",
+    "runtime": ".NET 10.0.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "ff93b52e4b052aa423521e78004b6ccfb668232d",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Ubuntu 26.04.1 LTS",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "schedulerReplicas": 3,
+    "loadBalancer": true,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain-tail",
+    "key": "queue:2000@100ms/active100\u002Btail5000ms/20",
+    "params": {
+      "messages": 2000,
+      "settleMs": 100,
+      "maxActiveMessages": 100,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 20,
+      "tailMs": 5000
+    }
+  },
+  "metrics": {
+    "seedSeconds": 0.1236821,
+    "wallClockSeconds": 11.7036151,
+    "messagesPerSecond": 170.88736966409635,
+    "idealSeconds": 6.9,
+    "efficiency": 0.5895614253411324,
+    "timeToFirstMessageSeconds": 0.037727899999999995,
+    "peakConcurrentHandlers": 100,
+    "deliveryLatencyMs": {
+      "count": 2000,
+      "mean": 2681.7755,
+      "p50": 1809,
+      "p95": 6528,
+      "p99": 6650,
+      "max": 6768
+    },
+    "messagesHandled": 2000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 69
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        576,
+        449,
+        164,
+        163,
+        126,
+        162,
+        313,
+        11,
+        7,
+        6,
+        9,
+        14
+      ],
+      "busyHandlers": [
+        79.044,
+        86.137,
+        76.513,
+        82.338,
+        87.305,
+        80.986,
+        75.285,
+        41.469,
+        32.485,
+        25.326,
+        18.478,
+        4.911
+      ]
+    }
+  }
+}

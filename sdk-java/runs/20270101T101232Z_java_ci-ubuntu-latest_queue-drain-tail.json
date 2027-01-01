@@ -1,0 +1,74 @@
+{
+  "schemaVersion" : 2,
+  "runId" : "20270101T101232Z_java_ci-ubuntu-latest_queue-drain-tail",
+  "timestampUtc" : "2027-01-01T10:12:32.512298437Z",
+  "sdk" : {
+    "name" : "java",
+    "version" : null,
+    "runtime" : "OpenJDK 64-Bit Server VM 17.0.21.1"
+  },
+  "environment" : {
+    "label" : "ci-ubuntu-latest",
+    "gitSha" : "ff93b52e4b052aa423521e78004b6ccfb668232d",
+    "gitBranch" : "main",
+    "gitDirty" : false,
+    "os" : "Linux 7.0.0-1021-aws",
+    "cpuCount" : 4
+  },
+  "topology" : {
+    "apiReplicas" : 3,
+    "schedulerReplicas" : 3,
+    "loadBalancer" : true,
+    "server" : "testcontainers daprmq-api:test"
+  },
+  "scale" : "extreme",
+  "scenario" : {
+    "id" : "P-05",
+    "name" : "queue-drain",
+    "profile" : "queue-drain-tail",
+    "key" : "queue:2000@100ms/active100+tail5000ms/20",
+    "params" : {
+      "messages" : 2000,
+      "settleMs" : 100,
+      "maxActiveMessages" : 100,
+      "maxConcurrentHandlers" : 0,
+      "strictOrder" : false,
+      "publishIntervalMs" : 0,
+      "publishJitterMs" : 0,
+      "tailEvery" : 20,
+      "tailMs" : 5000
+    }
+  },
+  "metrics" : {
+    "seedSeconds" : 0.137754791,
+    "wallClockSeconds" : 11.589162077000001,
+    "messagesPerSecond" : 172.57503059425025,
+    "idealSeconds" : 6.9,
+    "efficiency" : 0.5953838555501634,
+    "timeToFirstMessageSeconds" : 0.027467596,
+    "peakConcurrentHandlers" : 100,
+    "deliveryLatencyMs" : {
+      "count" : 2000,
+      "mean" : 2620.9755,
+      "p50" : 1712.0,
+      "p95" : 6433.0,
+      "p99" : 6653.0,
+      "max" : 6654.0
+    },
+    "messagesHandled" : 2000,
+    "duplicates" : 0,
+    "missing" : 0,
+    "orderViolations" : 266
+  },
+  "checks" : {
+    "passed" : true,
+    "failures" : [ ]
+  },
+  "timeline" : {
+    "bucketMs" : 1000,
+    "series" : {
+      "messagesPerSecond" : [ 643, 382, 200, 155, 98, 191, 284, 11, 8, 6, 10, 12 ],
+      "busyHandlers" : [ 83.025, 84.79, 79.667, 83.924, 86.842, 79.345, 74.192, 40.349, 31.589, 24.647, 17.685, 4.131 ]
+    }
+  }
+}

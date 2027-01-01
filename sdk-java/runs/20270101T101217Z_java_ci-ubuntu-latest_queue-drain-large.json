@@ -1,0 +1,74 @@
+{
+  "schemaVersion" : 2,
+  "runId" : "20270101T101217Z_java_ci-ubuntu-latest_queue-drain-large",
+  "timestampUtc" : "2027-01-01T10:12:17.917594587Z",
+  "sdk" : {
+    "name" : "java",
+    "version" : null,
+    "runtime" : "OpenJDK 64-Bit Server VM 17.0.21.1"
+  },
+  "environment" : {
+    "label" : "ci-ubuntu-latest",
+    "gitSha" : "ff93b52e4b052aa423521e78004b6ccfb668232d",
+    "gitBranch" : "main",
+    "gitDirty" : false,
+    "os" : "Linux 7.0.0-1021-aws",
+    "cpuCount" : 4
+  },
+  "topology" : {
+    "apiReplicas" : 3,
+    "schedulerReplicas" : 3,
+    "loadBalancer" : true,
+    "server" : "testcontainers daprmq-api:test"
+  },
+  "scale" : "extreme",
+  "scenario" : {
+    "id" : "P-05",
+    "name" : "queue-drain",
+    "profile" : "queue-drain-large",
+    "key" : "queue:50000@10ms/active500",
+    "params" : {
+      "messages" : 50000,
+      "settleMs" : 10,
+      "maxActiveMessages" : 500,
+      "maxConcurrentHandlers" : 0,
+      "strictOrder" : false,
+      "publishIntervalMs" : 0,
+      "publishJitterMs" : 0,
+      "tailEvery" : 0,
+      "tailMs" : 0
+    }
+  },
+  "metrics" : {
+    "seedSeconds" : 2.815219019,
+    "wallClockSeconds" : 11.658820711,
+    "messagesPerSecond" : 4288.598413116124,
+    "idealSeconds" : 1.0,
+    "efficiency" : 0.08577196826232247,
+    "timeToFirstMessageSeconds" : 0.120209861,
+    "peakConcurrentHandlers" : 258,
+    "deliveryLatencyMs" : {
+      "count" : 50000,
+      "mean" : 7541.49742,
+      "p50" : 7480.0,
+      "p95" : 11281.0,
+      "p99" : 11621.0,
+      "max" : 11703.0
+    },
+    "messagesHandled" : 50000,
+    "duplicates" : 0,
+    "missing" : 0,
+    "orderViolations" : 8335
+  },
+  "checks" : {
+    "passed" : true,
+    "failures" : [ ]
+  },
+  "timeline" : {
+    "bucketMs" : 1000,
+    "series" : {
+      "messagesPerSecond" : [ 2500, 3500, 4369, 4389, 4742, 4758, 4500, 4375, 4125, 4742, 5000, 3000 ],
+      "busyHandlers" : [ 25.799, 36.436, 44.362, 43.326, 47.852, 48.135, 45.47, 45.398, 41.171, 49.01, 50.151, 30.233 ]
+    }
+  }
+}

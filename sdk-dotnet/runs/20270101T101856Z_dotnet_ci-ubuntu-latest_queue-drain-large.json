@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 2,
+  "runId": "20270101T101856Z_dotnet_ci-ubuntu-latest_queue-drain-large",
+  "timestampUtc": "2027-01-01T10:18:56.3286226\u002B00:00",
+  "sdk": {
+    "name": "dotnet",
+    "version": "0.0.0-alpha.0",
+    "runtime": ".NET 10.0.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "ff93b52e4b052aa423521e78004b6ccfb668232d",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Ubuntu 26.04.1 LTS",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "schedulerReplicas": 3,
+    "loadBalancer": true,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain-large",
+    "key": "queue:50000@10ms/active500",
+    "params": {
+      "messages": 50000,
+      "settleMs": 10,
+      "maxActiveMessages": 500,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 0,
+      "tailMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 3.3462018,
+    "wallClockSeconds": 16.9947164,
+    "messagesPerSecond": 2942.0908724313867,
+    "idealSeconds": 1,
+    "efficiency": 0.05884181744862774,
+    "timeToFirstMessageSeconds": 0.1451182,
+    "peakConcurrentHandlers": 500,
+    "deliveryLatencyMs": {
+      "count": 50000,
+      "mean": 10226.22842,
+      "p50": 10196,
+      "p95": 16387,
+      "p99": 16934,
+      "max": 17054
+    },
+    "messagesHandled": 50000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 794
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        2529,
+        3471,
+        3000,
+        2858,
+        2642,
+        3000,
+        3000,
+        3000,
+        2858,
+        3000,
+        3000,
+        3000,
+        2870,
+        2772,
+        3000,
+        3000,
+        3000
+      ],
+      "busyHandlers": [
+        32.123,
+        34.27,
+        33.343,
+        31.291,
+        29.453,
+        35.77,
+        33.985,
+        34.047,
+        33.455,
+        33.56,
+        34.611,
+        33.913,
+        37.253,
+        29.907,
+        34.984,
+        33.169,
+        35.145
+      ]
+    }
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 2,
+  "runId": "20270101T101256Z_python_ci-ubuntu-latest_queue-drain-tail",
+  "timestampUtc": "2027-01-01T10:12:56.713399+00:00",
+  "sdk": {
+    "name": "python",
+    "version": "0.0.0a0",
+    "runtime": "CPython 3.12.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "ff93b52e4b052aa423521e78004b6ccfb668232d",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "schedulerReplicas": 3,
+    "loadBalancer": true,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain-tail",
+    "key": "queue:2000@100ms/active100+tail5000ms/20",
+    "params": {
+      "messages": 2000,
+      "settleMs": 100,
+      "maxActiveMessages": 100,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 20,
+      "tailMs": 5000
+    }
+  },
+  "metrics": {
+    "seedSeconds": 0.14846771100019396,
+    "wallClockSeconds": 11.697642944000108,
+    "messagesPerSecond": 170.97461510618507,
+    "idealSeconds": 6.9,
+    "efficiency": 0.5898624221163384,
+    "timeToFirstMessageSeconds": 0.026817349998964346,
+    "peakConcurrentHandlers": 100,
+    "deliveryLatencyMs": {
+      "count": 2000,
+      "mean": 2694.6165,
+      "p50": 1832,
+      "p95": 6515,
+      "p99": 6643,
+      "max": 6757
+    },
+    "messagesHandled": 2000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 9
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        576,
+        413,
+        200,
+        163,
+        126,
+        166,
+        309,
+        11,
+        7,
+        6,
+        10,
+        13
+      ],
+      "busyHandlers": [
+        80.701,
+        84.992,
+        76.247,
+        82.533,
+        87.212,
+        80.54,
+        75.497,
+        41.551,
+        32.558,
+        25.435,
+        18.541,
+        4.71
+      ]
+    }
+  }
+}
