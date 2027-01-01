@@ -211,3 +211,47 @@ export interface ConsumeOptions {
   /** Closes the stream. */
   signal?: AbortSignal;
 }
+
+/** A session to carry on with, claimed by a stream that broke or whose server shut down. */
+export interface SessionResume {
+  /** From that stream's `onAssigned`. It stays the same however often the session is resumed. */
+  token: string;
+  /**
+   * Deliveries still held, or settled without knowing that the settlement arrived (at most 1000). The
+   * server returns the session's other items to their positions, without counting a delivery.
+   */
+  held: SessionDelivery[];
+}
+
+export interface ConsumeSessionOptions {
+  /** Claims that session. Omitted, any available one. */
+  sessionId?: string;
+  /** 1-300, default 30. The server renews the lease for as long as the stream stays open. */
+  leaseSeconds?: number;
+  /** Delivered but unsettled items to keep in flight (default 1). Above 1, a nack can reorder the session. */
+  prefetchCount?: number;
+  /** Ends the stream once no message has arrived for this long. 0/unset = leaseSeconds. */
+  sessionIdleTimeoutSeconds?: number;
+  /**
+   * With `sessionId`, carries on with that session, which the server keeps until its lease runs out; after
+   * that the loop throws SessionLostError. The loop hands out the held deliveries again first, to settle on
+   * this stream. If the session can't be reached, it fails with a gRPC UNAVAILABLE error: try again.
+   */
+  resume?: SessionResume;
+  /** Called when the session is claimed or resumed, with the token to resume it by. */
+  onAssigned?: (sessionId: string, resumeToken: string) => void;
+  /**
+   * Called when the session has run out of messages and been released, just before the loop ends. If the loop
+   * ends without it, and you didn't stop it, the server is shutting down: resume the session.
+   */
+  onDrained?: () => void;
+  /**
+   * Called when the server rejects an ack, nack or dead-letter. The stream carries on. LockNotFoundError
+   * after resuming means it was already settled.
+   */
+  onSettleFailed?: (lockId: string, error: DaprMQError) => void;
+  /** Winds the stream down before `signal` closes it. */
+  stopping?: ConsumeStop;
+  /** Closes the stream, which releases the session. */
+  signal?: AbortSignal;
+}
