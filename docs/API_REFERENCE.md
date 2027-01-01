@@ -932,7 +932,27 @@ Idempotent — releasing an already-released or unknown session also returns `20
 
 The same three operations are also exposed as unary RPCs on the `DaprMQ` gRPC service (`AcceptSession`/`RenewSessionLease`/`ReleaseSession`, plain request/response messages, failures surfaced as `RpcException` with a mapped `StatusCode`) — see `daprmq.proto` for exact field names.
 
-For a managed multi-item consume loop, `ConsumeSession` is a bidirectional streaming RPC: the client sends a `Start { queueId, sessionId?, leaseSeconds, prefetchCount, sessionIdleTimeoutSeconds }` frame first (`prefetchCount` defaults to 1; above 1, a `Nack` can reorder the session — see [Nack](#nack)), the server claims the session server-side and streams back one `SessionAssigned` frame followed by a `Delivered` frame per item; the client sends `Ack`/`DeadLetter`/`Nack` frames as it finishes each item (a `Nack` puts the item back at the head of the session, and the stream redelivers it). The stream's own liveness is the heartbeat — the server renews the lease on its own schedule for as long as the stream stays open, so no explicit client heartbeat traffic is needed. Closing the stream releases the session immediately. If no message arrives within `sessionIdleTimeoutSeconds` (0/unset defaults to `leaseSeconds`), the server treats the session as drained: it ends the stream with a terminal `SessionDrained` frame and releases the session (an any-available stream's release can wait up to 500ms, `DAPRMQ_SESSION_RELEASE_HANDOFF_MS`, so the consumer's next stream can release it and claim in one call) — not an error, equivalent to the stream ending cleanly. Other terminal frames are `Error` (the initial claim failed) or `SessionLost` (the lease couldn't be maintained after a successful claim).
+For a managed multi-item consume loop, `ConsumeSession` is a bidirectional streaming RPC: the client sends a `Start { queueId, sessionId?, leaseSeconds, prefetchCount, sessionIdleTimeoutSeconds }` frame first (`prefetchCount` defaults to 1; above 1, a `Nack` can reorder the session — see [Nack](#nack)), the server claims the session server-side and streams back one `SessionAssigned` frame followed by a `Delivered` frame per item; the client sends `Ack`/`DeadLetter`/`Nack` frames as it finishes each item (a `Nack` puts the item back at the head of the session, and the stream redelivers it). The stream's own liveness is the heartbeat — the server renews the lease on its own schedule for as long as the stream stays open, so no explicit client heartbeat traffic is needed. Closing the stream releases the session immediately; if the stream breaks, the client can [resume the session](#resuming-a-session). If no message arrives within `sessionIdleTimeoutSeconds` (0/unset defaults to `leaseSeconds`), the server treats the session as drained: it ends the stream with a terminal `SessionDrained` frame and releases the session (an any-available stream's release can wait up to 500ms, `DAPRMQ_SESSION_RELEASE_HANDOFF_MS`, so the consumer's next stream can release it and claim in one call) — not an error, equivalent to the stream ending cleanly. Other terminal frames are `Error` (the initial claim failed) or `SessionLost` (the lease couldn't be maintained after a successful claim). An `Error` with a `lock_id` isn't terminal: it says that the item's `Ack`, `Nack` or `DeadLetter` was rejected.
+
+#### Resuming a session
+
+A session belongs to the client that claimed it until its lease runs out, not to the connection. When a stream breaks, or the call is cancelled, the server leaves the lease to run, at most `leaseSeconds` more. To carry on, the client opens another stream, on any gateway, with:
+
+- `session_id` and `resume_token`, both from the first stream's `SessionAssigned`. The token stays the same however often the session is resumed.
+- `held_lock_ids`: every item it still holds, or has settled without knowing that the settle arrived (at most 1,000). It then settles them on the new stream. A settle that had arrived after all is rejected with `LOCK_NOT_FOUND`.
+
+The server answers with `SessionAssigned`, and returns the session's other delivered items to their positions. The client never received those, so that doesn't count as a delivery, and the session stays in order. If the old stream is still open, it gets `SessionLost`. If the lease has run out, the new stream gets `SessionLost` instead. If the session can't be reached at the moment, the stream fails with `UNAVAILABLE`, and the client should try again.
+
+The server also ends a stream with `UNAVAILABLE` when it can't tell whether a settle was applied. Resuming and sending it again resolves that.
+
+The cost is a slower recovery from a crash, which the server can't tell from a dropped connection: the session waits for its lease to run out.
+
+Either side can wind a stream down without losing work, as on a `Consume` stream:
+
+- **The client is stopping.** It sends `Stopping { running_lock_ids }`. The server delivers nothing more, returns every other unsettled item at once without counting it as a delivery, and keeps the lease until the client closes the stream.
+- **The server is stopping.** The client gets a `Draining` frame and no more items. It closes the stream, which keeps the lease, and resumes the session on another gateway.
+
+The .NET `SessionQueueConsumer` does all of this. The other SDKs don't resume sessions yet: after a broken stream, theirs waits for the lease to run out.
 
 ---
 

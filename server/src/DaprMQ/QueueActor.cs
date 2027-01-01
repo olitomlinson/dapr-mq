@@ -723,6 +723,10 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         // A new consumer claiming this session is the trigger that returns a dead consumer's locked
         // items, so this must run before the incoming lease overwrites the lapsed one.
         await SweepExpiredLocksAsync();
+        if (request.HeldLockIds != null)
+        {
+            await ReturnSessionLocksAsync(request.HeldLockIds.ToHashSet());
+        }
 
         var metadata = await GetMetadataAsync();
         metadata = metadata with
@@ -977,6 +981,17 @@ public class QueueActor : Actor, IQueueActor, IRemindable
             return;
         }
 
+        await ReturnSessionLocksAsync(held: null);
+    }
+
+    /// <summary>
+    /// Returns this session's locked items to the front. Null <paramref name="held"/> is a lapsed lease: every
+    /// lock, each counted as a delivery. Otherwise a consumer is resuming the session: every lock it doesn't
+    /// hold, uncounted, as the item was lost on its way to the consumer.
+    /// </summary>
+    private async Task ReturnSessionLocksAsync(HashSet<string>? held)
+    {
+        double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var indexState = await StateManager.TryGetStateAsync<List<string>>(SessionLockIndexKey);
         if (!indexState.HasValue || indexState.Value.Count == 0)
         {
@@ -988,9 +1003,16 @@ public class QueueActor : Actor, IQueueActor, IRemindable
         var dropped = new List<(string LockId, BlobRef? Blob)>();
         var expiredToDeadLetter = new List<(string LockId, LockState Lock)>();
         var deadLettered = new List<string>();
+        var kept = new List<string>();
 
         foreach (var lockId in indexState.Value)
         {
+            if (held?.Contains(lockId) == true)
+            {
+                kept.Add(lockId);
+                continue;
+            }
+
             var lockState = await StateManager.TryGetStateAsync<LockState>($"{lockId}-lock");
             if (!lockState.HasValue)
             {
@@ -1011,7 +1033,7 @@ public class QueueActor : Actor, IQueueActor, IRemindable
                 continue;
             }
 
-            int deliveryCount = lockState.Value.DeliveryCount + 1;
+            int deliveryCount = lockState.Value.DeliveryCount + (held == null ? 1 : 0);
             if (ExceedsMaxDeliveryCount(deliveryCount))
             {
                 deadLettered.Add(lockId);
@@ -1028,24 +1050,25 @@ public class QueueActor : Actor, IQueueActor, IRemindable
 
         // Locks still awaiting dead-lettering stay indexed and counted, so a failed DLQ enqueue
         // leaves them for the next reclaim rather than orphaning them.
-        var awaitingDeadLetter = new List<string>(deadLettered);
-        awaitingDeadLetter.AddRange(expiredToDeadLetter.Skip(expiredDeadLettered).Select(e => e.LockId));
-        if (awaitingDeadLetter.Count == 0)
+        var indexed = new List<string>(kept);
+        indexed.AddRange(deadLettered);
+        indexed.AddRange(expiredToDeadLetter.Skip(expiredDeadLettered).Select(e => e.LockId));
+        if (indexed.Count == 0)
         {
             await StateManager.RemoveStateAsync(SessionLockIndexKey);
         }
         else
         {
-            await StateManager.SetStateAsync(SessionLockIndexKey, awaitingDeadLetter);
+            await StateManager.SetStateAsync(SessionLockIndexKey, indexed);
         }
 
         // The lapsed lease is deliberately left in place: it is what makes the guard refuse callers
         // with SESSION_LEASE_EXPIRED until SetSessionLease installs the next holder.
-        metadata = await GetMetadataAsync();
+        var metadata = await GetMetadataAsync();
         await SetMetadataAsync(metadata with { LockCount = Math.Max(0, metadata.LockCount - removed) });
         await SaveStateAndReapAsync();
 
-        Logger.LogInformation("Session lease lapsed on {ActorId}", Id.GetId());
+        Logger.LogInformation("Session {Event} on {ActorId}, keeping {Kept} lock(s)", held == null ? "lease lapsed" : "resumed", Id.GetId(), kept.Count);
 
         // Cross-actor, so kept out of the batch above and committed per item - see DeadLetterExpiredLockAsync.
         foreach (var lockId in deadLettered)

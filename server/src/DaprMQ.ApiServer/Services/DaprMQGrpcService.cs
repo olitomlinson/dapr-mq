@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Dapr.Actors;
@@ -938,11 +939,12 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
     }
 
     /// <summary>
-    /// Managed consume loop for exactly one session: claims it (any-available or targeted),
-    /// streams delivered items back, accepts Ack/DeadLetter/Nack frames, and renews the lease on its
-    /// own schedule for as long as the stream stays open - no client heartbeat needed. On
-    /// disconnect (or a fatal lease failure) the session is released immediately. One stream =
-    /// one session - see plan §2.4.1 for why multiplexing many sessions over one stream was
+    /// Managed consume loop for exactly one session: claims it (any-available or targeted), or resumes it
+    /// from an earlier stream, delivers its items, accepts Ack/DeadLetter/Nack frames, and renews the lease
+    /// on its own schedule for as long as the stream stays open - no client heartbeat needed. The client
+    /// closing the stream releases the session at once. If the stream breaks, or this server is shutting
+    /// down, the lease is left to run so that the client can resume the session on another stream. One
+    /// stream = one session - see plan §2.4.1 for why multiplexing many sessions over one stream was
     /// rejected in favor of one stream per session over a shared gRPC channel.
     /// </summary>
     public override async Task ConsumeSession(
@@ -950,46 +952,10 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         IServerStreamWriter<ConsumeSessionResponse> responseStream,
         ServerCallContext context)
     {
-        if (!await requestStream.MoveNext(context.CancellationToken) ||
-            requestStream.Current.PayloadCase != ConsumeSessionRequest.PayloadOneofCase.Start)
+        if (_serverStopping.IsCancellationRequested)
         {
-            await responseStream.WriteAsync(new ConsumeSessionResponse
-            {
-                Error = new SessionError { ErrorCode = "INVALID_ARGUMENT", Message = "First message on a ConsumeSession stream must be Start" }
-            });
-            return;
+            throw new RpcException(new Status(StatusCode.Unavailable, "This server is shutting down"));
         }
-
-        var start = requestStream.Current.Start;
-        var requestedSessionId = start.HasSessionId ? start.SessionId : null;
-        var leaseSeconds = start.LeaseSeconds > 0 ? start.LeaseSeconds : 30;
-        var prefetchCount = start.PrefetchCount > 0 ? start.PrefetchCount : 1;
-        var sessionIdleTimeoutSeconds = start.SessionIdleTimeoutSeconds > 0 ? start.SessionIdleTimeoutSeconds : leaseSeconds;
-
-        _logger.LogDebug($"gRPC ConsumeSession request for queue {start.QueueId}, sessionId={requestedSessionId ?? "<any>"}");
-
-        // A drained stream's lease parked on this gateway is ended by the same turn as this claim.
-        var parked = requestedSessionId == null ? _releaseHandoff?.TryTake(start.QueueId) : null;
-        var acceptResult = parked != null
-            ? await ReleaseAndAcceptAsync(parked, leaseSeconds, context.CancellationToken)
-            : await _sessionCoordinatorActorInvoker.InvokeMethodAsync<ActorModels.AcceptSessionRequest, ActorModels.AcceptSessionResponse>(
-                new ActorId(start.QueueId),
-                ActorMethodNames.AcceptSession,
-                new ActorModels.AcceptSessionRequest { SessionId = requestedSessionId, LeaseSeconds = leaseSeconds },
-                context.CancellationToken);
-
-        if (!acceptResult.Success)
-        {
-            await responseStream.WriteAsync(new ConsumeSessionResponse
-            {
-                Error = new SessionError { ErrorCode = acceptResult.ErrorCode ?? "UNKNOWN", Message = acceptResult.ErrorMessage ?? "Failed to accept session" }
-            });
-            return;
-        }
-
-        var sessionId = acceptResult.SessionId!;
-        var leaseId = acceptResult.LeaseId!;
-        var sessionActorId = new ActorId(ActorModels.TargetActorIds.Resolve(start.QueueId, sessionId));
 
         // The reader and the poll loop both write, and gRPC forbids overlapping writes on one stream.
         using var writeLock = new SemaphoreSlim(1, 1);
@@ -1006,21 +972,98 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             }
         }
 
-        await WriteAsync(new ConsumeSessionResponse
+        static ConsumeSessionResponse Error(string code, string? message, string lockId = "") =>
+            new() { Error = new SessionError { ErrorCode = code, Message = message ?? string.Empty, LockId = lockId } };
+
+        static ConsumeSessionResponse Lost(string message) => new() { SessionLost = new SessionLost { Message = message } };
+
+        if (!await requestStream.MoveNext(context.CancellationToken) ||
+            requestStream.Current.PayloadCase != ConsumeSessionRequest.PayloadOneofCase.Start)
         {
-            SessionAssigned = new SessionAssigned { SessionId = sessionId, LeaseExpiresAt = acceptResult.LeaseExpiresAt!.Value }
-        });
+            await WriteAsync(Error("INVALID_ARGUMENT", "First message on a ConsumeSession stream must be Start"));
+            return;
+        }
+
+        var start = requestStream.Current.Start;
+        var requestedSessionId = start.HasSessionId ? start.SessionId : null;
+        var resuming = start.ResumeToken.Length > 0;
+        if (resuming && string.IsNullOrEmpty(requestedSessionId))
+        {
+            await WriteAsync(Error("INVALID_ARGUMENT", "resume_token needs the session_id it was assigned with"));
+            return;
+        }
+        if (start.HeldLockIds.Count > MaxSettleBatchSize || start.HeldLockIds.Any(string.IsNullOrWhiteSpace))
+        {
+            await WriteAsync(Error("INVALID_ARGUMENT", $"held_lock_ids takes at most {MaxSettleBatchSize} lock ids, none empty"));
+            return;
+        }
+
+        var leaseSeconds = Math.Clamp(start.LeaseSeconds > 0 ? start.LeaseSeconds : 30, 1, 300);
+        var prefetchCount = Math.Clamp(start.PrefetchCount > 0 ? start.PrefetchCount : 1, 1, 1000);
+        var sessionIdleTimeoutSeconds = start.SessionIdleTimeoutSeconds > 0 ? start.SessionIdleTimeoutSeconds : leaseSeconds;
+
+        _logger.LogDebug($"gRPC ConsumeSession request for queue {start.QueueId}, sessionId={requestedSessionId ?? "<any>"}, resuming={resuming}");
+
+        ActorModels.AcceptSessionResponse acceptResult;
+        if (resuming)
+        {
+            acceptResult = await ResumeSessionAsync(start, leaseSeconds, context.CancellationToken);
+        }
+        else
+        {
+            // A drained stream's lease parked on this gateway is ended by the same turn as this claim.
+            var parked = requestedSessionId == null ? _releaseHandoff?.TryTake(start.QueueId) : null;
+            acceptResult = parked != null
+                ? await ReleaseAndAcceptAsync(parked, leaseSeconds, context.CancellationToken)
+                : await _sessionCoordinatorActorInvoker.InvokeMethodAsync<ActorModels.AcceptSessionRequest, ActorModels.AcceptSessionResponse>(
+                    new ActorId(start.QueueId),
+                    ActorMethodNames.AcceptSession,
+                    new ActorModels.AcceptSessionRequest { SessionId = requestedSessionId, LeaseSeconds = leaseSeconds },
+                    context.CancellationToken);
+        }
+
+        if (!acceptResult.Success)
+        {
+            await WriteAsync(resuming
+                ? Lost(acceptResult.ErrorMessage ?? "Failed to resume session")
+                : Error(acceptResult.ErrorCode ?? "UNKNOWN", acceptResult.ErrorMessage ?? "Failed to accept session"));
+            return;
+        }
+
+        var sessionId = acceptResult.SessionId!;
+        var leaseId = acceptResult.LeaseId!;
+        var sessionActorId = new ActorId(ActorModels.TargetActorIds.Resolve(start.QueueId, sessionId));
+
+        // Each renewal adds the time that has passed, so the lease always ends one lease length after the
+        // last renewal: that's how long the session waits if its consumer has crashed.
+        var leaseStart = Stopwatch.GetTimestamp();
+        var renewIntervalSeconds = Math.Max(1, leaseSeconds / 2.0);
+        var renewAt = renewIntervalSeconds;
+        var renewedSeconds = 0;
+
+        // Items dequeued and not yet settled, and whether each was written to the client.
+        var outstanding = new ConcurrentDictionary<string, bool>(start.HeldLockIds.Distinct().Select(id => KeyValuePair.Create(id, true)));
+
+        var closedByClient = false;
+        var lost = false;
+        var drained = false;
+        string? settleUnreachable = null;
+
+        // Either side shutting down: nothing more is dequeued, but the lease is renewed and settles applied
+        // until the client closes the stream.
+        HashSet<string>? runningAtStop = null; // the client is stopping, with handlers running these
+        var stopHandled = false;
+        var draining = false;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
-        int outstanding = 0;
 
         // Released when acks drain the window to half full, so the poll loop refills while the
         // client still has messages in hand instead of waiting out PollInterval.
         using var refillSignal = new SemaphoreSlim(0, 1);
         var refillThreshold = prefetchCount / 2;
-        void Settled()
+        void Settled(string lockId)
         {
-            if (Interlocked.Decrement(ref outstanding) == refillThreshold && refillSignal.CurrentCount == 0)
+            if (outstanding.TryRemove(lockId, out _) && outstanding.Count == refillThreshold && refillSignal.CurrentCount == 0)
             {
                 try
                 {
@@ -1033,10 +1076,9 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             }
         }
 
-        // Reads Ack/DeadLetter/Nack frames from the client for the life of the stream. Cancels the
-        // shared token when the client closes its send side (natural end, no exception) or when
-        // the poll loop below cancels first (a fatal lease failure) - either way, the other side
-        // unwinds promptly.
+        // Reads frames from the client for the life of the stream. Cancels the shared token when the
+        // client closes its send side (natural end, no exception) or when the poll loop below cancels
+        // first (a lost lease) - either way, the other side unwinds promptly.
         var readerTask = Task.Run(async () =>
         {
             try
@@ -1044,93 +1086,52 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 while (await requestStream.MoveNext(cts.Token))
                 {
                     var req = requestStream.Current;
-                    if (req.PayloadCase == ConsumeSessionRequest.PayloadOneofCase.Ack)
+                    if (req.PayloadCase == ConsumeSessionRequest.PayloadOneofCase.Stopping)
                     {
-                        using var settleCts = new CancellationTokenSource(SettleTimeout);
-                        var ackResult = await _queueActorInvoker.InvokeMethodAsync<ActorModels.AcknowledgeRequest, ActorModels.AcknowledgeResponse>(
-                            sessionActorId,
-                            ActorMethodNames.Acknowledge,
-                            new ActorModels.AcknowledgeRequest { LockId = req.Ack.LockId, LeaseId = leaseId },
-                            settleCts.Token);
-
-                        // Surface a rejected settlement rather than letting it look like success. The
-                        // item is still outstanding server-side, so a silent failure here would leave
-                        // the client believing it had completed a message it had not.
-                        if (!ackResult.Success)
-                        {
-                            _logger.LogWarning(
-                                "Acknowledge rejected for lock {LockId} on session {SessionId}: {ErrorCode} {Message}",
-                                req.Ack.LockId, sessionId, ackResult.ErrorCode, ackResult.Message);
-
-                            await WriteAsync(new ConsumeSessionResponse
-                            {
-                                Error = new SessionError
-                                {
-                                    ErrorCode = ackResult.ErrorCode ?? "ACK_FAILED",
-                                    Message = ackResult.Message ?? "Failed to acknowledge message"
-                                }
-                            });
-                        }
-
-                        Settled();
+                        Volatile.Write(ref runningAtStop, req.Stopping.RunningLockIds.ToHashSet());
+                        continue;
                     }
-                    else if (req.PayloadCase == ConsumeSessionRequest.PayloadOneofCase.DeadLetter)
+
+                    var lockId = req.PayloadCase switch
                     {
-                        using var settleCts = new CancellationTokenSource(SettleTimeout);
-                        var dlqResult = await _queueActorInvoker.InvokeMethodAsync<ActorModels.DeadLetterRequest, ActorModels.DeadLetterResponse>(
-                            sessionActorId,
-                            ActorMethodNames.DeadLetter,
-                            new ActorModels.DeadLetterRequest { LockId = req.DeadLetter.LockId, LeaseId = leaseId },
-                            settleCts.Token);
-
-                        if (dlqResult.Status != "SUCCESS")
-                        {
-                            _logger.LogWarning(
-                                "DeadLetter rejected for lock {LockId} on session {SessionId}: {ErrorCode} {Message}",
-                                req.DeadLetter.LockId, sessionId, dlqResult.ErrorCode, dlqResult.Message);
-
-                            await WriteAsync(new ConsumeSessionResponse
-                            {
-                                Error = new SessionError
-                                {
-                                    ErrorCode = dlqResult.ErrorCode ?? "DEAD_LETTER_FAILED",
-                                    Message = dlqResult.Message ?? "Failed to dead-letter message"
-                                }
-                            });
-                        }
-
-                        Settled();
-                    }
-                    else if (req.PayloadCase == ConsumeSessionRequest.PayloadOneofCase.Nack)
+                        ConsumeSessionRequest.PayloadOneofCase.Ack => req.Ack.LockId,
+                        ConsumeSessionRequest.PayloadOneofCase.Nack => req.Nack.LockId,
+                        ConsumeSessionRequest.PayloadOneofCase.DeadLetter => req.DeadLetter.LockId,
+                        _ => null
+                    };
+                    if (lockId == null)
                     {
-                        // The item goes back to the head of the session, so the poll loop below
-                        // redelivers it without anything further here.
-                        using var settleCts = new CancellationTokenSource(SettleTimeout);
-                        var nackResult = await _queueActorInvoker.InvokeMethodAsync<ActorModels.NackRequest, ActorModels.NackResponse>(
-                            sessionActorId,
-                            ActorMethodNames.Nack,
-                            new ActorModels.NackRequest { LockId = req.Nack.LockId, LeaseId = leaseId },
-                            settleCts.Token);
-
-                        if (!nackResult.Success)
-                        {
-                            _logger.LogWarning(
-                                "Nack rejected for lock {LockId} on session {SessionId}: {ErrorCode} {Message}",
-                                req.Nack.LockId, sessionId, nackResult.ErrorCode, nackResult.Message);
-
-                            await WriteAsync(new ConsumeSessionResponse
-                            {
-                                Error = new SessionError
-                                {
-                                    ErrorCode = nackResult.ErrorCode ?? "NACK_FAILED",
-                                    Message = nackResult.Message ?? "Failed to nack message"
-                                }
-                            });
-                        }
-
-                        Settled();
+                        continue;
                     }
+
+                    using var settleCts = new CancellationTokenSource(SettleTimeout);
+                    string? errorCode;
+                    string? message;
+                    try
+                    {
+                        (errorCode, message) = await SettleSessionItemAsync(sessionActorId, leaseId, req, lockId, settleCts.Token);
+                    }
+                    catch (Exception ex)
+                    {
+                        // It may or may not have been applied. Ending the stream has the client resume the
+                        // session and send it again; the lock would otherwise be held for as long as the lease.
+                        settleUnreachable = DescribeSettleFailure(ex, settleCts, $"{req.PayloadCase} of lock {lockId}");
+                        _logger.LogWarning(ex, "Settle failed on session {SessionId}: {Reason}", sessionId, settleUnreachable);
+                        return;
+                    }
+
+                    // Surface a rejected settlement rather than letting it look like success.
+                    if (errorCode != null)
+                    {
+                        _logger.LogWarning("{Operation} rejected for lock {LockId} on session {SessionId}: {ErrorCode} {Message}",
+                            req.PayloadCase, lockId, sessionId, errorCode, message);
+                        await WriteAsync(Error(errorCode, message, lockId));
+                    }
+
+                    // A nacked item is back at the head of the session, so the poll loop redelivers it.
+                    Settled(lockId);
                 }
+                closedByClient = true; // a connection that breaks throws instead
             }
             catch (OperationCanceledException)
             {
@@ -1146,52 +1147,115 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             }
         });
 
-        double lastRenewalAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var renewIntervalSeconds = Math.Max(1, leaseSeconds / 2.0);
+        // Returns why the lease is lost, or null. A failure to reach the actors is retried while the lease lasts.
+        async Task<string?> RenewIfDueAsync()
+        {
+            var elapsed = Stopwatch.GetElapsedTime(leaseStart).TotalSeconds;
+            if (elapsed < renewAt)
+            {
+                return null;
+            }
+
+            var additionalSeconds = (int)Math.Ceiling(elapsed) - renewedSeconds;
+            string? failure;
+            try
+            {
+                var renewResult = await _sessionCoordinatorActorInvoker.InvokeMethodAsync<ActorModels.RenewSessionLeaseRequest, ActorModels.RenewSessionLeaseResponse>(
+                    new ActorId(start.QueueId),
+                    ActorMethodNames.RenewSessionLease,
+                    new ActorModels.RenewSessionLeaseRequest { SessionId = sessionId, LeaseId = leaseId, AdditionalSeconds = additionalSeconds },
+                    cts.Token);
+                if (renewResult.Success)
+                {
+                    renewedSeconds += additionalSeconds;
+                    renewAt = elapsed + renewIntervalSeconds;
+                    return null;
+                }
+
+                failure = renewResult.ErrorMessage ?? "Failed to renew session lease";
+                if (renewResult.ErrorCode != "SESSION_ACTOR_UNAVAILABLE")
+                {
+                    return failure;
+                }
+            }
+            catch (Exception ex) when (!cts.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Failed to renew the lease on session {SessionId}", sessionId);
+                failure = "Failed to renew session lease";
+            }
+
+            return Stopwatch.GetElapsedTime(leaseStart).TotalSeconds >= renewedSeconds + leaseSeconds ? failure : null;
+        }
+
         double? emptySince = null;
-        bool drained = false;
 
         try
         {
+            await WriteAsync(new ConsumeSessionResponse
+            {
+                SessionAssigned = new SessionAssigned
+                {
+                    SessionId = sessionId,
+                    LeaseExpiresAt = acceptResult.LeaseExpiresAt!.Value,
+                    ResumeToken = resuming ? start.ResumeToken : leaseId
+                }
+            });
+
             while (true)
             {
                 cts.Token.ThrowIfCancellationRequested();
 
-                if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - lastRenewalAt >= renewIntervalSeconds)
+                if (await RenewIfDueAsync() is { } lostReason)
                 {
-                    var renewResult = await _sessionCoordinatorActorInvoker.InvokeMethodAsync<ActorModels.RenewSessionLeaseRequest, ActorModels.RenewSessionLeaseResponse>(
-                        new ActorId(start.QueueId),
-                        ActorMethodNames.RenewSessionLease,
-                        new ActorModels.RenewSessionLeaseRequest { SessionId = sessionId, LeaseId = leaseId, AdditionalSeconds = leaseSeconds },
-                        cts.Token);
-
-                    if (!renewResult.Success)
-                    {
-                        await WriteAsync(new ConsumeSessionResponse
-                        {
-                            SessionLost = new SessionLost { Message = renewResult.ErrorMessage ?? "Failed to renew session lease" }
-                        });
-                        break;
-                    }
-
-                    lastRenewalAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    lost = true;
+                    await WriteAsync(Lost(lostReason));
+                    break;
                 }
 
-                var capacity = prefetchCount - Volatile.Read(ref outstanding);
+                var running = Volatile.Read(ref runningAtStop);
+                if (running != null || _serverStopping.IsCancellationRequested)
+                {
+                    if (running != null && !stopHandled)
+                    {
+                        stopHandled = true;
+                        await ReturnItemsAsync(sessionActorId, leaseId, outstanding.Keys
+                            .Where(id => !running.Contains(id) && outstanding.TryRemove(id, out _)).Select(id => (id, true)).ToList());
+                    }
+                    if (_serverStopping.IsCancellationRequested && !draining)
+                    {
+                        draining = true;
+                        await WriteAsync(new ConsumeSessionResponse { Draining = new ConsumeSessionDraining() });
+                    }
+                    await Task.Delay(PollInterval, cts.Token);
+                    continue;
+                }
+
+                var capacity = prefetchCount - outstanding.Count;
                 var windowFull = capacity <= 0;
                 if (!windowFull)
                 {
-                    var dequeueResult = await _queueActorInvoker.InvokeMethodAsync<ActorModels.DequeueLockedRequest, ActorModels.DequeueLockedResponse>(
-                        sessionActorId,
-                        ActorMethodNames.DequeueLocked,
-                        new ActorModels.DequeueLockedRequest
-                        {
-                            Count = capacity,
-                            TtlSeconds = leaseSeconds,
-                            LeaseId = leaseId,
-                            AllowCompetingConsumers = true
-                        },
-                        cts.Token);
+                    ActorModels.DequeueLockedResponse dequeueResult;
+                    try
+                    {
+                        dequeueResult = await _queueActorInvoker.InvokeMethodAsync<ActorModels.DequeueLockedRequest, ActorModels.DequeueLockedResponse>(
+                            sessionActorId,
+                            ActorMethodNames.DequeueLocked,
+                            new ActorModels.DequeueLockedRequest
+                            {
+                                Count = capacity,
+                                TtlSeconds = leaseSeconds,
+                                LeaseId = leaseId,
+                                AllowCompetingConsumers = true
+                            },
+                            cts.Token);
+                    }
+                    catch (Exception ex) when (!cts.IsCancellationRequested)
+                    {
+                        // A worker gap: keep the stream and its session, and try again shortly.
+                        _logger.LogWarning(ex, "Dequeue failed on ConsumeSession stream for session {SessionId}", sessionId);
+                        await Task.Delay(PollInterval, cts.Token);
+                        continue;
+                    }
 
                     // Expired items couldn't be dead-lettered; nothing was dequeued. Try again shortly.
                     if (dequeueResult.ErrorCode == DeliveryFailures.UnavailableCode)
@@ -1202,10 +1266,8 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
 
                     if (dequeueResult.ErrorCode != null)
                     {
-                        await WriteAsync(new ConsumeSessionResponse
-                        {
-                            SessionLost = new SessionLost { Message = dequeueResult.Message ?? "Session lease lost" }
-                        });
+                        lost = true;
+                        await WriteAsync(Lost(dequeueResult.Message ?? "Session lease lost"));
                         break;
                     }
 
@@ -1218,9 +1280,13 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     if (dequeueResult.Items.Count > 0)
                     {
                         emptySince = null;
+                        // All of them before any is written, so a stream that ends part-way still accounts for the rest.
                         foreach (var item in dequeueResult.Items)
                         {
-                            Interlocked.Increment(ref outstanding);
+                            outstanding[item.LockId] = false;
+                        }
+                        foreach (var item in dequeueResult.Items)
+                        {
                             var payload = await _payloads.DeliverAsync(start.QueueId, item, context.CancellationToken);
                             var delivered = new SessionDelivered
                             {
@@ -1239,6 +1305,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                             if (item.OriginalExpiryTtlSeconds is int originalExpiryTtlSeconds) delivered.OriginalExpiryTtlSeconds = originalExpiryTtlSeconds;
                             CopyProperties(item.ApplicationProperties, delivered.ApplicationProperties);
                             await WriteAsync(new ConsumeSessionResponse { Delivered = delivered });
+                            outstanding.TryUpdate(item.LockId, true, false); // unless it's settled already
                         }
 
                         continue;
@@ -1249,17 +1316,17 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 // release the session and end the stream (not an error) rather than holding it,
                 // and its lease, indefinitely. Mirrors Azure Service Bus's
                 // ServiceBusSessionProcessorOptions.SessionIdleTimeout.
-                if (Volatile.Read(ref outstanding) == 0)
+                if (outstanding.IsEmpty)
                 {
                     double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                     emptySince ??= now;
                     if (now - emptySince >= sessionIdleTimeoutSeconds)
                     {
+                        drained = true;
                         await WriteAsync(new ConsumeSessionResponse
                         {
                             SessionDrained = new SessionDrained { SessionId = sessionId }
                         });
-                        drained = true;
                         break;
                     }
                 }
@@ -1282,8 +1349,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
         }
         catch (OperationCanceledException)
         {
-            // Graceful shutdown - the client closed the stream, or we cancelled ourselves above
-            // after writing SessionLost.
+            // The client closed the stream, or the call was cancelled.
         }
         finally
         {
@@ -1297,14 +1363,105 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                 _logger.LogWarning(ex, "Error awaiting ConsumeSession reader task for session {SessionId}", sessionId);
             }
 
-            // A drained any-available stream's consumer opens its next stream straight away, so its
-            // lease waits briefly for that stream's claim (see SessionReleaseHandoff).
-            if (!(drained && requestedSessionId == null && _releaseHandoff?.Park(start.QueueId, sessionId, leaseId) == true))
+            // Items the client was never sent go back now, uncounted.
+            if (!lost)
             {
-                await ReleaseQuietlyAsync(start.QueueId, sessionId, leaseId);
+                await ReturnItemsAsync(sessionActorId, leaseId, outstanding.Where(o => !o.Value).Select(o => (o.Key, true)).ToList());
             }
+
+            if (lost || drained || (closedByClient && !draining))
+            {
+                // A drained any-available stream's consumer opens its next stream straight away, so its
+                // lease waits briefly for that stream's claim (see SessionReleaseHandoff).
+                if (!(drained && requestedSessionId == null && _releaseHandoff?.Park(start.QueueId, sessionId, leaseId) == true))
+                {
+                    await ReleaseQuietlyAsync(start.QueueId, sessionId, leaseId);
+                }
+            }
+            // Otherwise the stream broke, or this server is draining: the client has until the lease runs
+            // out to resume the session on another stream.
+        }
+
+        if (settleUnreachable != null)
+        {
+            throw new RpcException(new Status(StatusCode.Unavailable, settleUnreachable));
         }
     }
+
+    /// <summary>
+    /// Resumes a session claimed on an earlier stream. A session that can't be reached now may still be
+    /// this client's, so that is Unavailable, to be tried again, rather than a lost session.
+    /// </summary>
+    private async Task<ActorModels.AcceptSessionResponse> ResumeSessionAsync(ConsumeSessionStart start, int leaseSeconds, CancellationToken cancellationToken)
+    {
+        ActorModels.AcceptSessionResponse result;
+        try
+        {
+            result = await _sessionCoordinatorActorInvoker.InvokeMethodAsync<ActorModels.ResumeSessionRequest, ActorModels.AcceptSessionResponse>(
+                new ActorId(start.QueueId),
+                ActorMethodNames.ResumeSession,
+                new ActorModels.ResumeSessionRequest
+                {
+                    SessionId = start.SessionId,
+                    ResumeToken = start.ResumeToken,
+                    LeaseSeconds = leaseSeconds,
+                    HeldLockIds = [.. start.HeldLockIds]
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Failed to resume session {SessionId}", start.SessionId);
+            throw new RpcException(new Status(StatusCode.Unavailable, "Failed to resume session"));
+        }
+
+        return result.ErrorCode == "SESSION_ACTOR_UNAVAILABLE"
+            ? throw new RpcException(new Status(StatusCode.Unavailable, result.ErrorMessage ?? "Failed to resume session"))
+            : result;
+    }
+
+    /// <summary>Applies one settle frame. Returns the error code and message when the actor rejects it, or nulls on success.</summary>
+    private async Task<(string? ErrorCode, string? Message)> SettleSessionItemAsync(
+        ActorId actorId, string leaseId, ConsumeSessionRequest req, string lockId, CancellationToken cancellationToken)
+    {
+        switch (req.PayloadCase)
+        {
+            case ConsumeSessionRequest.PayloadOneofCase.Ack:
+                var ack = await _queueActorInvoker.InvokeMethodAsync<ActorModels.AcknowledgeRequest, ActorModels.AcknowledgeResponse>(
+                    actorId, ActorMethodNames.Acknowledge, new ActorModels.AcknowledgeRequest { LockId = lockId, LeaseId = leaseId }, cancellationToken);
+                return ack.Success ? (null, null) : (ack.ErrorCode ?? "ACK_FAILED", ack.Message ?? "Failed to acknowledge message");
+
+            case ConsumeSessionRequest.PayloadOneofCase.Nack:
+                var nack = await _queueActorInvoker.InvokeMethodAsync<ActorModels.NackRequest, ActorModels.NackResponse>(
+                    actorId, ActorMethodNames.Nack, new ActorModels.NackRequest { LockId = lockId, LeaseId = leaseId }, cancellationToken);
+                return nack.Success ? (null, null) : (nack.ErrorCode ?? "NACK_FAILED", nack.Message ?? "Failed to nack message");
+
+            default:
+                var dlq = await _queueActorInvoker.InvokeMethodAsync<ActorModels.DeadLetterRequest, ActorModels.DeadLetterResponse>(
+                    actorId, ActorMethodNames.DeadLetter, new ActorModels.DeadLetterRequest { LockId = lockId, LeaseId = leaseId }, cancellationToken);
+                return dlq.Status == "SUCCESS" ? (null, null) : (dlq.ErrorCode ?? "DEAD_LETTER_FAILED", dlq.Message ?? "Failed to dead-letter message");
+        }
+    }
+
+    /// <summary>
+    /// Nacks items a stream no longer holds, best-effort. Undelivered: no handler had the item, so its return
+    /// isn't counted as a delivery. leaseId is null on a plain queue.
+    /// </summary>
+    private Task ReturnItemsAsync(ActorId actorId, string? leaseId, IEnumerable<(string LockId, bool Undelivered)> locks) =>
+        Task.WhenAll(locks.Select(async l =>
+        {
+            using var settleCts = new CancellationTokenSource(SettleTimeout);
+            try
+            {
+                await _queueActorInvoker.InvokeMethodAsync<ActorModels.NackRequest, ActorModels.NackResponse>(
+                    actorId, ActorMethodNames.Nack, new ActorModels.NackRequest { LockId = l.LockId, LeaseId = leaseId, Undelivered = l.Undelivered }, settleCts.Token);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to nack lock {LockId} on {ActorId}: {Reason}",
+                    l.LockId, actorId, DescribeSettleFailure(ex, settleCts, $"Nack of lock {l.LockId}"));
+            }
+        }));
 
     private async Task<ActorModels.AcceptSessionResponse> ReleaseAndAcceptAsync(
         SessionReleaseHandoff.ParkedRelease parked, int leaseSeconds, CancellationToken cancellationToken)
@@ -1565,23 +1722,6 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             }
         });
 
-        // Undelivered: no handler had the item, so its return isn't counted as a delivery.
-        async Task ReturnAsync(IEnumerable<(string LockId, bool Undelivered)> locks) =>
-            await Task.WhenAll(locks.Select(async l =>
-            {
-                using var settleCts = new CancellationTokenSource(SettleTimeout);
-                try
-                {
-                    await _queueActorInvoker.InvokeMethodAsync<ActorModels.NackRequest, ActorModels.NackResponse>(
-                        actorId, ActorMethodNames.Nack, new ActorModels.NackRequest { LockId = l.LockId, Undelivered = l.Undelivered }, settleCts.Token);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to nack lock {LockId} on queue {QueueId} from a Consume stream: {Reason}",
-                        l.LockId, start.QueueId, DescribeSettleFailure(ex, settleCts, $"Nack of lock {l.LockId}"));
-                }
-            }));
-
         var idleWait = PollInterval;
         try
         {
@@ -1599,7 +1739,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
                     if (!stopHandled && Volatile.Read(ref runningAtStop) is { } running)
                     {
                         stopHandled = true;
-                        await ReturnAsync(outstanding.Keys.Where(id => !running.Contains(id) && outstanding.TryRemove(id, out _))
+                        await ReturnItemsAsync(actorId, null, outstanding.Keys.Where(id => !running.Contains(id) && outstanding.TryRemove(id, out _))
                             .Select(id => (id, true)).ToList());
                     }
                     if (!draining && _serverStopping.IsCancellationRequested)
@@ -1725,7 +1865,7 @@ public class DaprMQGrpcService : Grpc.DaprMQ.DaprMQBase
             // break, or once told this server is draining, it keeps its locks to reclaim on another stream,
             // except on items it was never sent.
             var keepLocks = !closedByClient || draining;
-            await ReturnAsync(outstanding.Where(l => !keepLocks || !l.Value.Delivered)
+            await ReturnItemsAsync(actorId, null, outstanding.Where(l => !keepLocks || !l.Value.Delivered)
                 .Select(l => (l.Key, !l.Value.Delivered || runningAtStop?.Contains(l.Key) == false)));
         }
     }

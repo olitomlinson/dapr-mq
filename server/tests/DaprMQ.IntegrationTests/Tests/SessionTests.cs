@@ -4,6 +4,7 @@ using System.Text.Json;
 using Grpc.Core;
 using Grpc.Net.Client;
 using DaprMQ.IntegrationTests.Fixtures;
+using DaprMQ.IntegrationTests.Infrastructure;
 using DaprMQ.ApiServer.Models;
 using DaprMQ.ApiServer.Grpc;
 using GrpcService = DaprMQ.ApiServer.Grpc.DaprMQ;
@@ -84,10 +85,10 @@ public class SessionTests(DaprTestFixture fixture)
         return await fixture.ApiClient.SendAsync(request);
     }
 
-    private GrpcService.DaprMQClient CreateGrpcClient()
+    private GrpcService.DaprMQClient CreateGrpcClient(string? url = null)
     {
         AppContext.SetSwitch("System.Net.Http.SocketsHttpHandler.Http2UnencryptedSupport", true);
-        var channel = GrpcChannel.ForAddress(fixture.GrpcUrl, new GrpcChannelOptions { HttpHandler = new SocketsHttpHandler() });
+        var channel = GrpcChannel.ForAddress(url ?? fixture.GrpcUrl, new GrpcChannelOptions { HttpHandler = new SocketsHttpHandler() });
         return new GrpcService.DaprMQClient(channel);
     }
 
@@ -640,5 +641,134 @@ public class SessionTests(DaprTestFixture fixture)
             await fixture.Environment.ActorStateExistsAsync("SessionCoordinatorActor", queueId, $"session-lock_{sessionId}"),
             "Expired session-lock record was not reaped by the lease-expiry reminder - the default " +
             "state tracker likely served a stale \"not found\" cached by the directory sweep.");
+    }
+
+    // --- Resuming a session on another stream ---
+
+    private static ConsumeSessionRequest ConsumeStart(string queueId, string sessionId, int prefetchCount, int leaseSeconds = 30) => new()
+    {
+        Start = new ConsumeSessionStart
+        {
+            QueueId = queueId, SessionId = sessionId, LeaseSeconds = leaseSeconds, PrefetchCount = prefetchCount, SessionIdleTimeoutSeconds = 60
+        }
+    };
+
+    private static async Task<ConsumeSessionResponse> NextFrameAsync(AsyncDuplexStreamingCall<ConsumeSessionRequest, ConsumeSessionResponse> call)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Assert.True(await call.ResponseStream.MoveNext(cts.Token), "The stream ended");
+        return call.ResponseStream.Current;
+    }
+
+    /// <summary>Claims the session through a connection that then breaks, with its first items delivered.</summary>
+    private async Task<(ConsumeSessionRequest Start, List<string> LockIds)> ClaimThenBreakAsync(
+        TcpProxy proxy, string queueId, string sessionId, int prefetchCount, int leaseSeconds = 30)
+    {
+        using var broken = CreateGrpcClient(proxy.Url).ConsumeSession();
+        var start = ConsumeStart(queueId, sessionId, prefetchCount, leaseSeconds);
+        await broken.RequestStream.WriteAsync(start);
+        start.Start.ResumeToken = (await NextFrameAsync(broken)).SessionAssigned.ResumeToken;
+        var lockIds = new List<string>();
+        while (lockIds.Count < prefetchCount)
+        {
+            lockIds.Add((await NextFrameAsync(broken)).Delivered.LockId);
+        }
+        proxy.BreakConnections();
+        await Task.Delay(TimeSpan.FromSeconds(2)); // long enough for the server to see the break
+        return (start, lockIds);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_BrokenConnection_KeepsTheSession_AndANewStreamResumesIt()
+    {
+        var (queueId, sessionId) = (NewQueueId(), "resumed");
+        for (var seq = 1; seq <= 3; seq++)
+        {
+            await EnqueueAsync(queueId, sessionId, new { seq });
+        }
+        await using var proxy = new TcpProxy(fixture.GrpcUrl);
+        var (start, lockIds) = await ClaimThenBreakAsync(proxy, queueId, sessionId, prefetchCount: 2);
+
+        using (var other = await AcceptSessionAsync(queueId, sessionId))
+        {
+            Assert.Equal((HttpStatusCode)423, other.StatusCode); // still ours
+        }
+
+        // The first item is still in hand; the second never arrived, so it's delivered again, before the third.
+        using var call = CreateGrpcClient().ConsumeSession();
+        start.Start.HeldLockIds.Add(lockIds[0]);
+        await call.RequestStream.WriteAsync(start);
+        var assigned = (await NextFrameAsync(call)).SessionAssigned;
+        Assert.Equal((sessionId, start.Start.ResumeToken), (assigned.SessionId, assigned.ResumeToken));
+        await call.RequestStream.WriteAsync(new ConsumeSessionRequest { Ack = new ConsumeSessionAck { LockId = lockIds[0] } });
+
+        for (var seq = 2; seq <= 3; seq++)
+        {
+            var delivered = (await NextFrameAsync(call)).Delivered;
+            Assert.Contains($"\"seq\":{seq}", delivered.Payload);
+            await call.RequestStream.WriteAsync(new ConsumeSessionRequest { Ack = new ConsumeSessionAck { LockId = delivered.LockId } });
+        }
+        await call.RequestStream.CompleteAsync();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Assert.False(await call.ResponseStream.MoveNext(cts.Token), "Expected no more frames: every ack was accepted");
+
+        using var released = await AcceptSessionAsync(queueId, sessionId);
+        Assert.Equal(HttpStatusCode.OK, released.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_ResumedWhileTheOldStreamIsOpen_TheOldStreamLosesTheSession()
+    {
+        var (queueId, sessionId) = (NewQueueId(), "taken-over");
+        await EnqueueAsync(queueId, sessionId, new { seq = 1 });
+        using var old = CreateGrpcClient().ConsumeSession();
+        var start = ConsumeStart(queueId, sessionId, prefetchCount: 2);
+        await old.RequestStream.WriteAsync(start);
+        start.Start.ResumeToken = (await NextFrameAsync(old)).SessionAssigned.ResumeToken;
+        start.Start.HeldLockIds.Add((await NextFrameAsync(old)).Delivered.LockId);
+
+        using var call = CreateGrpcClient().ConsumeSession();
+        await call.RequestStream.WriteAsync(start);
+        await NextFrameAsync(call);
+
+        Assert.Equal(ConsumeSessionResponse.PayloadOneofCase.SessionLost, (await NextFrameAsync(old)).PayloadCase);
+        await call.RequestStream.WriteAsync(new ConsumeSessionRequest { Ack = new ConsumeSessionAck { LockId = start.Start.HeldLockIds[0] } });
+        await EnqueueAsync(queueId, sessionId, new { seq = 2 });
+        Assert.Contains("\"seq\":2", (await NextFrameAsync(call)).Delivered.Payload);
+        await call.RequestStream.CompleteAsync();
+    }
+
+    [Fact]
+    public async Task ConsumeSession_ResumedAfterTheLeaseRanOut_IsLost()
+    {
+        var (queueId, sessionId) = (NewQueueId(), "too-late");
+        await EnqueueAsync(queueId, sessionId, new { seq = 1 });
+        await using var proxy = new TcpProxy(fixture.GrpcUrl);
+        var (start, lockIds) = await ClaimThenBreakAsync(proxy, queueId, sessionId, prefetchCount: 1, leaseSeconds: 2);
+        await Task.Delay(TimeSpan.FromSeconds(3));
+
+        using var call = CreateGrpcClient().ConsumeSession();
+        start.Start.HeldLockIds.Add(lockIds[0]);
+        await call.RequestStream.WriteAsync(start);
+
+        Assert.Equal(ConsumeSessionResponse.PayloadOneofCase.SessionLost, (await NextFrameAsync(call)).PayloadCase);
+    }
+
+    [Fact]
+    public async Task ConsumeSession_ConsumerCrashes_AfterALongStream_TheSessionIsFreeWithinOneLease()
+    {
+        var (queueId, sessionId) = (NewQueueId(), "crashed");
+        await EnqueueAsync(queueId, sessionId, new { seq = 1 });
+        await using var proxy = new TcpProxy(fixture.GrpcUrl);
+        using var call = CreateGrpcClient(proxy.Url).ConsumeSession();
+        await call.RequestStream.WriteAsync(ConsumeStart(queueId, sessionId, prefetchCount: 1, leaseSeconds: 4));
+        await NextFrameAsync(call);
+        await Task.Delay(TimeSpan.FromSeconds(13)); // several renewals
+        proxy.BreakConnections();
+
+        await Task.Delay(TimeSpan.FromSeconds(6));
+
+        using var claimed = await AcceptSessionAsync(queueId, sessionId);
+        Assert.Equal(HttpStatusCode.OK, claimed.StatusCode);
     }
 }

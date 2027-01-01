@@ -17,7 +17,7 @@ public class TwoGatewayFixture : IAsyncLifetime
     public Task DisposeAsync() => Environment.DisposeAsync();
 }
 
-/// <summary>QC-09 and QC-10 from sdks/testing/INTEGRATION_TESTS.md: rollouts of gateways and consumers.</summary>
+/// <summary>QC-09, QC-10 and K-14 from sdks/testing/INTEGRATION_TESTS.md: rollouts of gateways and consumers.</summary>
 public class GracefulTerminationTests(TwoGatewayFixture fixture) : IClassFixture<TwoGatewayFixture>
 {
     private readonly DaprTestEnvironment _env = fixture.Environment;
@@ -125,6 +125,57 @@ public class GracefulTerminationTests(TwoGatewayFixture fixture) : IClassFixture
             await stopping.WaitAsync(TimeSpan.FromSeconds(10));
 
             Assert.Null(await client.DequeueLockedAsync(queueId)); // acked through the other gateway
+        }
+        finally
+        {
+            await _env.StartApiReplicaAsync(0);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the consumer is stopped during the rollout, with its handler still running
+    public async Task K14_GatewayRollout_TheSessionMovesToTheOtherGateway_UnderItsRunningHandler(bool stopping)
+    {
+        var (client, proxy, channel) = ConnectToGateway0();
+        await using var _ = proxy;
+        using var __ = channel;
+        var queueId = $"k14-{Guid.NewGuid():N}";
+        await client.EnqueueAsync(queueId, Enumerable.Range(1, 20).Select(seq => EnqueueItemDto.Json(new { seq }, SessionId: "s1")));
+        var handled = new ConcurrentQueue<int>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? lostReason = null;
+        try
+        {
+            await using var consumer = new SessionQueueConsumer(client, queueId,
+                new SessionQueueConsumerOptions { MaxConcurrentSessions = 1, PrefetchCount = 5, SessionIdleTimeoutSeconds = 30 }, async (ctx, ct) =>
+                {
+                    started.TrySetResult();
+                    await finishFirst.Task.WaitAsync(ct);
+                    lostReason ??= ctx.LockLostReason;
+                    handled.Enqueue(ctx.DecodeJson<JsonElement>().GetProperty("seq").GetInt32());
+                });
+            await consumer.StartAsync();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+            var stopped = stopping ? consumer.StopAsync() : Task.CompletedTask;
+            var exit = await RollGateway0Async(proxy);
+            finishFirst.SetResult();
+            var expected = stopping ? 1 : 20;
+            await WaitForAsync(() => handled.Count == expected, "the session to be handled through the other gateway");
+            await (stopping ? stopped : consumer.StopAsync()).WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Null(lostReason);
+            Assert.Equal(Enumerable.Range(1, expected), handled);
+            Assert.InRange(exit.TotalSeconds, 0, 10);
+            // Released at once, with the rest of the session in order. Asked of gateway 1 itself: the load
+            // balancer can spend longer than a lease trying the gateway that has gone.
+            using var gateway1 = new HttpClient { BaseAddress = new Uri(_env.ApiReplicaUrl(1)) };
+            var direct = new DaprMQClient(gateway1, channel);
+            var lease = await direct.AcceptSessionAsync(queueId, "s1");
+            var next = await direct.DequeueLockedAsync($"{queueId}-session-s1", leaseId: lease!.LeaseId);
+            Assert.Equal(stopping ? 2 : null, next?.Items[0].DecodeJson<JsonElement>().GetProperty("seq").GetInt32());
         }
         finally
         {

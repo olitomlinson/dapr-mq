@@ -145,6 +145,9 @@ Legend: ✅ implemented and passing · ⬜ not yet · 🚫 permanently out of sc
 | K-09 | `Stop` drains in-flight handlers within `DrainTimeout` and releases sessions | ✅ | ✅ | ✅ | ✅ | ✅ |
 | K-10 | External cancellation token stops the consumer | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | K-11 | `SessionIdleTimeoutSeconds` lets the consumer move on to another session | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
+| K-12 | Connections broken mid-session: the consumer resumes the session, and every message is handled once, in order | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
+| K-13 | A connection that breaks, or goes silent, under a running handler: the handler carries on, the session stays claimed, and its message is handled once and acked | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
+| K-14 | A gateway rollout under a running handler: the session moves to the other gateway, in order and handled once, whether or not the consumer is also stopping | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Client lifecycle** | | | | | | |
 | X-01 | Construct from options (HTTP + gRPC addresses) and perform a round trip | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | X-02 | Dispose/close is idempotent and cancels in-flight streams | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -167,7 +170,7 @@ Topics/pub-sub, HTTP sink, and large-object offload are server features with no 
 
 - **QC-06** breaks the stream with a local TCP proxy between the client and the server's gRPC port: the test drops every proxied connection mid-run, and the consumer reconnects through the proxy. Restarting the server container would re-map its host ports, so the client could not reach it again. The consumer reclaims its locks, so every message is handled exactly once.
 - **QC-05** also checks that the messages come back while the handler is still running, with `deliveryCount` 1.
-- **QC-09** and **QC-10** need two gateways. A local TCP proxy sends new connections to the second one before the first gets `SIGTERM`, as a Kubernetes Service does. The Go, TypeScript, Python and Java tests start an extra gateway in front of the combined API server, which takes over from it. Java allows it 20 seconds to exit rather than 10: grpc-java leaves its connection open after the last stream ends, and the gateway notices at the next keepalive ping, up to 10 seconds later.
+- **QC-09**, **QC-10** and **K-14** need two gateways. A local TCP proxy sends new connections to the second one before the first gets `SIGTERM`, as a Kubernetes Service does. The Go, TypeScript, Python and Java tests start an extra gateway in front of the combined API server, which takes over from it. Java allows it 20 seconds to exit rather than 10: grpc-java leaves its connection open after the last stream ends, and the gateway notices at the next keepalive ping, up to 10 seconds later.
 - **QC-08** queues its second message only once the consumer has reconnected. Until the server notices a silent connection it goes on delivering to it, and such a message comes back only when its lock expires.
 
 - Claiming a session immediately after another consumer disconnects or stops can see `SessionLocked`: the release happens as the server tears the stream down, slightly after the client-side call returns. Poll through it rather than asserting on the first attempt.

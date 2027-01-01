@@ -542,8 +542,10 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
     public async IAsyncEnumerable<SessionDelivery> ConsumeSessionAsync(
         string queueId, string? sessionId, int leaseSeconds, int prefetchCount,
         [EnumeratorCancellation] CancellationToken ct = default,
-        int sessionIdleTimeoutSeconds = 0)
+        int sessionIdleTimeoutSeconds = 0, ConsumeSessionOptions? options = null)
     {
+        options ??= new ConsumeSessionOptions();
+
         // The caller's token is deliberately not bound to the call: cancelling a call drops acks
         // the server hasn't applied yet, and those have already been reported as done. Stopping -
         // by token, break or error - half-closes instead, and the call is only cancelled if the
@@ -594,6 +596,39 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
             }
         }
 
+        SessionDelivery OnThisStream(SessionDelivery delivery) => delivery with
+        {
+            AckAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeSessionRequest
+            {
+                Ack = new global::DaprMQ.ApiServer.Grpc.ConsumeSessionAck { LockId = delivery.LockId }
+            }),
+            DeadLetterAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeSessionRequest
+            {
+                DeadLetter = new global::DaprMQ.ApiServer.Grpc.ConsumeSessionDeadLetter { LockId = delivery.LockId }
+            }),
+            NackAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeSessionRequest
+            {
+                Nack = new global::DaprMQ.ApiServer.Grpc.ConsumeSessionNack { LockId = delivery.LockId }
+            })
+        };
+
+        static Task Unbound(CancellationToken _) => throw new InvalidOperationException("Not bound to a stream.");
+
+        async Task SendStoppingAsync(ConsumeStop stop)
+        {
+            try
+            {
+                await WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeSessionRequest
+                {
+                    Stopping = new global::DaprMQ.ApiServer.Grpc.ConsumeSessionStopping { RunningLockIds = { stop.RunningLockIds() } }
+                });
+            }
+            catch
+            {
+                // The stream closed or broke first.
+            }
+        }
+
         // Reads pass drainCts, never ct: cancelling a read's token cancels the whole call.
         using var stopping = ct.Register(() => _ = HalfCloseAsync());
         try
@@ -609,8 +644,16 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
             {
                 start.SessionId = sessionId;
             }
+            if (options.Resume is { } resume)
+            {
+                start.ResumeToken = resume.Token;
+                start.HeldLockIds.Add(resume.Held.Select(d => d.LockId));
+            }
 
             await WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeSessionRequest { Start = start });
+
+            // After Start, which must be the first frame: this runs at once if the caller is already stopping.
+            using var windingDown = options.Stopping is { } stop ? stop.Token.Register(() => _ = SendStoppingAsync(stop)) : default;
 
             var assignedSessionId = sessionId ?? string.Empty;
 
@@ -626,6 +669,11 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                 {
                     case global::DaprMQ.ApiServer.Grpc.ConsumeSessionResponse.PayloadOneofCase.SessionAssigned:
                         assignedSessionId = response.SessionAssigned.SessionId;
+                        options.OnAssigned?.Invoke(assignedSessionId, response.SessionAssigned.ResumeToken);
+                        foreach (var held in options.Resume?.Held ?? [])
+                        {
+                            yield return OnThisStream(held);
+                        }
                         break;
 
                     case global::DaprMQ.ApiServer.Grpc.ConsumeSessionResponse.PayloadOneofCase.Delivered:
@@ -634,7 +682,7 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                             delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.SessionDelivered.BodyOneofCase.Payload ? delivered.Payload : null,
                             delivered.BodyCase == global::DaprMQ.ApiServer.Grpc.SessionDelivered.BodyOneofCase.PayloadRaw ? delivered.PayloadRaw.ToByteArray() : null,
                             NullIfEmpty(delivered.ContentType));
-                        yield return new SessionDelivery
+                        yield return OnThisStream(new SessionDelivery
                         {
                             SessionId = assignedSessionId,
                             LockId = delivered.LockId,
@@ -651,23 +699,31 @@ public class DaprMQClient : IDaprMQClient, IAsyncDisposable
                             ExpiryTtlSeconds = delivered.HasExpiryTtlSeconds ? delivered.ExpiryTtlSeconds : null,
                             OriginalExpiryTtlSeconds = delivered.HasOriginalExpiryTtlSeconds ? delivered.OriginalExpiryTtlSeconds : null,
                             ApplicationProperties = ApplicationPropertyMaps.From(delivered.ApplicationProperties),
-                            AckAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeSessionRequest
-                            {
-                                Ack = new global::DaprMQ.ApiServer.Grpc.ConsumeSessionAck { LockId = delivered.LockId }
-                            }),
-                            DeadLetterAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeSessionRequest
-                            {
-                                DeadLetter = new global::DaprMQ.ApiServer.Grpc.ConsumeSessionDeadLetter { LockId = delivered.LockId }
-                            }),
-                            NackAsync = _ => WriteAsync(new global::DaprMQ.ApiServer.Grpc.ConsumeSessionRequest
-                            {
-                                Nack = new global::DaprMQ.ApiServer.Grpc.ConsumeSessionNack { LockId = delivered.LockId }
-                            })
-                        };
+                            AckAsync = Unbound,
+                            DeadLetterAsync = Unbound,
+                            NackAsync = Unbound
+                        });
                         break;
 
                     case global::DaprMQ.ApiServer.Grpc.ConsumeSessionResponse.PayloadOneofCase.Error:
-                        throw MapSessionError(response.Error.ErrorCode, response.Error.Message);
+                        if (response.Error.LockId.Length == 0)
+                        {
+                            throw MapSessionError(response.Error.ErrorCode, response.Error.Message);
+                        }
+                        var rejected = MapLockError(response.Error.ErrorCode, response.Error.Message);
+                        if (options.OnSettleFailed == null)
+                        {
+                            throw rejected;
+                        }
+                        options.OnSettleFailed(response.Error.LockId, rejected);
+                        break;
+
+                    case global::DaprMQ.ApiServer.Grpc.ConsumeSessionResponse.PayloadOneofCase.SessionDrained:
+                        options.OnDrained?.Invoke();
+                        break;
+
+                    case global::DaprMQ.ApiServer.Grpc.ConsumeSessionResponse.PayloadOneofCase.Draining:
+                        yield break; // closes the stream, once the server has applied the settles sent on it
 
                     case global::DaprMQ.ApiServer.Grpc.ConsumeSessionResponse.PayloadOneofCase.SessionLost:
                         // Nothing sent on a lost session can still be applied, so don't wait for the server to

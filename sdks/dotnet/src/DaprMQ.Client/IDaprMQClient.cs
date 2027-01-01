@@ -55,9 +55,16 @@ public interface IDaprMQClient
 
     Task ReleaseSessionAsync(string queueId, string sessionId, string leaseId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Claims a session (any available one if <paramref name="sessionId"/> is null) and streams its items
+    /// until it has been empty for <paramref name="sessionIdleTimeoutSeconds"/> (0 = the lease length).
+    /// Stopping - by token, break or error - half-closes the stream, so the server applies every
+    /// settlement already sent and releases the session. If the stream breaks, the session stays this
+    /// client's until its lease runs out: see <see cref="ConsumeSessionOptions.Resume"/>.
+    /// </summary>
     IAsyncEnumerable<SessionDelivery> ConsumeSessionAsync(
         string queueId, string? sessionId, int leaseSeconds, int prefetchCount, CancellationToken ct = default,
-        int sessionIdleTimeoutSeconds = 0);
+        int sessionIdleTimeoutSeconds = 0, ConsumeSessionOptions? options = null);
 
     /// <summary>
     /// Opens a Consume stream on a plain queue: the server keeps up to

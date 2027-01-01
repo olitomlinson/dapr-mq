@@ -16,7 +16,7 @@ public sealed class RecordingDaprMQClient(IDaprMQClient inner, Func<double> cloc
 
     public async IAsyncEnumerable<SessionDelivery> ConsumeSessionAsync(
         string queueId, string? sessionId, int leaseSeconds, int prefetchCount,
-        [EnumeratorCancellation] CancellationToken ct = default, int sessionIdleTimeoutSeconds = 0)
+        [EnumeratorCancellation] CancellationToken ct = default, int sessionIdleTimeoutSeconds = 0, ConsumeSessionOptions? options = null)
     {
         var openMs = clockMs();
         double? firstDeliveryMs = null;
@@ -24,7 +24,7 @@ public sealed class RecordingDaprMQClient(IDaprMQClient inner, Func<double> cloc
         var endReason = StreamEndReasons.Abandoned;
 
         await using var enumerator = inner
-            .ConsumeSessionAsync(queueId, sessionId, leaseSeconds, prefetchCount, ct, sessionIdleTimeoutSeconds)
+            .ConsumeSessionAsync(queueId, sessionId, leaseSeconds, prefetchCount, ct, sessionIdleTimeoutSeconds, options)
             .GetAsyncEnumerator(ct);
         try
         {

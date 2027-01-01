@@ -17,7 +17,7 @@ public class RecordingDaprMQClientTests
     {
         public async IAsyncEnumerable<SessionDelivery> ConsumeSessionAsync(
             string queueId, string? sessionId1, int leaseSeconds, int prefetchCount,
-            [EnumeratorCancellation] CancellationToken ct = default, int sessionIdleTimeoutSeconds = 0)
+            [EnumeratorCancellation] CancellationToken ct = default, int sessionIdleTimeoutSeconds = 0, ConsumeSessionOptions? options = null)
         {
             for (var i = 0; i < deliveries; i++)
             {

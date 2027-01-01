@@ -59,6 +59,9 @@ public record SessionLockState
     public required string LeaseId { get; init; }
     public required double CreatedAt { get; init; }
     public required double ExpiresAt { get; init; }
+
+    /// <summary>The lease id the session was claimed with, once ResumeSession has replaced it.</summary>
+    public string? ClaimedLeaseId { get; init; }
 }
 
 /// <summary>
@@ -488,6 +491,49 @@ public class SessionCoordinatorActor : Actor, ISessionCoordinatorActor, IReminda
             Success = true,
             NewExpiresAt = newExpiresAt
         };
+    }
+
+    /// <inheritdoc />
+    public async Task<AcceptSessionResponse> ResumeSession(ResumeSessionRequest request)
+    {
+        var existing = await StateManager.TryGetStateAsync<SessionLockState>($"session-lock_{request.SessionId}");
+        double now = Now();
+        if (!existing.HasValue || now >= existing.Value.ExpiresAt)
+        {
+            return new AcceptSessionResponse
+            {
+                Success = false,
+                ErrorCode = "SESSION_LEASE_EXPIRED",
+                ErrorMessage = $"The lease on session '{request.SessionId}' ran out before it was resumed"
+            };
+        }
+
+        var claimedLeaseId = existing.Value.ClaimedLeaseId ?? existing.Value.LeaseId;
+        if (claimedLeaseId != request.ResumeToken)
+        {
+            return new AcceptSessionResponse
+            {
+                Success = false,
+                ErrorCode = "INVALID_LEASE_ID",
+                ErrorMessage = $"Session '{request.SessionId}' has been claimed by another consumer"
+            };
+        }
+
+        string leaseId = GenerateLeaseId();
+        double expiresAt = now + Math.Clamp(request.LeaseSeconds, MinLeaseSeconds, MaxLeaseSeconds);
+        if (!await TrySyncSessionLeaseAsync(request.SessionId, leaseId, expiresAt, request.HeldLockIds))
+        {
+            return SessionActorUnavailable(request.SessionId);
+        }
+
+        // As on a renewal, the claim's expiry reminder re-arms itself for the time left.
+        await StateManager.SetStateAsync($"session-lock_{request.SessionId}",
+            existing.Value with { LeaseId = leaseId, ExpiresAt = expiresAt, ClaimedLeaseId = claimedLeaseId });
+        await StateManager.SaveStateAsync();
+
+        Logger.LogInformation("Resumed session {SessionId} with lease {LeaseId}", request.SessionId, leaseId);
+
+        return new AcceptSessionResponse { Success = true, SessionId = request.SessionId, LeaseId = leaseId, LeaseExpiresAt = expiresAt };
     }
 
     /// <inheritdoc />
@@ -943,14 +989,14 @@ public class SessionCoordinatorActor : Actor, ISessionCoordinatorActor, IReminda
     /// to it - see the plan's "sync ordering" invariant: the session actor must agree before
     /// AcceptSession/RenewSessionLease report success, never after.
     /// </summary>
-    private async Task<bool> TrySyncSessionLeaseAsync(string sessionId, string leaseId, double expiresAt)
+    private async Task<bool> TrySyncSessionLeaseAsync(string sessionId, string leaseId, double expiresAt, List<string>? heldLockIds = null)
     {
         try
         {
             var result = await _queueActorInvoker.InvokeMethodAsync<SetSessionLeaseRequest, SetSessionLeaseResponse>(
                 new ActorId(SessionActorId(sessionId)),
                 "SetSessionLease",
-                new SetSessionLeaseRequest { LeaseId = leaseId, ExpiresAt = expiresAt });
+                new SetSessionLeaseRequest { LeaseId = leaseId, ExpiresAt = expiresAt, HeldLockIds = heldLockIds });
             return result.Success;
         }
         catch (Exception ex)

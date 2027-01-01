@@ -458,4 +458,105 @@ public class DaprMQClientConsumeSessionTests
 
         Assert.Equal(new Dictionary<string, string> { ["tenant"] = "acme" }, Assert.Single(deliveries).ApplicationProperties);
     }
+
+    // --- Resuming a session on another stream ---
+
+    private static ConsumeSessionResponse Assigned(string token) =>
+        new() { SessionAssigned = new SessionAssigned { SessionId = "s1", LeaseExpiresAt = 1, ResumeToken = token } };
+
+    private static ConsumeSessionResponse Delivered(string lockId) =>
+        new() { Delivered = new SessionDelivered { LockId = lockId, Payload = "{}" } };
+
+    [Fact]
+    public async Task ConsumeSessionAsync_Resuming_SendsTheTokenAndHeldLocks_AndRedeliversThemOnThisStream()
+    {
+        var (first, _, firstResponses) = CreateClientWithFakeStream();
+        firstResponses.Add(Assigned("T"));
+        firstResponses.Add(Delivered("L1"));
+        firstResponses.Complete();
+        var held = new List<SessionDelivery>();
+        (string, string)? assigned = null;
+        await foreach (var delivery in first.ConsumeSessionAsync("q", null, 30, 2, options: new ConsumeSessionOptions { OnAssigned = (id, token) => assigned = (id, token) }))
+        {
+            held.Add(delivery);
+        }
+        Assert.Equal(("s1", "T"), assigned);
+
+        var (client, requests, responses) = CreateClientWithFakeStream();
+        responses.Add(Assigned("T"));
+        responses.Add(Delivered("L2"));
+        responses.Complete();
+        var seen = new List<string>();
+        await foreach (var delivery in client.ConsumeSessionAsync("q", "s1", 30, 2, options: new ConsumeSessionOptions { Resume = new SessionResume("T", held) }))
+        {
+            seen.Add(delivery.LockId);
+            await delivery.AckAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(["L1", "L2"], seen);
+        var written = requests.WrittenSoFar;
+        var start = written[0].Start;
+        Assert.Equal(("s1", "T"), (start.SessionId, start.ResumeToken));
+        Assert.Equal(["L1"], start.HeldLockIds);
+        Assert.Equal(["L1", "L2"], written.Skip(1).Select(r => r.Ack.LockId));
+    }
+
+    [Fact]
+    public async Task ConsumeSessionAsync_ServerDraining_EndsTheStream_WithoutSayingTheSessionIsDrained()
+    {
+        var (client, _, responses) = CreateClientWithFakeStream();
+        responses.Add(Assigned("T"));
+        responses.Add(new ConsumeSessionResponse { Draining = new ConsumeSessionDraining() });
+        responses.Add(Delivered("L1"));
+        responses.Complete();
+        var drained = false;
+
+        await foreach (var _ in client.ConsumeSessionAsync("q", null, 30, 2, options: new ConsumeSessionOptions { OnDrained = () => drained = true }))
+        {
+            Assert.Fail("Nothing is delivered after Draining");
+        }
+
+        Assert.False(drained);
+    }
+
+    [Fact]
+    public async Task ConsumeSessionAsync_SettleRejected_IsReported_AndTheStreamCarriesOn()
+    {
+        var (client, _, responses) = CreateClientWithFakeStream();
+        responses.Add(Assigned("T"));
+        responses.Add(new ConsumeSessionResponse { Error = new SessionError { ErrorCode = "LOCK_NOT_FOUND", Message = "gone", LockId = "L0" } });
+        responses.Add(Delivered("L1"));
+        responses.Add(new ConsumeSessionResponse { SessionDrained = new SessionDrained { SessionId = "s1" } });
+        responses.Complete();
+        var (rejected, drained, delivered) = (new List<string>(), false, 0);
+
+        await foreach (var _ in client.ConsumeSessionAsync("q", null, 30, 2, options: new ConsumeSessionOptions
+        {
+            OnSettleFailed = (lockId, error) => rejected.Add($"{lockId} {error.GetType().Name}"),
+            OnDrained = () => drained = true
+        }))
+        {
+            delivered++;
+        }
+
+        Assert.Equal(["L0 LockNotFoundException"], rejected);
+        Assert.Equal((true, 1), (drained, delivered));
+    }
+
+    [Fact]
+    public async Task ConsumeSessionAsync_Stopping_TellsTheServerWhatIsStillRunning()
+    {
+        var (client, requests, responses) = CreateClientWithFakeStream();
+        responses.Add(Assigned("T"));
+        responses.Add(Delivered("L1"));
+        using var stop = new CancellationTokenSource();
+
+        await foreach (var _ in client.ConsumeSessionAsync("q", null, 30, 2, options: new ConsumeSessionOptions { Stopping = new ConsumeStop(stop.Token, () => ["L1"]) }))
+        {
+            stop.Cancel();
+            responses.Complete();
+        }
+
+        Assert.Equal(["L1"], requests.WrittenSoFar[1].Stopping.RunningLockIds);
+    }
 }

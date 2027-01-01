@@ -31,6 +31,12 @@ public interface ISessionCoordinatorActor : IActor
     Task<RenewSessionLeaseResponse> RenewSessionLease(RenewSessionLeaseRequest request);
 
     /// <summary>
+    /// Carry on with a claimed session on a new stream: a fresh lease under a new id, as long as the
+    /// claim's lease hasn't run out.
+    /// </summary>
+    Task<AcceptSessionResponse> ResumeSession(ResumeSessionRequest request);
+
+    /// <summary>
     /// Explicitly give up a claimed lease, freeing the session immediately.
     /// </summary>
     Task<ReleaseSessionResponse> ReleaseSession(ReleaseSessionRequest request);

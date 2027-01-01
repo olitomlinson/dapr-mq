@@ -42,10 +42,16 @@ public sealed class TcpProxy : IAsyncDisposable
         {
             foreach (var client in _open)
             {
-                // A pipe that ended on its own has already disposed its clients, which nulls Client.
-                if (client.Client is { } socket)
+                // A pipe that ends on its own disposes its clients, before this or during it.
+                try
                 {
-                    socket.LingerState = new LingerOption(true, 0); // reset, not a clean close
+                    if (client.Client is { } socket)
+                    {
+                        socket.LingerState = new LingerOption(true, 0); // reset, not a clean close
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
                 }
                 client.Dispose();
             }
