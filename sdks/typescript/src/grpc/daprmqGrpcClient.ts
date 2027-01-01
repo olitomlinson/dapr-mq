@@ -13,10 +13,13 @@ export interface ConsumeSessionStartMessage {
   leaseSeconds: number;
   prefetchCount: number;
   sessionIdleTimeoutSeconds?: number;
+  resumeToken?: string;
+  heldLockIds?: string[];
 }
 
 export interface ConsumeSessionRequestMessage {
   start?: ConsumeSessionStartMessage;
+  stopping?: { runningLockIds: string[] };
   ack?: { lockId: string };
   deadLetter?: { lockId: string };
   nack?: { lockId: string };
@@ -25,6 +28,7 @@ export interface ConsumeSessionRequestMessage {
 export interface SessionAssignedMessage {
   sessionId: string;
   leaseExpiresAt: number;
+  resumeToken: string;
 }
 
 /** Proto3 optional fields: absent, not 0, when unset. */
@@ -59,6 +63,8 @@ export interface SessionDeliveredMessage extends ExpiryFields, PayloadTokenField
 export interface SessionErrorMessage {
   errorCode: string;
   message: string;
+  /** Set when this rejects the settlement of that item; the stream carries on. */
+  lockId?: string;
 }
 
 export interface SessionLostMessage {
@@ -70,12 +76,13 @@ export interface SessionDrainedMessage {
 }
 
 export interface ConsumeSessionResponseMessage {
-  payload: "sessionAssigned" | "delivered" | "error" | "sessionLost" | "sessionDrained";
+  payload: "sessionAssigned" | "delivered" | "error" | "sessionLost" | "sessionDrained" | "draining";
   sessionAssigned?: SessionAssignedMessage;
   delivered?: SessionDeliveredMessage;
   error?: SessionErrorMessage;
   sessionLost?: SessionLostMessage;
   sessionDrained?: SessionDrainedMessage;
+  draining?: Record<string, never>;
 }
 
 export interface ConsumeStartMessage {
