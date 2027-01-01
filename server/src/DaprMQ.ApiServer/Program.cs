@@ -347,6 +347,7 @@ var enableApi = builder.Configuration.GetValue<bool>("ENABLE_API", true);
 var registerActors = builder.Configuration.GetValue<bool>("REGISTER_ACTORS", true);
 if (registerActors)
 {
+    builder.Services.AddSingleton<DaprMQ.SidecarRestarts>();
     builder.Services.AddActors(options =>
     {
         options.Actors.RegisterActor<DaprMQ.QueueActor>(actorConfig.QueueActorTypeName);
@@ -457,6 +458,21 @@ if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
+}
+
+if (registerActors)
+{
+    // A sidecar fetches this once, as it starts. Recorded before the answer, so before the sidecar can
+    // send any actor call, which makes actors left in memory from before it start again (see DaprMQActor).
+    var sidecarRestarts = app.Services.GetRequiredService<DaprMQ.SidecarRestarts>();
+    app.Use((context, next) =>
+    {
+        if (context.Request.Path.Equals("/dapr/config", StringComparison.OrdinalIgnoreCase))
+        {
+            sidecarRestarts.Record();
+        }
+        return next(context);
+    });
 }
 
 app.UseRouting();

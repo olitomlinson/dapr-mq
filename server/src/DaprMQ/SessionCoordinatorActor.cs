@@ -69,7 +69,7 @@ public record SessionLockState
 /// which are leased to a consumer. Workers tell it about changes (ReportSessionChanges from each
 /// worker's SessionActivityReporter), so it never has to walk the sessions. See ISessionCoordinatorActor for the delegation rationale.
 /// </summary>
-public class SessionCoordinatorActor : Actor, ISessionCoordinatorActor, IRemindable
+public class SessionCoordinatorActor : DaprMQActor, ISessionCoordinatorActor, IRemindable
 {
     private readonly IQueueActorInvoker _queueActorInvoker;
     private readonly IQueueActorStateReader _queueActorStateReader;
@@ -113,13 +113,20 @@ public class SessionCoordinatorActor : Actor, ISessionCoordinatorActor, IReminda
     private bool _evictionReminderRegistered;
 
     public SessionCoordinatorActor(ActorHost host, IQueueActorInvoker queueActorInvoker, IQueueActorStateReader queueActorStateReader,
-        ICatalogRegistrar catalogRegistrar, SessionDirectoryConfig config, TimeProvider time) : base(host)
+        ICatalogRegistrar catalogRegistrar, SessionDirectoryConfig config, TimeProvider time,
+        SidecarRestarts? restarts = null) : base(host, restarts)
     {
         _queueActorInvoker = queueActorInvoker ?? throw new ArgumentNullException(nameof(queueActorInvoker));
         _queueActorStateReader = queueActorStateReader ?? throw new ArgumentNullException(nameof(queueActorStateReader));
         _catalogRegistrar = catalogRegistrar ?? throw new ArgumentNullException(nameof(catalogRegistrar));
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+    }
+
+    protected override void ForgetMemory()
+    {
+        _lastActiveAt.Clear();
+        _evictionReminderRegistered = false;
     }
 
     protected override async Task OnActivateAsync()

@@ -504,6 +504,11 @@ public class DaprTestEnvironment : IAsyncLifetime
         }
     }
 
+    /// <summary>SIGKILLs one actor host's sidecar. Its app keeps running, with its actors in memory.</summary>
+    public Task KillWorkerSidecarAsync(int worker) => DockerAsync($"kill {_actorHosts[worker].Sidecar.Id}");
+
+    public Task StartWorkerSidecarAsync(int worker) => _actorHosts[worker].Sidecar.StartAsync();
+
     public Task StopPlacementAsync() => _daprPlacementContainer!.StopAsync();
 
     public Task StartPlacementAsync() => _daprPlacementContainer!.StartAsync();
@@ -625,9 +630,12 @@ public class DaprTestEnvironment : IAsyncLifetime
     }
 
     /// <summary>Restarts the actor hosts stopped by <see cref="StopWorkersAsync"/>; host ports are re-mapped.</summary>
-    public async Task StartWorkersAsync()
+    public Task StartWorkersAsync() => StartWorkersAsync(_actorHosts.Count);
+
+    /// <summary>Restarts only the first <paramref name="count"/> actor hosts.</summary>
+    public async Task StartWorkersAsync(int count)
     {
-        foreach (var (app, sidecar) in _actorHosts)
+        foreach (var (app, sidecar) in _actorHosts.Take(count))
         {
             await app.StartAsync();
             await sidecar.StartAsync();

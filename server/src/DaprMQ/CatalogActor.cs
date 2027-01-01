@@ -11,13 +11,13 @@ namespace DaprMQ;
 /// entities), and it's only rewritten when a shard sees an id for the first time.
 /// Written only by worker-local CatalogRegistrars; reads go through the actor-state API.
 /// </summary>
-public class CatalogActor : Actor, ICatalogActor
+public class CatalogActor : DaprMQActor, ICatalogActor
 {
     public const string EntriesKey = "entries";
 
     private Dictionary<string, CatalogEntry> _entries = new();
 
-    public CatalogActor(ActorHost host) : base(host)
+    public CatalogActor(ActorHost host, SidecarRestarts? restarts = null) : base(host, restarts)
     {
     }
 

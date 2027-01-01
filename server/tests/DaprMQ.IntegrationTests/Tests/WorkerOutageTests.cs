@@ -63,7 +63,9 @@ public class WorkerOutageTests(SplitTopologyFixture fixture)
         {
             var enqueue = fixture.GatewayClient.SendAsync(Enqueue(queueId, 45_000));
             await Task.Delay(TimeSpan.FromSeconds(3));
-            await fixture.Environment.StartWorkersAsync();
+            // One worker only. If another joins while the enqueue runs, the first one's daprd can cancel the
+            // call and run it again itself, storing the item twice (seen on daprd 1.19.1).
+            await fixture.Environment.StartWorkersAsync(1);
 
             var response = await enqueue;
 

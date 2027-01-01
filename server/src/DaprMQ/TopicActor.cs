@@ -77,7 +77,7 @@ public record TopicMetadata
 /// TopicActor - fan-out pub/sub built by delegating to per-subscriber QueueActor instances.
 /// See docs/design/pubsub.md for the full design and the reasoning behind rejected alternatives.
 /// </summary>
-public class TopicActor : Actor, ITopicActor, IRemindable
+public class TopicActor : DaprMQActor, ITopicActor, IRemindable
 {
     private readonly IQueueActorInvoker _queueActorInvoker;
     private readonly IHttpSinkActorInvoker _httpSinkActorInvoker;
@@ -104,7 +104,8 @@ public class TopicActor : Actor, ITopicActor, IRemindable
         TopicActorConfig config,
         ICatalogRegistrar catalogRegistrar,
         TimeProvider time,
-        PayloadStoreConfig? payloadConfig = null) : base(host)
+        PayloadStoreConfig? payloadConfig = null,
+        SidecarRestarts? restarts = null) : base(host, restarts)
     {
         _payloadConfig = payloadConfig ?? new PayloadStoreConfig();
         _queueActorInvoker = queueActorInvoker ?? throw new ArgumentNullException(nameof(queueActorInvoker));
@@ -113,6 +114,8 @@ public class TopicActor : Actor, ITopicActor, IRemindable
         _catalogRegistrar = catalogRegistrar ?? throw new ArgumentNullException(nameof(catalogRegistrar));
         _time = time ?? throw new ArgumentNullException(nameof(time));
     }
+
+    protected override void ForgetMemory() => _relayDueAt = null;
 
     protected override async Task OnActivateAsync()
     {

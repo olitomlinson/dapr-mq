@@ -23,7 +23,7 @@ public record HttpSinkActorState
 /// <summary>
 /// HttpSinkActor - Delivers messages to external HTTP endpoints using pull-based polling.
 /// </summary>
-public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
+public class HttpSinkActor : DaprMQActor, IHttpSinkActor, IRemindable
 {
     private readonly IQueueActorInvoker _queueActorInvoker;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -34,7 +34,7 @@ public class HttpSinkActor : Actor, IHttpSinkActor, IRemindable
     private readonly IPayloadStore _payloads;
 
     public HttpSinkActor(ActorHost host, IQueueActorInvoker actorInvoker, IHttpClientFactory httpClientFactory, ICatalogRegistrar catalogRegistrar,
-        IPayloadStore? payloads = null) : base(host)
+        IPayloadStore? payloads = null, SidecarRestarts? restarts = null) : base(host, restarts)
     {
         _payloads = payloads ?? PassThroughPayloadStore.Instance;
         _queueActorInvoker = actorInvoker ?? throw new ArgumentNullException(nameof(actorInvoker));

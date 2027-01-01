@@ -712,6 +712,12 @@ When app instance fails:
 3. State is loaded from state store
 4. Operations continue with no data loss
 
+If only the instance's sidecar dies, its actors move the same way, but the app still holds them in memory with their
+cached state, and placement can move them back. A starting sidecar fetches `/dapr/config` before it sends any actor
+call, so the app counts those fetches, and an actor from before the latest one drops its memory and activates again
+before its next turn ([DaprMQActor.cs](../server/src/DaprMQ/DaprMQActor.cs)). Otherwise its stale cache would overwrite
+what the other instances saved.
+
 ### Exactly-Once Semantics
 
 Dapr actors provide **at-least-once** delivery:

@@ -35,6 +35,8 @@
 
 **Error handling:** Actor results carry `ErrorCode` as a string (null on success); check it first and map it to an HTTP status in the controller ([QueueController.cs](server/src/DaprMQ.ApiServer/Controllers/QueueController.cs)) and a gRPC status in [DaprMQGrpcService.cs](server/src/DaprMQ.ApiServer/Services/DaprMQGrpcService.cs). Transport failures of the actor call itself arrive as `ActorCallException` and map via [DeliveryFailures.cs](server/src/DaprMQ.ApiServer/Services/DeliveryFailures.cs).
 
+**In-memory state:** actors derive from [DaprMQActor](server/src/DaprMQ/DaprMQActor.cs), not `Actor`. A field that outlives a turn must be set in `OnActivateAsync` or reset in `ForgetMemory`: an actor can outlive its sidecar and come back to stale memory.
+
 **Actor invocation:** Use `ActorMethodNames` constants, never strings ([ActorMethodNames.cs](server/src/DaprMQ.ApiServer/Constants/ActorMethodNames.cs)).
 
 **Validation:** Controller validates format, Actor validates business logic.

@@ -26,7 +26,7 @@ public record ScheduleMetadata
 /// by hour, so delivery is a plain read from the head and nothing is ever sorted. One periodic reminder
 /// drives delivery. Every turn stages its changes and saves once.
 /// </summary>
-public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
+public partial class ScheduleActor : DaprMQActor, IScheduleActor, IRemindable
 {
     public const string ReminderName = "schedule-due";
     internal const string MetadataKey = "metadata";
@@ -55,7 +55,8 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
         IBlobReaperActorInvoker blobReaper,
         BlobReapConfig blobReapConfig,
         TimeProvider time,
-        PayloadStoreConfig? payloadConfig = null) : base(host)
+        PayloadStoreConfig? payloadConfig = null,
+        SidecarRestarts? restarts = null) : base(host, restarts)
     {
         _payloadConfig = payloadConfig ?? new PayloadStoreConfig();
         _blobReaper = blobReaper ?? throw new ArgumentNullException(nameof(blobReaper));
@@ -71,6 +72,8 @@ public partial class ScheduleActor : Actor, IScheduleActor, IRemindable
         _payloadConfig.SegmentMaxBytes, i => PayloadStoreConfig.InlineSize(i.Item?.Stored() ?? string.Empty, i.Item?.ApplicationProperties));
 
     private double Now => _time.GetUtcNow().ToUnixTimeMilliseconds() / 1000.0;
+
+    protected override void ForgetMemory() => BeginTurn();
 
     /// <summary>A restart or move to another worker re-registers the reminder for the oldest second.</summary>
     protected override async Task OnActivateAsync()

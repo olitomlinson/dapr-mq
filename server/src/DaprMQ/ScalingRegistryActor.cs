@@ -10,14 +10,14 @@ namespace DaprMQ;
 /// registrations key through the actor-state API (ScalingRegistryReadService), never activating it.
 /// A single key: there's one entry per KEDA trigger, so it stays small.
 /// </summary>
-public class ScalingRegistryActor : Actor, IScalingRegistryActor
+public class ScalingRegistryActor : DaprMQActor, IScalingRegistryActor
 {
     public const string RegistrationsKey = "registrations";
 
     private readonly TimeProvider _timeProvider;
     private Dictionary<string, ScaledObjectRegistration> _registrations = new();
 
-    public ScalingRegistryActor(ActorHost host, TimeProvider timeProvider) : base(host)
+    public ScalingRegistryActor(ActorHost host, TimeProvider timeProvider, SidecarRestarts? restarts = null) : base(host, restarts)
     {
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
