@@ -1,6 +1,8 @@
 # Surviving disconnects and rollouts
 
-**Status:** in progress (2026-12-30): phases 1 to 3 are built, and reclaiming is the only behaviour. Phase 4 (sessions) is built in the server and every SDK. Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
+**Status:** implemented (2027-01-01): phase 1 in #180 and #183, phase 2 in #184, phase 3 in #187, #189 and #190, and phase 4
+in #191 to #195. Still to measure: the ping settings under load, and many clients reconnecting at once (open questions
+2 and 3). Builds on [lock-lost-cancellation.md](lock-lost-cancellation.md).
 
 ## Context
 
@@ -240,9 +242,11 @@ DaprMQ the gateway does, for as long as it believes the stream is open.
      a silent one. A shorter wait would also cut the time a healthy consumer has to reconnect.
 2. **Are 10 seconds and 10 seconds the right ping settings?** Shorter ones notice a dead client sooner, but cost traffic on
    idle connections and can drop a client that is only slow.
-   - *Agreed (2026-12-30):* start there, make both configurable on the gateway, and check them under load.
+   - *Agreed (2026-12-30):* start there, make both configurable on the gateway, and check them under load. *Both are
+     configurable; they haven't been checked under load.*
 3. **How many clients reconnect at once?** A gateway that stops moves all its streams together.
-   - *Agreed (2026-12-30):* a short random delay before each reconnect, and measure it with the KEDA load test.
+   - *Agreed (2026-12-30):* a short random delay before each reconnect, and measure it with the KEDA load test. *The
+     delay is up to half a second in every SDK; it hasn't been measured.*
 4. **Does a new stream always reach another gateway?** An SDK that reuses its connection would come back to the gateway
    that is stopping. *They all do: the stopping gateway ends the HTTP/2 connection (QC-09).*
    - *Agreed (2026-12-30):* test it for each SDK before phase 2. One that does reuse its connection opens a new one for the
