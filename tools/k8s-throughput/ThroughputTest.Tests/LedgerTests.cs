@@ -200,6 +200,39 @@ public sealed class LedgerTests(LedgerDatabase database) : IClassFixture<LedgerD
     }
 
     [Fact]
+    public async Task AFaultsEffect_IsTheLongestStallBetweenItAndTheNextFault()
+    {
+        await PublishAsync("1");
+        await PublishAsync("2");
+        await PublishAsync("3");
+        await HandleAsync("1", 1, 2);
+        await HandleAsync("2", 11, 12); // 10s after the first fault
+        await HandleAsync("3", 14, 15);
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        foreach (var (name, second, ready) in new (string, double, double?)[] { ("worker-kill", 5, 8), ("gateway-kill", 13, null) })
+        {
+            await using var insert = new NpgsqlCommand("INSERT INTO faults (id, run_id, name, targets, at, recovered_at) VALUES ($1, $2, $3, 'p', $4, $5)", connection);
+            foreach (var value in new object[] { Guid.NewGuid(), _run, name, Start.AddSeconds(second), ready is { } r ? Start.AddSeconds(r) : DBNull.Value })
+            {
+                insert.Parameters.Add(new NpgsqlParameter { Value = value });
+            }
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await using var query = new NpgsqlCommand("SELECT name, ready_seconds, longest_stall_seconds FROM fault_effects WHERE run_id = $1 ORDER BY at", connection);
+        query.Parameters.Add(new NpgsqlParameter { Value = _run });
+        var effects = new List<(string, double?, double)>();
+        await using var reader = await query.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            effects.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetDouble(1), reader.GetDouble(2)));
+        }
+
+        Assert.Equal([("worker-kill", 3, 10), ("gateway-kill", null, 3)], effects);
+    }
+
+    [Fact]
     public async Task TheWriter_RecordsEveryEventOfManyCallers()
     {
         await using (var ledger = new Ledger(database.ConnectionString, _run, "a"))

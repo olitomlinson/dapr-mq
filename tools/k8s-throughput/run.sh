@@ -51,6 +51,7 @@
 #   --env-label NAME      the result's environment.label; runs are only compared within one (default: local)
 #   --out DIR             results root (default: <repo>/perf-results)
 #   --skip-build          use the daprmq-throughput-test:dev image already built
+#   --run-id ID           name the one run this makes (default: the time and a random suffix)
 #   --keep                leave the last run's release installed (to read consumer logs)
 #   -h, --help            show this help
 
@@ -60,6 +61,7 @@ CONTEXT=""; NS="daprmq-throughput"; DAPRMQ_NS="daprmq"; REPLICAS_LIST="2,5,10,20
 REPEATS=1; HANDLERS=10; WINDOW=40; DELAY_MS=200; LOCK_TTL=60; MESSAGES=100000; PUBLISHERS=10; TIMEOUT=1800
 SESSIONS=1000; CONCURRENT_SESSIONS=10; PREFETCH=1; LEASE=30; SESSION_IDLE_TIMEOUT=1; LENGTH_JITTER=0; PUBLISH_JITTER=0
 PUBLISH_SECONDS=0; LEDGER="false"; MAX_STALL=180; DROP_EVERY=0
+RUN_ID=""
 ENV_LABEL="local"; OUT=""; SKIP_BUILD="false"; KEEP="false"
 IMAGE="daprmq-throughput-test:dev"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -98,6 +100,7 @@ while [[ $# -gt 0 ]]; do
         --env-label) ENV_LABEL="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --skip-build) SKIP_BUILD="true"; shift ;;
+        --run-id) RUN_ID="$2"; shift 2 ;;
         --keep) KEEP="true"; shift ;;
         --repeats) REPEATS="$2"; shift 2 ;;
         -h|--help) show_help; exit 0 ;;
@@ -114,6 +117,9 @@ case "$WORKLOAD" in
     *) echo "--workload must be queue or sessions, got: $WORKLOAD" >&2; exit 1 ;;
 esac
 
+if [[ -n "$RUN_ID" && ( "$REPLICAS_LIST" == *,* || "$REPEATS" != 1 ) ]]; then
+    echo "--run-id names a single run: give it one --replicas and no --repeats" >&2; exit 1
+fi
 if [[ "$DROP_EVERY" != 0 && "$LEDGER" != "true" ]]; then
     echo "--ledger-drop-every needs --ledger" >&2; exit 1
 fi
@@ -159,7 +165,7 @@ trap '[[ "$KEEP" == "true" ]] || uninstall' EXIT
 # run_one <replicas>: installs one run, waits for its Job, saves its record. Prints the record's path.
 run_one() {
     local replicas="$1" run_id job peak=0 deadline ready succeeded failed record
-    run_id="$(date -u +%Y%m%d%H%M%S)"
+    run_id="${RUN_ID:-$(date -u +%Y%m%d%H%M%S)-$(printf '%04x' "$RANDOM")}"
     job="tp-$run_id"
     if [[ "$WORKLOAD" == "sessions" ]]; then
         echo "== run $run_id: $MESSAGES messages over $SESSIONS sessions, $MODE session consumers (up to $replicas) x $CONCURRENT_SESSIONS sessions, prefetch $PREFETCH, ${DELAY_MS}ms per message, lease ${LEASE}s, idle timeout ${SESSION_IDLE_TIMEOUT}s, length jitter ${LENGTH_JITTER}%, publish jitter ${PUBLISH_JITTER}s" >&2
