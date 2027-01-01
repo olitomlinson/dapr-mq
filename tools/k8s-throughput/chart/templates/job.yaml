@@ -23,12 +23,12 @@ spec:
         args: ["run"]
         env:
           {{- include "tp.env" . | nindent 10 }}
-          - name: MESSAGES
-            value: {{ .Values.run.messages | quote }}
           - name: PUBLISHERS
             value: {{ .Values.run.publishers | quote }}
           - name: PUBLISH_BATCH
             value: {{ .Values.run.publishBatch | quote }}
+          - name: PUBLISH_SECONDS
+            value: {{ .Values.run.publishSeconds | quote }}
           - name: TIMEOUT_SECONDS
             value: {{ .Values.run.timeoutSeconds | quote }}
           - name: ENV_LABEL

@@ -47,6 +47,40 @@ public static class Program
     /// <summary>How often each consumer sends its cumulative stats to the run's stats queue.</summary>
     private static readonly TimeSpan StatsInterval = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long the run keeps retrying a read DaprMQ or the ledger isn't answering, after the drain.</summary>
+    private static readonly TimeSpan ReadRetryTimeout = TimeSpan.FromMinutes(2);
+
+    private static string PodName() => Environment.GetEnvironmentVariable("HOSTNAME") ?? Guid.NewGuid().ToString("N");
+
+    private static Ledger? OpenLedger(Settings settings, string pod) =>
+        settings.Ledger ? new Ledger(settings.LedgerConnectionString, settings.QueueId, pod) : null;
+
+    /// <summary>
+    /// Does a message's work, recorded in the ledger before and after when there is one. It returns only once
+    /// the ledger has the result, so the ack that follows can't outrun it.
+    /// </summary>
+    private static async Task HandleAsync(Settings settings, Ledger? ledger, string messageId, string? session, long seq, CancellationToken ct)
+    {
+        if (settings.LedgerDropEvery > 0 && seq % settings.LedgerDropEvery == 0)
+        {
+            return;
+        }
+
+        var delivery = Guid.NewGuid();
+        if (ledger != null)
+        {
+            await ledger.RecordAsync([new(EventKinds.Started, messageId, session, seq, delivery)], ct);
+        }
+        if (settings.ItemDelayMs > 0)
+        {
+            await Task.Delay(settings.ItemDelayMs, ct);
+        }
+        if (ledger != null)
+        {
+            await ledger.RecordAsync([new(EventKinds.Completed, messageId, session, seq, delivery)], ct);
+        }
+    }
+
     public static string StatsQueue(Settings settings) => $"{settings.QueueId}-stats";
 
     private static async Task<int> ConsumeAsync(Settings settings, DaprMQClient client)
@@ -55,8 +89,9 @@ public static class Program
         int busy = 0;
         long firstHandledMs = 0;
         var latency = new LatencyHistogram();
-        var pod = Environment.GetEnvironmentVariable("HOSTNAME") ?? Guid.NewGuid().ToString("N");
-        long seq = 0;
+        var pod = PodName();
+        await using var ledger = OpenLedger(settings, pod);
+        long reportSeq = 0;
         var options = new QueueConsumerOptions
         {
             MaxConcurrentHandlers = settings.Handlers,
@@ -76,10 +111,8 @@ public static class Program
             Interlocked.Increment(ref busy);
             try
             {
-                if (settings.ItemDelayMs > 0)
-                {
-                    await Task.Delay(settings.ItemDelayMs, ct);
-                }
+                var n = item.GetProperty("n").GetInt64();
+                await HandleAsync(settings, ledger, $"{n}", null, n, ct);
                 Interlocked.Increment(ref processed);
             }
             finally
@@ -91,7 +124,7 @@ public static class Program
         async Task ReportAsync()
         {
             var first = Interlocked.Read(ref firstHandledMs);
-            var report = new ConsumerStatsReport(pod, ++seq, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            var report = new ConsumerStatsReport(pod, ++reportSeq, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 Interlocked.Read(ref processed), Volatile.Read(ref busy), first == 0 ? null : first, latency.Snapshot());
             try
             {
@@ -144,8 +177,9 @@ public static class Program
         long lastHandledMs = 0;
         var latency = new LatencyHistogram();
         var order = new SessionOrderTracker();
-        var pod = Environment.GetEnvironmentVariable("HOSTNAME") ?? Guid.NewGuid().ToString("N");
-        long seq = 0;
+        var pod = PodName();
+        await using var ledger = OpenLedger(settings, pod);
+        long reportSeq = 0;
         var options = new SessionQueueConsumerOptions
         {
             MaxConcurrentSessions = settings.ConcurrentSessions,
@@ -166,10 +200,8 @@ public static class Program
             Interlocked.Increment(ref busy);
             try
             {
-                if (settings.ItemDelayMs > 0)
-                {
-                    await Task.Delay(settings.ItemDelayMs, ct);
-                }
+                var seq = item.GetProperty("seq").GetInt64();
+                await HandleAsync(settings, ledger, SessionMessageId(ctx.SessionId, seq), ctx.SessionId, seq, ct);
                 Interlocked.Increment(ref processed);
                 Interlocked.Exchange(ref lastHandledMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             }
@@ -183,7 +215,7 @@ public static class Program
         {
             var first = Interlocked.Read(ref firstHandledMs);
             var last = Interlocked.Read(ref lastHandledMs);
-            var report = new ConsumerStatsReport(pod, ++seq, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            var report = new ConsumerStatsReport(pod, ++reportSeq, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 Interlocked.Read(ref processed), Volatile.Read(ref busy), first == 0 ? null : first, latency.Snapshot())
             {
                 LastHandledMs = last == 0 ? null : last,
@@ -236,6 +268,11 @@ public static class Program
     {
         using var ready = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         await client.WaitForReadyAsync(ct: ready.Token);
+        if (settings.Ledger)
+        {
+            await RetryAsync("ledger schema", () => Ledger.CreateSchemaAsync(settings.LedgerConnectionString));
+        }
+        await using var ledger = OpenLedger(settings, PodName());
 
         using var channel = GrpcChannel.ForAddress(settings.ScalerAddress);
         var scaler = new ExternalScaler.ExternalScalerClient(channel);
@@ -267,7 +304,10 @@ public static class Program
         var startedAt = DateTimeOffset.UtcNow;
         var startedAtMs = startedAt.ToUnixTimeMilliseconds();
         var clock = Stopwatch.StartNew();
-        var publishing = sessions ? PublishSessionsAsync(settings, client) : PublishAsync(settings, client);
+        using var publishTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(settings.TimeoutSeconds));
+        var publishing = sessions
+            ? PublishSessionsAsync(settings, client, ledger, publishTimeout.Token)
+            : PublishAsync(settings, client, ledger, publishTimeout.Token);
         var tracker = new DrainTracker();
         var timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
         TimeSpan? published = null;
@@ -276,6 +316,10 @@ public static class Program
         while (!tracker.Drained && clock.Elapsed < timeout)
         {
             await Task.Delay(settings.PollMs);
+            if (publishing.IsCanceled)
+            {
+                break; // out of time
+            }
             if (publishing.IsCompleted && published == null)
             {
                 await publishing; // surface a publish failure
@@ -304,11 +348,16 @@ public static class Program
         }
 
         // Sessions have a DLQ each, so they aren't read: the handler never fails, and any would be missing.
-        var deadLettered = sessions ? 0 : await DepthAsync(includeDeadLetter: true) - await DepthAsync(includeDeadLetter: false);
+        var deadLettered = sessions ? 0 : await RetryAsync("dead-letter depth",
+            async () => await DepthAsync(includeDeadLetter: true) - await DepthAsync(includeDeadLetter: false));
 
         // Every consumer reports every few seconds; wait for a round after the drain, then read them all.
         await Task.Delay(StatsInterval * 2 + TimeSpan.FromSeconds(2));
-        var reports = await ReadStatsAsync(settings, client);
+        var reports = new List<ConsumerStatsReport>();
+        await RetryAsync("stats", () => ReadStatsAsync(settings, client, reports));
+        var reconciled = settings.Ledger
+            ? await RetryAsync("ledger", () => Ledger.ReconcileAsync(settings.LedgerConnectionString, settings.QueueId))
+            : null;
         var latest = ConsumerStats.Latest(reports);
         var endMs = sessions && ConsumerStats.LastHandledMs(latest) is { } lastMs
             ? lastMs
@@ -333,61 +382,90 @@ public static class Program
             DeliveryLatencyMs: LatencyHistogram.Merge(latest.Select(r => r.Latency)).Summary(),
             Timeline: timeline)
         {
+            Ledger = reconciled,
             FifoViolations = latest.Sum(r => r.FifoViolations),
             ScalerDrainSeconds = sessions ? tracker.DrainedAt?.TotalSeconds : null
         };
         Log($"{latest.Count} consumer pods reported, {measurements.MessagesHandled} messages handled");
+        if (reconciled != null)
+        {
+            Log($"ledger: {reconciled.Accepted} accepted, {reconciled.Completions} completions, {reconciled.Missing} missing, {reconciled.Duplicates} duplicates, "
+                + $"{reconciled.OrderViolations} out of order, {reconciled.SessionOverlaps} session overlaps, longest stall {reconciled.LongestStallSeconds:0.0}s");
+            foreach (var example in reconciled.Examples)
+            {
+                Log($"  {example}");
+            }
+            if (reconciled.Examples.Count > 0)
+            {
+                Log($"  a message's history: SELECT at, kind, pod, delivery FROM events WHERE run_id = '{settings.QueueId}' AND message_id = '...' ORDER BY at");
+            }
+        }
         Console.WriteLine("RESULT " + RunRecord.Build(settings, measurements, startedAt).ToJsonString());
         return tracker.Drained ? 0 : 2;
     }
 
-    /// <summary>Takes every stats report off the run's stats queue.</summary>
-    private static async Task<List<ConsumerStatsReport>> ReadStatsAsync(Settings settings, DaprMQClient client)
+    /// <summary>Takes every stats report off the run's stats queue, adding them to <paramref name="reports"/> so a retry carries on.</summary>
+    private static async Task ReadStatsAsync(Settings settings, DaprMQClient client, List<ConsumerStatsReport> reports)
     {
-        var reports = new List<ConsumerStatsReport>();
         while (true)
         {
             var batch = await client.DequeueLockedAsync(StatsQueue(settings), count: 1000, allowCompetingConsumers: true);
             if (batch == null || batch.Items.Count == 0)
             {
-                return reports;
+                return;
             }
             reports.AddRange(batch.Items.Select(i => i.DecodeJson<ConsumerStatsReport>()!));
             await client.AcknowledgeBatchAsync(StatsQueue(settings), batch.Items.Select(i => i.LockId).ToList());
         }
     }
 
-    private static Task PublishAsync(Settings settings, DaprMQClient client) =>
-        Task.WhenAll(Enumerable.Range(0, settings.Publishers).Select(async publisher =>
+    /// <summary>Retries a read for up to <see cref="ReadRetryTimeout"/>, then lets its failure end the run without a result.</summary>
+    private static async Task<T> RetryAsync<T>(string what, Func<Task<T>> read)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                return await read();
+            }
+            catch (Exception ex) when (clock.Elapsed < ReadRetryTimeout)
+            {
+                Log($"{what}: {ex.Message}, retrying");
+                await Task.Delay(TimeSpan.FromSeconds(2));
+            }
+        }
+    }
+
+    private static Task RetryAsync(string what, Func<Task> action) =>
+        RetryAsync(what, async () => { await action(); return true; });
+
+    private static string SessionMessageId(string sessionId, long seq) => $"{sessionId}-{seq}";
+
+    private static Task PublishAsync(Settings settings, DaprMQClient client, Ledger? ledger, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        return Task.WhenAll(Enumerable.Range(0, settings.Publishers).Select(async publisher =>
         {
             // Publisher p takes messages p, p + publishers, ...: the backlog interleaves them.
-            var mine = Enumerable.Range(0, settings.Messages).Where(n => n % settings.Publishers == publisher);
-            foreach (var batch in mine.Chunk(settings.PublishBatch))
+            var mine = Enumerable.Range(0, settings.Messages).Where(n => n % settings.Publishers == publisher)
+                .Chunk(settings.PublishBatch).ToList();
+            for (var b = 0; b < mine.Count; b++)
             {
+                await WaitUntilAsync(clock, TimeSpan.FromSeconds(settings.PublishSeconds * (double)b / mine.Count), ct);
                 var publishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var items = batch.Select(n => EnqueueItemDto.Json(new { publisher, n, publishedAt })).ToList();
-                for (var attempt = 1; ; attempt++)
-                {
-                    try
-                    {
-                        await client.EnqueueAsync(settings.QueueId, items);
-                        break;
-                    }
-                    catch (Exception ex) when (attempt < 5)
-                    {
-                        Log($"publisher {publisher}: enqueue failed ({ex.Message}), retrying");
-                        await Task.Delay(TimeSpan.FromSeconds(attempt));
-                    }
-                }
+                var messages = mine[b].Select(n => new Outgoing($"{n}", null, n, new { publisher, n, publishedAt })).ToList();
+                await EnqueueAsync(settings, client, ledger, $"publisher {publisher}", messages, ct);
             }
         }));
+    }
 
     /// <summary>
     /// Publisher p takes sessions p, p + publishers, ... in the order the plan publishes them (SessionPlan),
     /// waiting for each one's publish time. A session's messages go in order, seq 0..n-1, in calls of
     /// PublishBatch to that one session, so every message's place in its session is known.
     /// </summary>
-    private static Task PublishSessionsAsync(Settings settings, DaprMQClient client)
+    private static Task PublishSessionsAsync(Settings settings, DaprMQClient client, Ledger? ledger, CancellationToken ct)
     {
         var plan = SessionPlan.Build(settings);
         var clock = Stopwatch.StartNew();
@@ -395,33 +473,61 @@ public static class Program
         {
             foreach (var planned in plan.Where(p => p.Index % settings.Publishers == publisher).OrderBy(p => p.PublishAtSeconds))
             {
-                var wait = TimeSpan.FromSeconds(planned.PublishAtSeconds) - clock.Elapsed;
-                if (wait > TimeSpan.Zero)
-                {
-                    await Task.Delay(wait);
-                }
+                await WaitUntilAsync(clock, TimeSpan.FromSeconds(planned.PublishAtSeconds), ct);
 
                 var session = planned.Index;
                 var sessionId = $"s{session}";
                 foreach (var batch in Enumerable.Range(0, planned.Messages).Chunk(settings.PublishBatch))
                 {
                     var publishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    var items = batch.Select(seq => EnqueueItemDto.Json(new { session, seq, publishedAt }, SessionId: sessionId)).ToList();
-                    for (var attempt = 1; ; attempt++)
-                    {
-                        try
-                        {
-                            await client.EnqueueAsync(settings.QueueId, items);
-                            break;
-                        }
-                        catch (Exception ex) when (attempt < 5)
-                        {
-                            Log($"publisher {publisher}: enqueue to {sessionId} failed ({ex.Message}), retrying");
-                            await Task.Delay(TimeSpan.FromSeconds(attempt));
-                        }
-                    }
+                    var messages = batch.Select(seq =>
+                        new Outgoing(SessionMessageId(sessionId, seq), sessionId, seq, new { session, seq, publishedAt })).ToList();
+                    await EnqueueAsync(settings, client, ledger, $"publisher {publisher} ({sessionId})", messages, ct);
                 }
             }
         }));
+    }
+
+    private sealed record Outgoing(string Id, string? Session, long Seq, object Payload);
+
+    private static async Task WaitUntilAsync(Stopwatch clock, TimeSpan due, CancellationToken ct)
+    {
+        if (due - clock.Elapsed is var wait && wait > TimeSpan.Zero)
+        {
+            await Task.Delay(wait, ct);
+        }
+    }
+
+    /// <summary>
+    /// One enqueue call, retried. With a ledger the run expects faults, so each message has an idempotency key
+    /// (a retry can't publish it twice) and retries last as long as the run does. Without one there are no keys,
+    /// which cost the server a write each, and it gives up after 5 attempts.
+    /// </summary>
+    private static async Task EnqueueAsync(Settings settings, DaprMQClient client, Ledger? ledger, string who, List<Outgoing> messages, CancellationToken ct)
+    {
+        var items = messages.Select(m => EnqueueItemDto.Json(m.Payload, SessionId: m.Session,
+            IdempotencyKey: ledger == null ? null : $"{settings.QueueId}-{m.Id}")).ToList();
+        Task RecordAsync(string kind) =>
+            ledger?.RecordAsync(messages.Select(m => new LedgerEvent(kind, m.Id, m.Session, m.Seq)).ToList(), ct) ?? Task.CompletedTask;
+
+        await RecordAsync(EventKinds.Publishing);
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                var result = await client.EnqueueAsync(settings.QueueId, items, ct);
+                if (!result.Success)
+                {
+                    throw new InvalidOperationException(result.Message);
+                }
+                break;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && (ledger != null || attempt < 5))
+            {
+                Log($"{who}: enqueue failed ({ex.Message}), retrying");
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(attempt, 5)), ct);
+            }
+        }
+        await RecordAsync(EventKinds.Accepted);
     }
 }

@@ -41,6 +41,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ .Values.consumer.itemDelayMs | quote }}
 - name: LOCK_TTL_SECONDS
   value: {{ .Values.consumer.lockTtlSeconds | quote }}
+{{- /* The consumers need it too: Settings checks that SESSIONS divides it. */}}
+- name: MESSAGES
+  value: {{ .Values.run.messages | quote }}
 - name: SESSIONS
   value: {{ .Values.sessions.count | quote }}
 - name: CONCURRENT_SESSIONS
@@ -55,6 +58,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ .Values.sessions.lengthJitterPercent | quote }}
 - name: PUBLISH_JITTER_SECONDS
   value: {{ .Values.sessions.publishJitterSeconds | quote }}
+- name: LEDGER_CONNECTION_STRING
+  value: {{ .Values.ledger.connectionString | quote }}
+- name: MAX_STALL_SECONDS
+  value: {{ .Values.ledger.maxStallSeconds | quote }}
+- name: LEDGER_DROP_EVERY
+  value: {{ .Values.ledger.dropEvery | quote }}
 - name: REPLICAS
   value: {{ ternary .Values.scaling.replicas .Values.scaling.maxReplicas (eq .Values.scaling.mode "fixed") | quote }}
 - name: SCALING_MODE

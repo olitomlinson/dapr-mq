@@ -108,6 +108,26 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Ledger_IsOffByDefault()
+    {
+        var settings = Parse(("QUEUE_ID", "tp-1"));
+
+        Assert.False(settings.Ledger);
+        Assert.Equal(0, settings.PublishSeconds);
+        Assert.Equal(0, settings.LedgerDropEvery);
+    }
+
+    [Fact]
+    public void Ledger_IsOn_WhenItHasAConnectionString()
+    {
+        var settings = Parse(("QUEUE_ID", "tp-1"), ("LEDGER_CONNECTION_STRING", "Host=ledger"), ("MAX_STALL_SECONDS", "90"));
+
+        Assert.True(settings.Ledger);
+        Assert.Equal("Host=ledger", settings.LedgerConnectionString);
+        Assert.Equal(90, settings.MaxStallSeconds);
+    }
+
+    [Fact]
     public void QueueId_IsRequired()
     {
         var error = Assert.Throws<ArgumentException>(() => Parse());

@@ -41,6 +41,11 @@
 #   --publish-jitter N    sessions workload: publish each session at a random time in the first N seconds (default: 0)
 #   --messages N          backlog size (default: 100000)
 #   --publishers N        concurrent publishers in the Job (default: 10)
+#   --publish-seconds N   queue workload: spread publishing evenly over N seconds (default: 0, as fast as it can)
+#   --ledger              record every message in a Postgres of its own and check the run from that: what was lost,
+#                         repeated or out of order, by message. Saved in <out>/chaos/ and kept out of the history
+#   --max-stall N         with --ledger: fail if no message completes for N seconds while some remain (default: 180)
+#   --ledger-drop-every N with --ledger: lose every Nth message on purpose, to prove the run then fails
 #   --timeout N           seconds to wait for each drain (default: 1800)
 #   --repeats N           run each replica count N times in a row, for a spread rather than one sample (default: 1)
 #   --env-label NAME      the result's environment.label; runs are only compared within one (default: local)
@@ -54,6 +59,7 @@ set -euo pipefail
 CONTEXT=""; NS="daprmq-throughput"; DAPRMQ_NS="daprmq"; REPLICAS_LIST="2,5,10,20"; MODE="keda"; FAST_SCALE_UP="false"; WORKLOAD="queue"
 REPEATS=1; HANDLERS=10; WINDOW=40; DELAY_MS=200; LOCK_TTL=60; MESSAGES=100000; PUBLISHERS=10; TIMEOUT=1800
 SESSIONS=1000; CONCURRENT_SESSIONS=10; PREFETCH=1; LEASE=30; SESSION_IDLE_TIMEOUT=1; LENGTH_JITTER=0; PUBLISH_JITTER=0
+PUBLISH_SECONDS=0; LEDGER="false"; MAX_STALL=180; DROP_EVERY=0
 ENV_LABEL="local"; OUT=""; SKIP_BUILD="false"; KEEP="false"
 IMAGE="daprmq-throughput-test:dev"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -84,6 +90,10 @@ while [[ $# -gt 0 ]]; do
         --lock-ttl) LOCK_TTL="$2"; shift 2 ;;
         --messages) MESSAGES="$2"; shift 2 ;;
         --publishers) PUBLISHERS="$2"; shift 2 ;;
+        --publish-seconds) PUBLISH_SECONDS="$2"; shift 2 ;;
+        --ledger) LEDGER="true"; shift ;;
+        --max-stall) MAX_STALL="$2"; shift 2 ;;
+        --ledger-drop-every) DROP_EVERY="$2"; shift 2 ;;
         --timeout) TIMEOUT="$2"; shift 2 ;;
         --env-label) ENV_LABEL="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
@@ -104,9 +114,19 @@ case "$WORKLOAD" in
     *) echo "--workload must be queue or sessions, got: $WORKLOAD" >&2; exit 1 ;;
 esac
 
+if [[ "$DROP_EVERY" != 0 && "$LEDGER" != "true" ]]; then
+    echo "--ledger-drop-every needs --ledger" >&2; exit 1
+fi
+
 CONTEXT="${CONTEXT:-$(kubectl config current-context)}"
 OUT="${OUT:-$REPO_ROOT/perf-results}"
 RESULTS_DIR="$OUT/sdk-dotnet-k8s"
+LEDGER_CONNECTION=""
+if [[ "$LEDGER" == "true" ]]; then
+    # Checks, not measurements: never next to the records the report and regression check read.
+    RESULTS_DIR="$OUT/chaos"
+    LEDGER_CONNECTION="Host=throughput-ledger;Username=postgres;Database=ledger;Maximum Pool Size=5;Timeout=10"
+fi
 k() { kubectl --context "$CONTEXT" -n "$NS" "$@"; }
 
 if [[ "$SKIP_BUILD" != "true" ]]; then
@@ -115,6 +135,14 @@ if [[ "$SKIP_BUILD" != "true" ]]; then
     if [[ "$CONTEXT" == kind-* ]]; then
         kind load docker-image --name "${CONTEXT#kind-}" "$IMAGE" >/dev/null
     fi
+fi
+
+if [[ "$LEDGER" == "true" ]]; then
+    # Outside the chart, which is reinstalled for every run: the ledger keeps them all.
+    echo "== ledger (Postgres) in $NS"
+    kubectl --context "$CONTEXT" create namespace "$NS" --dry-run=client -o yaml | kubectl --context "$CONTEXT" apply -f - >/dev/null
+    k apply -f "$TOOL_DIR/ledger.yaml" >/dev/null
+    k rollout status statefulset/throughput-ledger --timeout=180s >/dev/null
 fi
 
 # What the record needs to say about where it ran.
@@ -153,6 +181,8 @@ run_one() {
         --set sessions.leaseSeconds="$LEASE" --set sessions.idleTimeoutSeconds="$SESSION_IDLE_TIMEOUT" \
         --set sessions.lengthJitterPercent="$LENGTH_JITTER" --set sessions.publishJitterSeconds="$PUBLISH_JITTER" \
         --set run.messages="$MESSAGES" --set run.publishers="$PUBLISHERS" --set run.timeoutSeconds="$TIMEOUT" \
+        --set run.publishSeconds="$PUBLISH_SECONDS" --set-string ledger.connectionString="$LEDGER_CONNECTION" \
+        --set ledger.maxStallSeconds="$MAX_STALL" --set ledger.dropEvery="$DROP_EVERY" \
         --set-string run.envLabel="$ENV_LABEL" --set run.gatewayReplicas="$GATEWAY_REPLICAS" \
         --set-string run.serverLabel="kubernetes $CONTEXT" --set-string run.gitSha="$GIT_SHA" \
         --set-string run.gitBranch="$GIT_BRANCH" --set-string run.gitDirty="$GIT_DIRTY" >/dev/null
@@ -182,7 +212,7 @@ run_one() {
     fi
 
     # Saved exactly as the harnesses' PerfResults.Save does: the run in full, and a history line without its timeline.
-    python3 - "$record" "$RESULTS_DIR" "$peak" "$diagnostics" <<'PY'
+    python3 - "$record" "$RESULTS_DIR" "$peak" "$diagnostics" "$LEDGER" <<'PY'
 import json, os, sys
 run = json.loads(sys.argv[1]); out = sys.argv[2]
 run["metrics"]["peakReplicas"] = int(sys.argv[3])
@@ -191,9 +221,10 @@ os.makedirs(os.path.join(out, "runs"), exist_ok=True)
 path = os.path.join(out, "runs", run["runId"] + ".json")
 with open(path, "w") as f:
     json.dump(run, f, indent=2)
-summary = {k: v for k, v in run.items() if k != "timeline"}
-with open(os.path.join(out, "history.jsonl"), "a") as f:
-    f.write(json.dumps(summary, separators=(",", ":")) + "\n")
+if sys.argv[5] != "true":
+    summary = {k: v for k, v in run.items() if k != "timeline"}
+    with open(os.path.join(out, "history.jsonl"), "a") as f:
+        f.write(json.dumps(summary, separators=(",", ":")) + "\n")
 print(path)
 PY
 }

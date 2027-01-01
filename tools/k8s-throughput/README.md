@@ -124,6 +124,39 @@ than 100 messages get their own profile, `k8s-session-drain-<per session>per-r<r
   its own DLQ. The handler never fails, so a dead-lettered message shows as missing.
 - **Checks** fail if the sessions didn't drain, if messages are missing, or on any FIFO violation.
 
+## Ledger
+
+By default a run counts messages: published less handled. That is cheap, and right while nothing fails, but a
+duplicate can balance out a lost message, and a killed consumer takes its last counts with it. `--ledger` checks
+the run message by message instead:
+
+```bash
+tools/k8s-throughput/run.sh --context kind-daprmq-e2e --ledger --replicas 5 --messages 30000 --publish-seconds 60
+```
+
+Every message published and handled is recorded in a Postgres of its own ([ledger.yaml](ledger.yaml)), separate from
+DaprMQ's. A handler waits for its record to commit before it acks, so a message can be handled twice but never
+acked and missed. Publishing uses idempotency keys, and retries for as long as the run lasts.
+
+| Check | |
+|---|---|
+| Every message was accepted, and every accepted message was handled | fails the run |
+| In a session, every earlier message was completed before one first started, whichever pods they ran on | fails the run |
+| The longest wait for a message to complete while some remain is at most `--max-stall` | fails the run |
+| Messages handled again (`duplicates`), and two pods in one session at once (`sessionOverlaps`) | reported |
+
+Recording costs time, so these runs aren't comparable with the rest: their records go to `<out>/chaos/`, and never
+to the history. `--ledger-drop-every N` loses every Nth message on purpose, to see a run fail.
+
+The ledger outlives the runs, so any of them can be looked at afterwards. The views are in
+[ledger.sql](ThroughputTest/ledger.sql):
+
+```bash
+kubectl -n daprmq-throughput exec -it throughput-ledger-0 -- psql -U postgres ledger
+#   SELECT * FROM missing WHERE run_id = 'tp-...';      -- also duplicates, order_violations, session_overlaps, stalls
+#   SELECT at, kind, pod, delivery FROM events WHERE run_id = 'tp-...' AND message_id = '...' ORDER BY at;
+```
+
 ## Failover
 
 `failover.sh` runs a session drain and, once claims start flowing and `--kill-after` seconds after that (default 30), deletes the worker pod
