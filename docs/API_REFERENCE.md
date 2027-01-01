@@ -952,7 +952,7 @@ Either side can wind a stream down without losing work, as on a `Consume` stream
 - **The client is stopping.** It sends `Stopping { running_lock_ids }`. The server delivers nothing more, returns every other unsettled item at once without counting it as a delivery, and keeps the lease until the client closes the stream.
 - **The server is stopping.** The client gets a `Draining` frame and no more items. It closes the stream, which keeps the lease, and resumes the session on another gateway.
 
-The .NET and TypeScript `SessionQueueConsumer`s do all of this. The other SDKs don't resume sessions yet: after a broken stream, theirs waits for the lease to run out.
+The .NET, Go and TypeScript `SessionQueueConsumer`s do all of this. The other SDKs don't resume sessions yet: after a broken stream, theirs waits for the lease to run out.
 
 ---
 
