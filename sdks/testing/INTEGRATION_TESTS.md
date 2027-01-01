@@ -145,9 +145,9 @@ Legend: ✅ implemented and passing · ⬜ not yet · 🚫 permanently out of sc
 | K-09 | `Stop` drains in-flight handlers within `DrainTimeout` and releases sessions | ✅ | ✅ | ✅ | ✅ | ✅ |
 | K-10 | External cancellation token stops the consumer | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | K-11 | `SessionIdleTimeoutSeconds` lets the consumer move on to another session | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
-| K-12 | Connections broken mid-session: the consumer resumes the session, and every message is handled once, in order | ✅ | ⬜ | ⬜ | ⬜ | ✅ |
-| K-13 | A connection that breaks, or goes silent, under a running handler: the handler carries on, the session stays claimed, and its message is handled once and acked | ✅ | ⬜ | ⬜ | ⬜ | ✅ |
-| K-14 | A gateway rollout under a running handler: the session moves to the other gateway, in order and handled once, whether or not the consumer is also stopping | ✅ | ⬜ | ⬜ | ⬜ | ✅ |
+| K-12 | Connections broken mid-session: the consumer resumes the session, and every message is handled once, in order | ✅ | ⬜ | ⬜ | ✅ | ✅ |
+| K-13 | A connection that breaks, or goes silent, under a running handler: the handler carries on, the session stays claimed, and its message is handled once and acked | ✅ | ⬜ | ⬜ | ✅ | ✅ |
+| K-14 | A gateway rollout under a running handler: the session moves to the other gateway, in order and handled once, whether or not the consumer is also stopping | ✅ | ⬜ | ⬜ | ✅ | ✅ |
 | **Client lifecycle** | | | | | | |
 | X-01 | Construct from options (HTTP + gRPC addresses) and perform a round trip | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |
 | X-02 | Dispose/close is idempotent and cancels in-flight streams | ✅ | ⬜ | ⬜ | ⬜ | ⬜ |

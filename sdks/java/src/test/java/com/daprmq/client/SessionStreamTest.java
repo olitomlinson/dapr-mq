@@ -1,21 +1,27 @@
 package com.daprmq.client;
 
 import com.daprmq.client.types.MessageExpiry;
-import com.daprmq.client.errors.DaprMQException;
+import com.daprmq.client.errors.LockNotFoundException;
 import com.daprmq.client.errors.SessionLockedException;
 import com.daprmq.client.errors.SessionLostException;
+import com.daprmq.client.errors.StreamClosedException;
 import com.daprmq.client.types.SessionDelivery;
 import com.daprmq.grpc.ConsumeSessionRequest;
 import com.daprmq.grpc.ConsumeSessionResponse;
+import com.daprmq.grpc.ConsumeSessionDraining;
 import com.daprmq.grpc.SessionAssigned;
 import com.daprmq.grpc.SessionDelivered;
+import com.daprmq.grpc.SessionDrained;
 import com.daprmq.grpc.SessionError;
 import com.daprmq.grpc.SessionLost;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -85,7 +91,6 @@ class SessionStreamTest {
                         .setLockExpiresAt(123.0)
                         .build())
                 .build());
-        responseObserver.onCompleted();
 
         Iterator<SessionDelivery> it = stream.iterator();
         assertTrue(it.hasNext());
@@ -97,6 +102,7 @@ class SessionStreamTest {
         delivery.ack().run();
         assertEquals("L1", requestObserver.sent.get(1).getAck().getLockId());
 
+        responseObserver.onCompleted();
         assertFalse(it.hasNext());
     }
 
@@ -122,7 +128,6 @@ class SessionStreamTest {
         responseObserver.onNext(ConsumeSessionResponse.newBuilder()
                 .setDelivered(SessionDelivered.newBuilder().setLockId("L2").setPayload("{}").setPriority(1).setLockExpiresAt(1).build())
                 .build());
-        responseObserver.onCompleted();
 
         SessionDelivery delivery = stream.iterator().next();
         delivery.deadLetter().run();
@@ -136,7 +141,6 @@ class SessionStreamTest {
         responseObserver.onNext(ConsumeSessionResponse.newBuilder()
                 .setDelivered(SessionDelivered.newBuilder().setLockId("L3").setPayload("{}").setPriority(1).setLockExpiresAt(1).build())
                 .build());
-        responseObserver.onCompleted();
 
         SessionDelivery delivery = stream.iterator().next();
         delivery.nack().run();
@@ -239,7 +243,7 @@ class SessionStreamTest {
 
         stream.close();
 
-        assertThrows(DaprMQException.class, () -> delivery.ack().run());
+        assertThrows(StreamClosedException.class, () -> delivery.ack().run());
         assertEquals(1, requestObserver.sent.size()); // just the Start frame
     }
 
@@ -257,5 +261,97 @@ class SessionStreamTest {
 
         assertEquals(java.util.Map.of("tenant", "acme"), it.next().applicationProperties());
         assertEquals(java.util.Map.of(), it.next().applicationProperties());
+    }
+
+    private static ConsumeSessionResponse assigned() {
+        return ConsumeSessionResponse.newBuilder()
+                .setSessionAssigned(SessionAssigned.newBuilder().setSessionId("s1").setLeaseExpiresAt(1).setResumeToken("T")).build();
+    }
+
+    /** L1, delivered by a stream that has since gone. */
+    private SessionDelivery heldFromABrokenStream() {
+        SessionStream stream = newStream(ConsumeSessionOptions.defaults());
+        responseObserver.onNext(assigned());
+        responseObserver.onNext(delivered("L1"));
+        SessionDelivery held = stream.iterator().next();
+        responseObserver.onError(Status.UNAVAILABLE.asRuntimeException());
+        return held;
+    }
+
+    @Test
+    void resumingSendsTheTokenAndHeldLocks_AndHandsThoseOutAgainToSettleOnThisStream() {
+        SessionDelivery held = heldFromABrokenStream();
+        assertThrows(StreamClosedException.class, () -> held.ack().run()); // that stream has gone
+
+        List<String> claimed = new ArrayList<>();
+        SessionStream stream = newStream(new ConsumeSessionOptions("s1", 30, 1).withResume("T", List.of(held))
+                .withOnAssigned((sessionId, token) -> claimed.add(sessionId + " " + token)));
+        responseObserver.onNext(assigned());
+        responseObserver.onNext(delivered("L2"));
+
+        Iterator<SessionDelivery> it = stream.iterator();
+        for (String lockId : List.of("L1", "L2")) {
+            SessionDelivery delivery = it.next();
+            assertEquals(lockId, delivery.lockId());
+            assertEquals("{}", delivery.text());
+            delivery.ack().run();
+        }
+
+        assertEquals(List.of("s1 T"), claimed);
+        var start = requestObserver.sent.get(0).getStart();
+        assertEquals("s1", start.getSessionId());
+        assertEquals("T", start.getResumeToken());
+        assertEquals(List.of("L1"), List.copyOf(start.getHeldLockIdsList()));
+        assertEquals(List.of("L1", "L2"), requestObserver.sent.stream().skip(1).map(r -> r.getAck().getLockId()).toList());
+    }
+
+    @Test
+    void handsOutNothingHeldWhenTheSessionWasLost() {
+        SessionStream stream = newStream(new ConsumeSessionOptions("s1", 30, 1).withResume("T", List.of(heldFromABrokenStream())));
+        responseObserver.onNext(ConsumeSessionResponse.newBuilder().setSessionLost(SessionLost.newBuilder().setMessage("lease ran out")).build());
+
+        assertThrows(SessionLostException.class, stream.iterator()::hasNext);
+    }
+
+    @Test
+    void serverDrainingEndsTheStream_WithoutSayingTheSessionIsDrained() {
+        SessionStream stream = newStream(ConsumeSessionOptions.defaults());
+        responseObserver.onNext(assigned());
+        responseObserver.onNext(ConsumeSessionResponse.newBuilder().setDraining(ConsumeSessionDraining.getDefaultInstance()).build());
+        responseObserver.onNext(delivered("L1"));
+        responseObserver.onError(Status.UNAVAILABLE.asRuntimeException()); // the server has gone
+
+        assertFalse(stream.iterator().hasNext());
+        assertTrue(requestObserver.completed);
+        assertFalse(stream.drained());
+    }
+
+    @Test
+    void aRejectedSettlementIsReported_AndTheStreamCarriesOnUntilTheSessionDrains() {
+        List<String> rejected = new ArrayList<>();
+        SessionStream stream = newStream(ConsumeSessionOptions.defaults()
+                .withOnSettleFailed((lockId, error) -> rejected.add(lockId + " " + error.getClass().getSimpleName())));
+        responseObserver.onNext(assigned());
+        responseObserver.onNext(ConsumeSessionResponse.newBuilder()
+                .setError(SessionError.newBuilder().setErrorCode("LOCK_NOT_FOUND").setMessage("gone").setLockId("L0")).build());
+        responseObserver.onNext(delivered("L1"));
+        responseObserver.onNext(ConsumeSessionResponse.newBuilder().setSessionDrained(SessionDrained.newBuilder().setSessionId("s1")).build());
+        responseObserver.onCompleted();
+
+        Iterator<SessionDelivery> it = stream.iterator();
+        assertEquals("L1", it.next().lockId());
+        assertFalse(it.hasNext());
+
+        assertEquals(List.of("L0 " + LockNotFoundException.class.getSimpleName()), rejected);
+        assertTrue(stream.drained());
+    }
+
+    @Test
+    void stoppingTellsTheServerWhatIsStillToSettle() {
+        SessionStream stream = newStream(ConsumeSessionOptions.defaults());
+
+        stream.stopping(List.of("L1"));
+
+        assertEquals(List.of("L1"), List.copyOf(requestObserver.sent.get(1).getStopping().getRunningLockIdsList()));
     }
 }

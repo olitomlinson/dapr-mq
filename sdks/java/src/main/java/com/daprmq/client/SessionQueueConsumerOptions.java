@@ -22,6 +22,10 @@ public final class SessionQueueConsumerOptions {
         return this;
     }
 
+    /**
+     * At most 300. Also how long the consumer has to reconnect after a break before it loses the session, and how long
+     * a session waits for another consumer after a crash.
+     */
     public SessionQueueConsumerOptions leaseSeconds(int value) {
         this.leaseSeconds = value;
         return this;
@@ -56,7 +60,7 @@ public final class SessionQueueConsumerOptions {
         return this;
     }
 
-    /** How long stop() waits for in-flight handlers to finish before giving up on the drain. */
+    /** How long stop() waits for running handlers before it cancels and interrupts them. */
     public SessionQueueConsumerOptions drainTimeoutMillis(long value) {
         this.drainTimeoutMillis = value;
         return this;

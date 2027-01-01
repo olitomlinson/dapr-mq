@@ -1,42 +1,52 @@
 package com.daprmq.client;
 
 import com.daprmq.client.errors.DaprMQException;
-import com.daprmq.client.errors.NoSessionsAvailableException;
-import com.daprmq.client.errors.SessionActorUnavailableException;
-import com.daprmq.client.errors.SessionLockedException;
+import com.daprmq.client.errors.LockNotFoundException;
 import com.daprmq.client.errors.SessionLostException;
-import com.daprmq.client.errors.SessionNotFoundException;
 import com.daprmq.client.types.SessionDelivery;
-import io.grpc.Status;
-import io.grpc.StatusRuntimeException;
 
-import java.util.Iterator;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 /**
  * Manages a pool of {@code maxConcurrentSessions} independent slots, each looping over a
  * {@link DaprMQClient#consumeSession} stream: claim a session, hand each delivered item to the
  * caller's handler, ack/deadLetter it, and repeat until the session drains - then claim another.
  * Backoff on a failed claim doubles on a miss, resets on a successful claim, and is capped.
+ *
+ * <p>If a stream breaks, or its server shuts down, the handler carries on: the slot resumes the session on another
+ * stream, and settles the message there. A handler's {@link HandlerCancellation} is cancelled if the session is lost.
  */
 public final class SessionQueueConsumer implements AutoCloseable {
     private final SessionCapableClient client;
     private final String queueId;
     private final SessionQueueConsumerOptions options;
     private final SessionHandler handler;
-    private final AtomicBoolean stopping = new AtomicBoolean(false);
-    private final List<Slot> slots = new CopyOnWriteArrayList<>();
 
     /** Test seam - substituted by tests to assert on requested backoff durations without waiting real time. */
     volatile Delay delay = Thread::sleep;
 
-    private ExecutorService executor;
+    private ExecutorService slots;
+    private ExecutorService handlers;
+    private final Set<Pause> claimBackoffs = ConcurrentHashMap.newKeySet();
+    private final Set<ClaimedSession> sessions = ConcurrentHashMap.newKeySet();
+    private volatile boolean stopping; // no more sessions or messages are started
+    private volatile boolean drainExpired;
 
     public SessionQueueConsumer(SessionCapableClient client, String queueId, SessionQueueConsumerOptions options, SessionHandler handler) {
         if (options.getTargetSessionId() != null && options.getMaxConcurrentSessions() != 1) {
@@ -49,53 +59,63 @@ public final class SessionQueueConsumer implements AutoCloseable {
     }
 
     public synchronized void start() {
-        if (executor != null) {
+        if (slots != null) {
             throw new IllegalStateException("SessionQueueConsumer already started.");
         }
-        stopping.set(false);
-        AtomicInteger slotNumber = new AtomicInteger();
-        executor = Executors.newFixedThreadPool(options.getMaxConcurrentSessions(), runnable -> {
-            Thread t = new Thread(runnable, "daprmq-session-consumer-" + queueId + "-" + slotNumber.getAndIncrement());
+        stopping = false;
+        drainExpired = false;
+        handlers = Executors.newCachedThreadPool(daemonThreads("daprmq-session-handler-"));
+        slots = Executors.newFixedThreadPool(options.getMaxConcurrentSessions(), daemonThreads("daprmq-session-consumer-"));
+        for (int i = 0; i < options.getMaxConcurrentSessions(); i++) {
+            slots.execute(this::runSlot);
+        }
+        slots.shutdown(); // once the slots end
+    }
+
+    private ThreadFactory daemonThreads(String prefix) {
+        AtomicInteger number = new AtomicInteger();
+        return runnable -> {
+            Thread t = new Thread(runnable, prefix + queueId + "-" + number.getAndIncrement());
             t.setDaemon(true);
             return t;
-        });
-        slots.clear();
-        for (int i = 0; i < options.getMaxConcurrentSessions(); i++) {
-            Slot slot = new Slot();
-            slots.add(slot);
-            executor.submit(() -> runSlot(slot));
-        }
+        };
     }
 
     /**
-     * Stops claiming new sessions and closes idle streams at once. Lets in-flight handlers finish
-     * and settle for up to drainTimeoutMillis, then cancels and interrupts them, and cancels their streams.
-     * Returns once every stream has closed - closing the stream is itself what releases the
-     * session. Prefetched, unhandled messages return with their session.
+     * Stops claiming new sessions and closes idle streams at once. Lets running handlers finish and settle for up to
+     * drainTimeoutMillis (then cancels and interrupts them), reconnecting if it has to. Returns once every handler has
+     * finished and every stream has closed - closing the stream is itself what releases the session. Prefetched,
+     * unhandled messages return to the session at once, without counting as deliveries.
      */
     public synchronized void stop() {
-        stopping.set(true);
-        for (Slot slot : slots) {
-            slot.closeIfIdle();
+        if (slots == null) {
+            return;
         }
+        stopping = true;
+        claimBackoffs.forEach(Pause::end);
+        sessions.forEach(ClaimedSession::windDown);
 
-        if (executor != null) {
-            executor.shutdown();
+        boolean interrupted = false;
+        try {
+            slots.awaitTermination(options.getDrainTimeoutMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            interrupted = true; // don't wait for the handlers any longer
+        }
+        if (!slots.isTerminated()) {
+            drainExpired = true;
+            sessions.forEach(ClaimedSession::cancelHandler);
+            handlers.shutdownNow(); // interrupts them
+            sessions.forEach(ClaimedSession::closeIfDone);
             try {
-                if (!executor.awaitTermination(options.getDrainTimeoutMillis(), TimeUnit.MILLISECONDS)) {
-                    for (Slot slot : slots) {
-                        slot.cancelHandler();
-                    }
-                    executor.shutdownNow(); // interrupts running handlers
-                    for (Slot slot : slots) {
-                        slot.cancel();
-                    }
-                    executor.awaitTermination(Long.MAX_VALUE, TimeUnit.MILLISECONDS);
-                }
+                slots.awaitTermination(Long.MAX_VALUE, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                interrupted = true;
             }
-            executor = null;
+        }
+        handlers.shutdown();
+        slots = null;
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -104,183 +124,421 @@ public final class SessionQueueConsumer implements AutoCloseable {
         stop();
     }
 
-    private void runSlot(Slot slot) {
+    private void runSlot() {
+        Pause claimBackoff = new Pause();
+        claimBackoffs.add(claimBackoff);
         int backoffSeconds = options.getMinBackoffSeconds();
 
-        while (!stopping.get()) {
-            boolean sessionWasClaimed = false;
-            SessionStream stream = null;
-            Iterator<SessionDelivery> deliveries = null;
+        while (!stopping) {
+            ClaimedSession session = new ClaimedSession();
+            sessions.add(session);
+            boolean claimed;
             try {
-                stream = client.consumeSession(queueId, new ConsumeSessionOptions(options.getTargetSessionId(), options.getLeaseSeconds(), options.getPrefetchCount(),
-                        options.getSessionIdleTimeoutSeconds()));
-                slot.attach(stream);
-                deliveries = stream.iterator();
+                claimed = session.run();
+            } finally {
+                sessions.remove(session);
+            }
 
-                while (deliveries.hasNext()) {
-                    SessionDelivery delivery = deliveries.next();
-                    sessionWasClaimed = true;
-                    HandlerCancellation cancellation = slot.beginHandling();
-                    if (cancellation == null) {
-                        break; // stopping, or gone with the session: don't start another message, even a prefetched one
+            if (claimed) {
+                backoffSeconds = options.getMinBackoffSeconds();
+            } else if (!stopping) {
+                claimBackoff.sleep(backoffSeconds * 1000L);
+                backoffSeconds = Math.min(backoffSeconds * 2, options.getMaxBackoffSeconds());
+            }
+        }
+        claimBackoffs.remove(claimBackoff);
+    }
+
+    /** Where the thread that made it can sleep until another calls {@link #end}, which also ends any later sleep. */
+    private final class Pause {
+        private final Thread thread = Thread.currentThread();
+        private boolean sleeping;
+        private boolean ended;
+
+        void sleep(long millis) {
+            synchronized (this) {
+                if (ended) {
+                    return;
+                }
+                sleeping = true;
+            }
+            try {
+                delay.sleep(millis);
+            } catch (InterruptedException e) {
+                // ended
+            }
+            synchronized (this) {
+                sleeping = false;
+                Thread.interrupted();
+            }
+        }
+
+        synchronized void end() {
+            ended = true;
+            if (sleeping) {
+                thread.interrupt();
+            }
+        }
+    }
+
+    /** One message, from its delivery until it is settled. It outlives the stream that delivered it. */
+    private static final class Message {
+        final HandlerCancellation cancellation = new HandlerCancellation();
+        SessionDelivery delivery; // settles on the latest stream, which is open only while connected
+        boolean connected = true;
+        Function<SessionDelivery, Runnable> settlement; // how it was settled
+        boolean sent; // whether the settlement has been written to a stream
+        long settledAt;
+
+        Message(SessionDelivery delivery) {
+            this.delivery = delivery;
+        }
+    }
+
+    /**
+     * One session, from its claim until it is drained, lost or given up. It outlives its streams: if one breaks, or
+     * its server shuts down, a running handler carries on while another stream resumes the session. Its lock guards
+     * everything in it. Writing to a stream never blocks, so it is done holding that.
+     */
+    private final class ClaimedSession {
+        private final int window = Math.max(options.getPrefetchCount(), 1);
+        private final Pause reconnectBackoff = new Pause();
+        private String sessionId = options.getTargetSessionId();
+        private String resumeToken; // null until claimed
+        private boolean drained;
+        private boolean abandoned; // no more messages are started, and the session is let go
+        private boolean closed;
+        private String lostReason;
+
+        private final Deque<Message> waiting = new ArrayDeque<>(); // for the handler, in order
+        private Message running; // until its settlement is recorded
+        private final Deque<Message> settled = new ArrayDeque<>(); // oldest first, until the server must have received it
+        private SessionStream current;
+        private Object outage; // set while there's no stream
+
+        /** Returns once the session is over and its handler has finished: whether one was claimed at all. */
+        boolean run() {
+            boolean claimed = false;
+            long backoffMillis = 1_000;
+            while (true) {
+                long openedAt = System.nanoTime();
+                boolean worked = serveStream();
+                synchronized (this) {
+                    claimed |= worked || resumeToken != null;
+                    if (resumeToken == null || drained || lostReason != null || closed) {
+                        break;
                     }
-                    try {
-                        handleDelivery(delivery, cancellation);
-                    } finally {
-                        slot.endHandling();
-                    }
-                    if (stopping.get()) {
+                    streamEnded();
+                }
+
+                // A stream that worked is reopened at once, but for a short random delay, so that a gateway's
+                // consumers don't all reconnect together when it goes away.
+                long waitMillis = backoffMillis;
+                if (worked || System.nanoTime() - openedAt >= Reconnect.STREAM_WORKED_AFTER_NANOS) {
+                    waitMillis = ThreadLocalRandom.current().nextLong(Reconnect.MAX_JITTER_MILLIS);
+                    backoffMillis = 1_000;
+                } else {
+                    backoffMillis = Math.min(backoffMillis * 2, Reconnect.MAX_BACKOFF_HOLDING_LOCKS_MILLIS);
+                }
+                reconnectBackoff.sleep(waitMillis);
+                synchronized (this) {
+                    if (closed) {
                         break;
                     }
                 }
-                sessionWasClaimed = true; // stream ended cleanly after a successful claim (drained)
-            } catch (StatusRuntimeException e) {
-                if (e.getStatus().getCode() == Status.Code.CANCELLED && stopping.get()) {
-                    break;
-                }
-                // Any other transport failure - not specially handled, mirrors falling through to
-                // the generic "unexpected mid-stream failure" case below (sessionWasClaimed keeps
-                // whatever value it already had).
-            } catch (NoSessionsAvailableException | SessionNotFoundException | SessionLockedException | SessionActorUnavailableException e) {
-                // claim itself failed - fall through to backoff below
-            } catch (SessionLostException e) {
-                sessionWasClaimed = true; // claim succeeded; the lease was lost afterward
-            } catch (RuntimeException e) {
-                if (stopping.get()) {
-                    break;
-                }
-                // Any other exception surfacing mid-stream - including a handler exception
-                // re-thrown by handleDelivery under ABANDON_SESSION/BOTH - ends this slot's current
-                // stream early. sessionWasClaimed is already true by the time the loop body can
-                // throw, so the outer loop retries immediately rather than backing off as if the
-                // claim itself had failed.
-            } finally {
-                if (stream != null) {
-                    // Half-close, then wait for the server to apply what was sent and end the stream,
-                    // so the session is released by the time the slot moves on.
-                    stream.close();
-                    awaitEnd(deliveries);
-                    slot.attach(null);
+            }
+            awaitHandler();
+            return claimed;
+        }
+
+        private synchronized void awaitHandler() {
+            abandoned = true; // start nothing more
+            outage = null;
+            while (running != null) {
+                try {
+                    wait();
+                } catch (InterruptedException e) {
+                    // a slot's thread is interrupted only to end a pause
                 }
             }
+        }
 
-            if (stopping.get()) {
-                break;
-            }
-
-            if (sessionWasClaimed) {
-                backoffSeconds = options.getMinBackoffSeconds();
-                continue;
-            }
-
+        /**
+         * Runs one stream until it breaks, the server ends it, or the session is closed. Returns whether it worked: it
+         * delivered something, or the server ended it.
+         */
+        private boolean serveStream() {
+            Map<String, Message> reclaiming = new LinkedHashMap<>();
+            ConsumeSessionOptions streamOptions = streamOptions(reclaiming);
+            boolean worked = false;
+            SessionStream stream = null;
             try {
-                delay.sleep(backoffSeconds * 1000L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-
-            backoffSeconds = Math.min(backoffSeconds * 2, options.getMaxBackoffSeconds());
-        }
-    }
-
-    private void handleDelivery(SessionDelivery delivery, HandlerCancellation cancellation) {
-        SessionMessageContext context = new SessionMessageContext(queueId, delivery.sessionId(), delivery.lockId(), delivery.text(), delivery.bytes(), delivery.priority(), delivery.expiry(),
-                delivery.objectClaimToken(), delivery.payloadSize(), delivery.payloadIsText(), delivery.contentType(), delivery.openPayload(), delivery.applicationProperties(), cancellation);
-        try {
-            handler.handle(context);
-            if (cancellation.lockLostReason() == null) { // else no longer this consumer's to settle
-                delivery.ack().run();
-            }
-        } catch (Exception e) {
-            if (cancellation.lockLostReason() != null) {
-                return;
-            }
-            if (stopping.get()) {
-                throw asRuntimeException(e);
-            }
-            switch (options.getOnHandlerException()) {
-                case DEAD_LETTER_MESSAGE -> delivery.deadLetter().run();
-                case ABANDON_SESSION -> throw asRuntimeException(e); // unwinds the loop, ending this slot's stream early
-                case BOTH -> {
-                    delivery.deadLetter().run();
-                    throw asRuntimeException(e);
+                stream = client.consumeSession(queueId, streamOptions);
+                attach(stream);
+                // The stream is always read, even while a handler runs, so a lost session is seen at once.
+                for (SessionDelivery delivery : stream) {
+                    Message known = reclaiming.remove(delivery.lockId());
+                    worked |= known == null;
+                    received(known, delivery);
                 }
-                case NACK_MESSAGE -> delivery.nack().run();
-            }
-        }
-    }
-
-    private static void awaitEnd(Iterator<SessionDelivery> deliveries) {
-        if (deliveries == null) {
-            return;
-        }
-        try {
-            while (deliveries.hasNext()) {
-                deliveries.next(); // a closed stream hands out nothing; this returns once it ends
-            }
-        } catch (RuntimeException e) {
-            // the stream failed, or the slot was interrupted while stopping
-        }
-    }
-
-    private static RuntimeException asRuntimeException(Exception e) {
-        return e instanceof RuntimeException re ? re : new DaprMQException(e.getMessage());
-    }
-
-    /** One slot's current stream, and whether its handler is running (so stop() must not close it yet). */
-    private final class Slot {
-        private SessionStream stream;
-        private HandlerCancellation handling; // null while idle
-        private boolean lost;
-
-        synchronized void attach(SessionStream stream) {
-            this.stream = stream;
-            lost = false;
-            if (stream != null) {
-                stream.onSessionLost(() -> lose(stream));
-                if (stopping.get()) {
+                synchronized (this) {
+                    drained = stream.drained();
+                }
+                return true;
+            } catch (SessionLostException e) {
+                lose("SESSION_LOST");
+                return true;
+            } catch (RuntimeException e) {
+                return worked; // nothing to claim, or the stream broke
+            } finally {
+                synchronized (this) {
+                    current = null;
+                }
+                if (stream != null) {
                     stream.close();
                 }
             }
         }
 
-        /** The new handler's token; null if it mustn't start. */
-        synchronized HandlerCancellation beginHandling() {
-            handling = stopping.get() || lost ? null : new HandlerCancellation();
-            return handling;
+        private synchronized ConsumeSessionOptions streamOptions(Map<String, Message> reclaiming) {
+            ConsumeSessionOptions streamOptions = new ConsumeSessionOptions(sessionId, options.getLeaseSeconds(), options.getPrefetchCount(),
+                    options.getSessionIdleTimeoutSeconds()).withOnAssigned(this::assigned).withOnSettleFailed(this::settleFailed);
+            if (resumeToken == null) {
+                return streamOptions;
+            }
+            List<SessionDelivery> held = new ArrayList<>();
+            for (Message m : takeReclaimable()) {
+                reclaiming.put(m.delivery.lockId(), m);
+                held.add(m.delivery);
+            }
+            return streamOptions.withResume(resumeToken, held);
         }
 
-        private synchronized void lose(SessionStream from) {
-            if (from == stream) {
-                lost = true;
-                if (handling != null) {
-                    handling.cancel("SESSION_LOST");
+        private synchronized void attach(SessionStream stream) {
+            current = stream;
+            if (closed) {
+                stream.close();
+            } else if (stopping) {
+                windDown();
+            }
+        }
+
+        private synchronized void assigned(String sessionId, String resumeToken) {
+            this.sessionId = sessionId;
+            this.resumeToken = resumeToken;
+            outage = null;
+        }
+
+        /** A new message, or ({@code known}) one from an earlier stream, which carries on from wherever it had got to. */
+        private synchronized void received(Message known, SessionDelivery delivery) {
+            if (known == null) {
+                waiting.add(new Message(delivery)); // once stopping, it's never started: the server returns it
+            } else {
+                known.delivery = known.settlement == null ? delivery : withoutPayload(delivery);
+                known.connected = true;
+                known.sent = false;
+                if (known.settlement != null) {
+                    sendSettlement(known);
+                    closeIfDone();
+                }
+            }
+            startNext();
+        }
+
+        /** Leaves the session for the next stream to resume, and gives it up once its lease must have run out. */
+        private void streamEnded() {
+            long now = System.nanoTime();
+            settled.removeIf(m -> m.connected && m.sent && now - m.settledAt > Reconnect.BREAK_NOTICED_WITHIN_NANOS);
+            for (Collection<Message> messages : List.of(settled, held())) {
+                messages.forEach(m -> m.connected = false);
+            }
+            if (outage == null) {
+                Object started = new Object();
+                outage = started;
+                long leaseMillis = Math.min(Math.max(options.getLeaseSeconds(), 1) * 1000L, Reconnect.MAX_LOCK_TTL_MILLIS);
+                CompletableFuture.delayedExecutor(leaseMillis, TimeUnit.MILLISECONDS).execute(() -> giveUp(started));
+            }
+        }
+
+        private synchronized void giveUp(Object after) {
+            if (outage == after) { // else it has reconnected since
+                lose("STREAM_LOST");
+                close();
+            }
+        }
+
+        /** Messages not yet settled, in order. */
+        private List<Message> held() {
+            List<Message> held = new ArrayList<>(waiting);
+            if (running != null) {
+                held.add(0, running);
+            }
+            return held;
+        }
+
+        /**
+         * What the next stream reclaims: every message still held, every settlement not sent yet, and the last ones
+         * sent, which the server may not have received. It never delivers past the window, so each delivery shows that
+         * earlier settlements arrived: at most a window of messages is in doubt.
+         */
+        private List<Message> takeReclaimable() {
+            List<Message> held = held();
+            long sent = settled.stream().filter(m -> m.sent).count();
+            long inDoubt = Math.max(window - held.size() - (settled.size() - sent), 0);
+            long[] surplus = {sent - inDoubt};
+            settled.removeIf(m -> m.sent && surplus[0]-- > 0);
+
+            List<Message> reclaimable = new ArrayList<>(settled);
+            reclaimable.addAll(held);
+            return reclaimable;
+        }
+
+        private synchronized void settleFailed(String lockId, DaprMQException error) {
+            if (error instanceof LockNotFoundException) {
+                return; // settled already: a settlement is sent again when the first may not have arrived
+            }
+            // The item stays locked for as long as the session is held, so let the session go: it is then
+            // delivered again, in order.
+            abandoned = true;
+            closeIfDone();
+        }
+
+        /** Records why the session was lost, and cancels its handler. Only the first reason counts. */
+        private synchronized void lose(String reason) {
+            if (lostReason == null) {
+                lostReason = reason;
+                if (running != null) {
+                    running.cancellation.cancel(reason);
                 }
             }
         }
 
         synchronized void cancelHandler() {
-            if (handling != null) {
-                handling.cancel(null);
+            if (running != null) {
+                running.cancellation.cancel(null);
             }
         }
 
-        synchronized void endHandling() {
-            handling = null;
+        /**
+         * Starts the next message if no handler is running. One whose stream broke waits to be reclaimed first, as the
+         * session may be gone.
+         */
+        private void startNext() {
+            if (running != null || abandoned || stopping || lostReason != null || waiting.isEmpty() || !waiting.peek().connected) {
+                return;
+            }
+            Message message = waiting.remove();
+            SessionDelivery delivery = message.delivery;
+            running = message;
+            handlers.execute(() -> handle(message, delivery));
         }
 
-        synchronized void closeIfIdle() {
-            if (stream != null && handling == null) {
-                stream.close();
+        private void handle(Message message, SessionDelivery delivery) {
+            boolean failed = message.cancellation.isCancelled();
+            if (!failed) {
+                try {
+                    handler.handle(new SessionMessageContext(queueId, delivery.sessionId(), delivery.lockId(), delivery.text(), delivery.bytes(), delivery.priority(), delivery.expiry(),
+                            delivery.objectClaimToken(), delivery.payloadSize(), delivery.payloadIsText(), delivery.contentType(), delivery.openPayload(), delivery.applicationProperties(),
+                            message.cancellation));
+                } catch (Throwable e) { // an Error too: the session would stay claimed with nothing handling it
+                    failed = true;
+                }
+            }
+            synchronized (this) {
+                running = null;
+                settle(message, failed);
+                startNext();
+                closeIfDone();
+                notifyAll(); // awaitHandler
             }
         }
 
-        synchronized void cancel() {
-            if (stream != null) {
-                stream.cancel();
+        /** Settles a handled message, or leaves it to return with the session. */
+        private void settle(Message message, boolean failed) {
+            if (lostReason != null || failed && stopping) {
+                abandoned = true;
+            } else if (!failed) {
+                settle(message, SessionDelivery::ack);
+            } else {
+                switch (options.getOnHandlerException()) {
+                    case DEAD_LETTER_MESSAGE -> settle(message, SessionDelivery::deadLetter);
+                    case NACK_MESSAGE -> settle(message, SessionDelivery::nack);
+                    case ABANDON_SESSION -> abandoned = true;
+                    case BOTH -> {
+                        settle(message, SessionDelivery::deadLetter);
+                        abandoned = true;
+                    }
+                }
             }
         }
+
+        private void settle(Message message, Function<SessionDelivery, Runnable> settlement) {
+            message.delivery = withoutPayload(message.delivery);
+            message.settlement = settlement;
+            message.settledAt = System.nanoTime();
+            settled.add(message);
+            while (settled.size() > window && settled.peek().sent) {
+                settled.remove();
+            }
+            if (message.connected) {
+                sendSettlement(message); // else the next stream sends it
+            }
+        }
+
+        private void sendSettlement(Message message) {
+            try {
+                message.settlement.apply(message.delivery).run();
+                message.sent = true;
+            } catch (RuntimeException e) {
+                // the stream has closed: the next one sends it
+            }
+        }
+
+        /**
+         * Once stopping: closes the stream, or if there is still something to settle, has the server return everything
+         * else. The messages it mustn't return are the one with a running handler, and those whose settlement it may
+         * not have received.
+         */
+        synchronized void windDown() {
+            closeIfDone();
+            if (closed || current == null) {
+                return; // the next stream sends it
+            }
+            List<String> stillToSettle = new ArrayList<>();
+            settled.forEach(m -> stillToSettle.add(m.delivery.lockId()));
+            if (running != null) {
+                stillToSettle.add(running.delivery.lockId());
+            }
+            try {
+                current.stopping(stillToSettle);
+            } catch (RuntimeException e) {
+                // the stream has closed: the next one sends it
+            }
+        }
+
+        /**
+         * Once stopping, or giving the session up, closes the stream when no handler is running and every settlement
+         * has been sent. Past the drain timeout it no longer waits for a stream to send them on.
+         */
+        synchronized void closeIfDone() {
+            if ((abandoned || stopping) && running == null && (drainExpired || settled.stream().allMatch(m -> m.sent))) {
+                close();
+            }
+        }
+
+        private void close() {
+            closed = true;
+            if (current != null) {
+                current.close();
+            }
+            reconnectBackoff.end();
+        }
+    }
+
+    /** A settled message may be kept to settle again, which doesn't need the payload. */
+    private static SessionDelivery withoutPayload(SessionDelivery d) {
+        return new SessionDelivery(d.sessionId(), d.lockId(), null, null, d.priority(), d.lockExpiresAt(), d.ack(), d.deadLetter(), d.nack(),
+                d.expiry(), null, null, null, d.contentType(), null, null);
     }
 
     @FunctionalInterface
