@@ -232,6 +232,17 @@ class HeldLock:
 
 
 @dataclass(frozen=True)
+class SessionResume:
+    """A session to carry on with, claimed by a stream that broke or whose server shut down."""
+
+    token: str
+    """From that stream's ``on_assigned``. It stays the same however often the session is resumed."""
+    held: list[SessionDelivery]
+    """Deliveries still held, or settled without knowing that the settlement arrived (at most 1000). The server
+    returns the session's other items to their positions, without counting a delivery."""
+
+
+@dataclass(frozen=True)
 class ConsumeStop:
     """Winds a stream down before it is closed. When ``event`` is set, the server delivers nothing more,
     and at once returns every unsettled item except ``still_to_settle()`` (lock ids), without counting it

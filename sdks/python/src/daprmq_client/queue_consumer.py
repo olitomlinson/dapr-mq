@@ -12,6 +12,14 @@ from enum import Enum
 from typing import Any, Protocol
 
 from .payload import DeliveredPayload, OpenObject, PayloadStream
+from .reconnect import (
+    BREAK_NOTICED_WITHIN_SECONDS,
+    MAX_BACKOFF_HOLDING_LOCKS_SECONDS,
+    MAX_LOCK_TTL_SECONDS,
+    MAX_RECONNECT_JITTER_SECONDS,
+    STREAM_WORKED_AFTER_SECONDS,
+    sleep_unless,
+)
 from .types import ConsumeStop, HeldLock, QueueDelivery
 
 
@@ -108,16 +116,6 @@ class QueueCapableClient(Protocol):
         stopping: ConsumeStop | None = None,
         cancel: asyncio.Event | None = None,
     ) -> Any: ...
-
-
-# How long a dead connection can go unnoticed, with margin: two 10-second keepalive waits. Anything written
-# before that was received.
-_BREAK_NOTICED_WITHIN_SECONDS = 30.0
-_STREAM_WORKED_AFTER_SECONDS = 10.0
-_MAX_RECONNECT_JITTER_SECONDS = 0.5
-# Held locks are running out, with as little as 10 seconds left when the stream breaks.
-_MAX_BACKOFF_HOLDING_LOCKS_SECONDS = 5.0
-_MAX_LOCK_TTL_SECONDS = 300.0  # the server's limit
 
 
 @dataclass(eq=False)
@@ -227,14 +225,14 @@ class QueueConsumer:
             # A stream that worked is reopened at once, but for a short random delay, so that a gateway's
             # consumers don't all reconnect together when it goes away.
             wait_seconds = backoff_seconds
-            if worked or time.monotonic() - opened_at >= _STREAM_WORKED_AFTER_SECONDS:
-                wait_seconds = random.uniform(0, _MAX_RECONNECT_JITTER_SECONDS)
+            if worked or time.monotonic() - opened_at >= STREAM_WORKED_AFTER_SECONDS:
+                wait_seconds = random.uniform(0, MAX_RECONNECT_JITTER_SECONDS)
                 backoff_seconds = self.options.min_backoff_seconds
             else:
                 backoff_seconds = min(backoff_seconds * 2, self.options.max_backoff_seconds)
             if holding:
-                wait_seconds = min(wait_seconds, _MAX_BACKOFF_HOLDING_LOCKS_SECONDS)
-            await self._sleep_unless(self._done, wait_seconds)
+                wait_seconds = min(wait_seconds, MAX_BACKOFF_HOLDING_LOCKS_SECONDS)
+            await sleep_unless(self.delay, self._done, wait_seconds)
 
     async def _serve_stream(self) -> bool:
         """Runs one stream until it breaks, the server ends it, or the consumer is done. Returns whether it
@@ -314,7 +312,7 @@ class QueueConsumer:
         expired. Returns whether there is anything to reclaim."""
         now = time.monotonic()
         self._settled = [
-            m for m in self._settled if not (m.connected and m.sent and now - m.settled_at > _BREAK_NOTICED_WITHIN_SECONDS)
+            m for m in self._settled if not (m.connected and m.sent and now - m.settled_at > BREAK_NOTICED_WITHIN_SECONDS)
         ]
         for message in self._settled:
             message.connected = False
@@ -329,7 +327,7 @@ class QueueConsumer:
                     self._lose(delivery.lock_id, "STREAM_LOST")
 
         if disconnected:
-            asyncio.get_running_loop().call_later(min(self.options.lock_ttl_seconds, _MAX_LOCK_TTL_SECONDS), give_up)
+            asyncio.get_running_loop().call_later(min(self.options.lock_ttl_seconds, MAX_LOCK_TTL_SECONDS), give_up)
         return bool(self._held or self._settled)
 
     def _lose(self, lock_id: str, reason: str) -> None:
@@ -452,16 +450,7 @@ class QueueConsumer:
         now = time.monotonic()
         slot = max(self._next_nack, now)
         self._next_nack = slot + 1 / rate
-        return slot <= now or await self._sleep_unless(self._drain_expired, slot - now)
-
-    async def _sleep_unless(self, event: asyncio.Event, seconds: float) -> bool:
-        """Waits, but no longer than until ``event`` is set, and then returns False."""
-        sleeping = asyncio.ensure_future(self.delay(seconds))
-        interrupted = asyncio.ensure_future(event.wait())
-        await asyncio.wait({sleeping, interrupted}, return_when=asyncio.FIRST_COMPLETED)
-        sleeping.cancel()
-        interrupted.cancel()
-        return not event.is_set()
+        return slot <= now or await sleep_unless(self.delay, self._drain_expired, slot - now)
 
 
 def _without_payload(delivery: QueueDelivery) -> QueueDelivery:

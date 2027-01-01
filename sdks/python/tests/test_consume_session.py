@@ -5,7 +5,15 @@ import contextlib
 
 import pytest
 
-from daprmq_client import DaprMQClient, DaprMQError, NoSessionsAvailableError, SessionLostError
+from daprmq_client import (
+    ConsumeStop,
+    DaprMQClient,
+    LockNotFoundError,
+    NoSessionsAvailableError,
+    SessionLostError,
+    SessionResume,
+    StreamClosedError,
+)
 from daprmq_client import client as client_module
 from daprmq_client.grpc import daprmq_pb2
 
@@ -207,6 +215,113 @@ async def test_settling_after_the_half_close_raises_without_writing() -> None:
         cancel.set()
         await asyncio.sleep(0.01)  # let the half-close land
 
-    with pytest.raises(DaprMQError, match="closing"):
+    with pytest.raises(StreamClosedError):
         await kept[0].ack()
     assert len(call.written) == 1  # just the Start frame
+
+
+# --- Resuming a session on another stream ---
+
+
+def assigned() -> daprmq_pb2.ConsumeSessionResponse:
+    return daprmq_pb2.ConsumeSessionResponse(
+        session_assigned=daprmq_pb2.SessionAssigned(session_id="s1", lease_expires_at=1.0, resume_token="T")
+    )
+
+
+async def test_resuming_sends_the_token_and_held_locks_and_hands_those_out_again_to_settle_on_this_stream() -> None:
+    first = FakeStreamStreamCall()
+    first.emit(assigned())
+    first.emit(
+        daprmq_pb2.ConsumeSessionResponse(
+            delivered=daprmq_pb2.SessionDelivered(lock_id="L1", payload='{"n":1}', priority=0, lock_expires_at=1.0)
+        )
+    )
+    first.emit_end()
+    claimed: list[tuple[str, str]] = []
+    held = [d async for d in make_client(first).consume_session("q", on_assigned=lambda *args: claimed.append(args))]
+    assert claimed == [("s1", "T")]
+    with pytest.raises(StreamClosedError):  # that stream has gone
+        await held[0].ack()
+
+    second = FakeStreamStreamCall()
+    second.emit(assigned())
+    second.emit(delivered("L2"))
+    second.emit_end()
+    seen = []
+    async for delivery in make_client(second).consume_session("q", session_id="s1", resume=SessionResume("T", held)):
+        seen.append((delivery.lock_id, delivery.text))
+        await delivery.ack()
+
+    assert seen == [("L1", '{"n":1}'), ("L2", "{}")]
+    start = second.written[0].start
+    assert (start.session_id, start.resume_token, list(start.held_lock_ids)) == ("s1", "T", ["L1"])
+    assert [r.ack.lock_id for r in second.written[1:]] == ["L1", "L2"]
+
+
+async def test_hands_out_nothing_held_when_the_session_was_lost() -> None:
+    first = FakeStreamStreamCall()
+    first.emit(assigned())
+    first.emit(delivered("L1"))
+    first.emit_end()
+    held = [d async for d in make_client(first).consume_session("q")]
+    call = FakeStreamStreamCall(ends_after_half_close=0)
+    call.emit(daprmq_pb2.ConsumeSessionResponse(session_lost=daprmq_pb2.SessionLost(message="lease ran out")))
+
+    with pytest.raises(SessionLostError):
+        async for _ in make_client(call).consume_session("q", session_id="s1", resume=SessionResume("T", held)):
+            pytest.fail("nothing was resumed")
+
+
+async def test_server_draining_ends_the_stream_without_saying_the_session_is_drained() -> None:
+    call = FakeStreamStreamCall(ends_after_half_close=0)
+    call.emit(assigned())
+    call.emit(daprmq_pb2.ConsumeSessionResponse(draining=daprmq_pb2.ConsumeSessionDraining()))
+    call.emit(delivered("L1"))
+    drained: list[bool] = []
+
+    async for _ in make_client(call).consume_session("q", on_drained=lambda: drained.append(True)):
+        pytest.fail("nothing is handed out after draining")
+
+    assert drained == []
+    assert call.half_closed
+
+
+async def test_a_rejected_settlement_is_reported_and_the_stream_carries_on() -> None:
+    call = FakeStreamStreamCall()
+    call.emit(assigned())
+    call.emit(
+        daprmq_pb2.ConsumeSessionResponse(error=daprmq_pb2.SessionError(error_code="LOCK_NOT_FOUND", message="gone", lock_id="L0"))
+    )
+    call.emit(delivered("L1"))
+    call.emit(daprmq_pb2.ConsumeSessionResponse(session_drained=daprmq_pb2.SessionDrained(session_id="s1")))
+    call.emit_end()
+    rejected: list[tuple[str, type]] = []
+    drained: list[bool] = []
+
+    seen = [
+        d.lock_id
+        async for d in make_client(call).consume_session(
+            "q",
+            on_settle_failed=lambda lock_id, error: rejected.append((lock_id, type(error))),
+            on_drained=lambda: drained.append(True),
+        )
+    ]
+
+    assert rejected == [("L0", LockNotFoundError)]
+    assert seen == ["L1"]
+    assert drained == [True]
+
+
+async def test_stopping_tells_the_server_what_is_still_running() -> None:
+    call = FakeStreamStreamCall()
+    call.emit(assigned())
+    call.emit(delivered("L1"))
+    stop = asyncio.Event()
+
+    async for _ in make_client(call).consume_session("q", stopping=ConsumeStop(stop, lambda: ["L1"])):
+        stop.set()
+        await asyncio.sleep(0.01)
+        call.emit_end()
+
+    assert list(call.written[1].stopping.running_lock_ids) == ["L1"]

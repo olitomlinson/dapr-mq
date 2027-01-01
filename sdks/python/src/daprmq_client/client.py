@@ -44,7 +44,7 @@ from .errors import (
 )
 from .grpc import daprmq_pb2, daprmq_pb2_grpc
 from .payload import DequeueStreamResult, PayloadStream, StreamedItem
-from .types import AcknowledgeBatchResult, ConsumeStop, DequeueLockedItem, LockAcknowledgeResult, DequeueLockedResult, EnqueueItem, EnqueueResult, HeldLock, NackResult, QueueDelivery, RetryOptions, SessionDelivery, SessionLease
+from .types import AcknowledgeBatchResult, ConsumeStop, DequeueLockedItem, LockAcknowledgeResult, DequeueLockedResult, EnqueueItem, EnqueueResult, HeldLock, NackResult, QueueDelivery, RetryOptions, SessionDelivery, SessionLease, SessionResume
 
 #: How long a stopping :meth:`DaprMQClient.consume_session` stream waits, after half-closing, for the server
 #: to apply what it was sent and end the stream, before it cancels the call.
@@ -583,6 +583,11 @@ class DaprMQClient:
         lease_seconds: int = 30,
         prefetch_count: int = 1,
         session_idle_timeout_seconds: int = 0,
+        resume: SessionResume | None = None,
+        on_assigned: Callable[[str, str], None] | None = None,
+        on_drained: Callable[[], None] | None = None,
+        on_settle_failed: Callable[[str, DaprMQError], None] | None = None,
+        stopping: ConsumeStop | None = None,
         cancel: asyncio.Event | None = None,
     ) -> AsyncIterator[SessionDelivery]:
         """Managed consume loop for exactly one session: claims a session (any-available or
@@ -599,6 +604,23 @@ class DaprMQClient:
 
         ``session_idle_timeout_seconds`` ends the stream (and releases the session) once no message
         has arrived for that long; 0 = the server default (the lease).
+
+        If the connection breaks, or the server shuts down, the lease is left to run, for another stream to
+        resume the session (:class:`SessionQueueConsumer` does that for you). ``on_assigned(session_id, token)``
+        is called when the session is claimed or resumed: pass the two back in ``session_id`` and ``resume``,
+        with the deliveries still held. The loop hands those out again first, to settle on this stream. If the
+        lease has run out it raises :class:`SessionLostError`, and if the session can't be reached a gRPC
+        ``UNAVAILABLE`` error: try again.
+
+        ``on_drained()`` is called when the session has run out of messages and been released, just before the
+        loop ends. If the loop ends without it, and you didn't stop it, the server is shutting down: resume.
+
+        ``on_settle_failed(lock_id, error)`` is called when the server rejects an ack, nack or dead-letter; the
+        stream carries on. :class:`LockNotFoundError` after resuming means it was already settled.
+
+        ``stopping`` winds the stream down before ``cancel`` closes it.
+
+        Don't cancel a task while it is settling an item: that cancels the whole stream.
         """
         call = self._grpc_stub.ConsumeSession()
         loop = asyncio.get_running_loop()
@@ -607,6 +629,7 @@ class DaprMQClient:
         drain_expired = False
         drain_timer: asyncio.TimerHandle | None = None
         ended = False
+        server_draining = False
 
         def expire_drain() -> None:
             nonlocal drain_expired
@@ -615,8 +638,8 @@ class DaprMQClient:
 
         async def write(request: daprmq_pb2.ConsumeSessionRequest) -> None:
             async with write_lock:
-                if half_closed:
-                    raise DaprMQError("The session stream is closing; this message can no longer be settled on it.")
+                if half_closed or ended:
+                    raise StreamClosedError("The session stream is closed; this message can no longer be settled on it.")
                 await call.write(request)
 
         async def half_close() -> None:
@@ -631,14 +654,32 @@ class DaprMQClient:
                 except Exception:
                     pass  # best-effort - the stream may already be broken
 
-        watcher: asyncio.Task[None] | None = None
+        def actions(lock_id: str) -> dict[str, Callable[[], Awaitable[None]]]:
+            return {
+                "ack": lambda: write(daprmq_pb2.ConsumeSessionRequest(ack=daprmq_pb2.ConsumeSessionAck(lock_id=lock_id))),
+                "dead_letter": lambda: write(
+                    daprmq_pb2.ConsumeSessionRequest(dead_letter=daprmq_pb2.ConsumeSessionDeadLetter(lock_id=lock_id))
+                ),
+                "nack": lambda: write(daprmq_pb2.ConsumeSessionRequest(nack=daprmq_pb2.ConsumeSessionNack(lock_id=lock_id))),
+            }
+
+        watchers: list[asyncio.Task[None]] = []
+        if stopping is not None:
+
+            async def _wind_down() -> None:
+                await stopping.event.wait()
+                frame = daprmq_pb2.ConsumeSessionStopping(running_lock_ids=stopping.still_to_settle())
+                with contextlib.suppress(Exception):  # closed or broken: nothing to wind down
+                    await write(daprmq_pb2.ConsumeSessionRequest(stopping=frame))
+
+            watchers.append(asyncio.ensure_future(_wind_down()))
         if cancel is not None:
 
             async def _watch() -> None:
                 await cancel.wait()
                 await half_close()
 
-            watcher = asyncio.ensure_future(_watch())
+            watchers.append(asyncio.ensure_future(_watch()))
 
         try:
             start = daprmq_pb2.ConsumeSessionStart(
@@ -649,6 +690,9 @@ class DaprMQClient:
             )
             if session_id is not None:
                 start.session_id = session_id
+            if resume is not None:
+                start.resume_token = resume.token
+                start.held_lock_ids.extend(held.lock_id for held in resume.held)
             await write(daprmq_pb2.ConsumeSessionRequest(start=start))
 
             assigned_session_id = session_id or ""
@@ -661,33 +705,40 @@ class DaprMQClient:
 
                 if payload == "session_assigned":
                     assigned_session_id = response.session_assigned.session_id
+                    if on_assigned is not None:
+                        on_assigned(assigned_session_id, response.session_assigned.resume_token)
+                    for held in resume.held if resume is not None else ():
+                        if half_closed:
+                            break
+                        yield dataclasses.replace(held, **actions(held.lock_id))
 
                 elif payload == "delivered":
                     delivered = response.delivered
-                    lock_id = delivered.lock_id
-
-                    async def ack(lock_id: str = lock_id) -> None:
-                        await write(daprmq_pb2.ConsumeSessionRequest(ack=daprmq_pb2.ConsumeSessionAck(lock_id=lock_id)))
-
-                    async def dead_letter(lock_id: str = lock_id) -> None:
-                        await write(daprmq_pb2.ConsumeSessionRequest(dead_letter=daprmq_pb2.ConsumeSessionDeadLetter(lock_id=lock_id)))
-
-                    async def nack(lock_id: str = lock_id) -> None:
-                        await write(daprmq_pb2.ConsumeSessionRequest(nack=daprmq_pb2.ConsumeSessionNack(lock_id=lock_id)))
-
                     yield SessionDelivery(
                         session_id=assigned_session_id,
-                        lock_id=lock_id,
+                        lock_id=delivered.lock_id,
                         priority=delivered.priority,
                         lock_expires_at=delivered.lock_expires_at,
-                        ack=ack,
-                        dead_letter=dead_letter,
-                        nack=nack,
+                        **actions(delivered.lock_id),
                         **_expiry(delivered),
                         **_grpc_payload(delivered),
                         application_properties=dict(delivered.application_properties),
                         _open_object=self.open_object,
                     )
+
+                elif payload == "draining":
+                    # The server applies the settlements already sent, then ends the stream.
+                    server_draining = True
+                    await half_close()
+
+                elif payload == "session_drained":
+                    if on_drained is not None:
+                        on_drained()
+
+                elif payload == "error" and response.error.lock_id:
+                    if on_settle_failed is not None:
+                        error = response.error
+                        on_settle_failed(error.lock_id, self._map_lock_error(error.error_code, error.message))
 
                 elif payload == "error":
                     raise self._map_session_error(response.error.error_code, response.error.message)
@@ -695,12 +746,16 @@ class DaprMQClient:
                 elif payload == "session_lost":
                     raise SessionLostError(response.session_lost.message)
             ended = True
-        except (asyncio.CancelledError, grpc.aio.AioRpcError):
+        except asyncio.CancelledError:
             ended = True
             if not drain_expired:
                 raise  # cancelling the call ends its read this way; anything else is real
+        except grpc.aio.AioRpcError:
+            ended = True
+            if not drain_expired and not server_draining:
+                raise
         finally:
-            if watcher is not None:
+            for watcher in watchers:
                 watcher.cancel()
             try:
                 if not ended:
@@ -716,8 +771,12 @@ class DaprMQClient:
                     except Exception:
                         pass  # the stream had already failed
             finally:
+                ended = True
                 if drain_timer is not None:
                     drain_timer.cancel()
+                # Deliveries still held refer to the call, which would keep its connection open, and a server
+                # that is shutting down waits for that to close.
+                call = None
 
     async def consume(
         self,

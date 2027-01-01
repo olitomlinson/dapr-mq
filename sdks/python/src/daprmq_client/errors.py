@@ -72,8 +72,9 @@ class SessionLostError(DaprMQError):
 
 
 class StreamClosedError(DaprMQError):
-    """A :class:`QueueDelivery` was settled after its ``consume`` stream closed. The server has
-    already returned the item to the queue (or will once its lock lapses), so it will be redelivered."""
+    """A :class:`QueueDelivery` or :class:`SessionDelivery` was settled after its stream closed or broke.
+    Unless another stream reclaims it, the server has returned the item (or will once its lock, or the
+    session's lease, lapses), so it will be redelivered."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message, "STREAM_CLOSED")

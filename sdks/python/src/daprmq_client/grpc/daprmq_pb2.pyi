@@ -408,30 +408,36 @@ class ReleaseSessionResponse(_message.Message):
     def __init__(self, success: _Optional[bool] = ...) -> None: ...
 
 class ConsumeSessionRequest(_message.Message):
-    __slots__ = ("start", "ack", "dead_letter", "nack")
+    __slots__ = ("start", "ack", "dead_letter", "nack", "stopping")
     START_FIELD_NUMBER: _ClassVar[int]
     ACK_FIELD_NUMBER: _ClassVar[int]
     DEAD_LETTER_FIELD_NUMBER: _ClassVar[int]
     NACK_FIELD_NUMBER: _ClassVar[int]
+    STOPPING_FIELD_NUMBER: _ClassVar[int]
     start: ConsumeSessionStart
     ack: ConsumeSessionAck
     dead_letter: ConsumeSessionDeadLetter
     nack: ConsumeSessionNack
-    def __init__(self, start: _Optional[_Union[ConsumeSessionStart, _Mapping]] = ..., ack: _Optional[_Union[ConsumeSessionAck, _Mapping]] = ..., dead_letter: _Optional[_Union[ConsumeSessionDeadLetter, _Mapping]] = ..., nack: _Optional[_Union[ConsumeSessionNack, _Mapping]] = ...) -> None: ...
+    stopping: ConsumeSessionStopping
+    def __init__(self, start: _Optional[_Union[ConsumeSessionStart, _Mapping]] = ..., ack: _Optional[_Union[ConsumeSessionAck, _Mapping]] = ..., dead_letter: _Optional[_Union[ConsumeSessionDeadLetter, _Mapping]] = ..., nack: _Optional[_Union[ConsumeSessionNack, _Mapping]] = ..., stopping: _Optional[_Union[ConsumeSessionStopping, _Mapping]] = ...) -> None: ...
 
 class ConsumeSessionStart(_message.Message):
-    __slots__ = ("queue_id", "session_id", "lease_seconds", "prefetch_count", "session_idle_timeout_seconds")
+    __slots__ = ("queue_id", "session_id", "lease_seconds", "prefetch_count", "session_idle_timeout_seconds", "resume_token", "held_lock_ids")
     QUEUE_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     LEASE_SECONDS_FIELD_NUMBER: _ClassVar[int]
     PREFETCH_COUNT_FIELD_NUMBER: _ClassVar[int]
     SESSION_IDLE_TIMEOUT_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    RESUME_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    HELD_LOCK_IDS_FIELD_NUMBER: _ClassVar[int]
     queue_id: str
     session_id: str
     lease_seconds: int
     prefetch_count: int
     session_idle_timeout_seconds: int
-    def __init__(self, queue_id: _Optional[str] = ..., session_id: _Optional[str] = ..., lease_seconds: _Optional[int] = ..., prefetch_count: _Optional[int] = ..., session_idle_timeout_seconds: _Optional[int] = ...) -> None: ...
+    resume_token: str
+    held_lock_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, queue_id: _Optional[str] = ..., session_id: _Optional[str] = ..., lease_seconds: _Optional[int] = ..., prefetch_count: _Optional[int] = ..., session_idle_timeout_seconds: _Optional[int] = ..., resume_token: _Optional[str] = ..., held_lock_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ConsumeSessionAck(_message.Message):
     __slots__ = ("lock_id",)
@@ -451,27 +457,41 @@ class ConsumeSessionNack(_message.Message):
     lock_id: str
     def __init__(self, lock_id: _Optional[str] = ...) -> None: ...
 
+class ConsumeSessionStopping(_message.Message):
+    __slots__ = ("running_lock_ids",)
+    RUNNING_LOCK_IDS_FIELD_NUMBER: _ClassVar[int]
+    running_lock_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, running_lock_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
 class ConsumeSessionResponse(_message.Message):
-    __slots__ = ("session_assigned", "delivered", "error", "session_lost", "session_drained")
+    __slots__ = ("session_assigned", "delivered", "error", "session_lost", "session_drained", "draining")
     SESSION_ASSIGNED_FIELD_NUMBER: _ClassVar[int]
     DELIVERED_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     SESSION_LOST_FIELD_NUMBER: _ClassVar[int]
     SESSION_DRAINED_FIELD_NUMBER: _ClassVar[int]
+    DRAINING_FIELD_NUMBER: _ClassVar[int]
     session_assigned: SessionAssigned
     delivered: SessionDelivered
     error: SessionError
     session_lost: SessionLost
     session_drained: SessionDrained
-    def __init__(self, session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., delivered: _Optional[_Union[SessionDelivered, _Mapping]] = ..., error: _Optional[_Union[SessionError, _Mapping]] = ..., session_lost: _Optional[_Union[SessionLost, _Mapping]] = ..., session_drained: _Optional[_Union[SessionDrained, _Mapping]] = ...) -> None: ...
+    draining: ConsumeSessionDraining
+    def __init__(self, session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., delivered: _Optional[_Union[SessionDelivered, _Mapping]] = ..., error: _Optional[_Union[SessionError, _Mapping]] = ..., session_lost: _Optional[_Union[SessionLost, _Mapping]] = ..., session_drained: _Optional[_Union[SessionDrained, _Mapping]] = ..., draining: _Optional[_Union[ConsumeSessionDraining, _Mapping]] = ...) -> None: ...
+
+class ConsumeSessionDraining(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class SessionAssigned(_message.Message):
-    __slots__ = ("session_id", "lease_expires_at")
+    __slots__ = ("session_id", "lease_expires_at", "resume_token")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     LEASE_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    RESUME_TOKEN_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     lease_expires_at: float
-    def __init__(self, session_id: _Optional[str] = ..., lease_expires_at: _Optional[float] = ...) -> None: ...
+    resume_token: str
+    def __init__(self, session_id: _Optional[str] = ..., lease_expires_at: _Optional[float] = ..., resume_token: _Optional[str] = ...) -> None: ...
 
 class SessionDelivered(_message.Message):
     __slots__ = ("lock_id", "payload", "payload_raw", "priority", "lock_expires_at", "expiry_at", "expiry_ttl_seconds", "original_expiry_ttl_seconds", "object_claim_token", "payload_size", "payload_is_text", "content_type", "application_properties")
@@ -511,12 +531,14 @@ class SessionDelivered(_message.Message):
     def __init__(self, lock_id: _Optional[str] = ..., payload: _Optional[str] = ..., payload_raw: _Optional[bytes] = ..., priority: _Optional[int] = ..., lock_expires_at: _Optional[float] = ..., expiry_at: _Optional[float] = ..., expiry_ttl_seconds: _Optional[int] = ..., original_expiry_ttl_seconds: _Optional[int] = ..., object_claim_token: _Optional[str] = ..., payload_size: _Optional[int] = ..., payload_is_text: _Optional[bool] = ..., content_type: _Optional[str] = ..., application_properties: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class SessionError(_message.Message):
-    __slots__ = ("error_code", "message")
+    __slots__ = ("error_code", "message", "lock_id")
     ERROR_CODE_FIELD_NUMBER: _ClassVar[int]
     MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    LOCK_ID_FIELD_NUMBER: _ClassVar[int]
     error_code: str
     message: str
-    def __init__(self, error_code: _Optional[str] = ..., message: _Optional[str] = ...) -> None: ...
+    lock_id: str
+    def __init__(self, error_code: _Optional[str] = ..., message: _Optional[str] = ..., lock_id: _Optional[str] = ...) -> None: ...
 
 class SessionLost(_message.Message):
     __slots__ = ("message",)
