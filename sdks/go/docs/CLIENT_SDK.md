@@ -295,7 +295,7 @@ defer stream.Close()
 for {
     delivery, err := stream.Receive()
     if errors.Is(err, io.EOF) {
-        break // the session drained
+        break // the session drained, or the server is shutting down: see below
     }
     if err != nil {
         return err // e.g. CodeNoSessionsAvailable, CodeSessionLocked, CodeSessionLost
@@ -305,7 +305,9 @@ for {
 }
 ```
 
-Call `Receive` from one goroutine; `Ack`/`DeadLetter`/`Nack` may be called from any. `Close()` half-closes the stream: the server applies every settlement already sent and then releases the session (keep calling `Receive` until it returns an error to wait for that). If the server hasn't ended the stream 5 s after `Close`, the client cancels it. Settling after `Close` returns `ErrSessionStreamClosed`. Cancelling `ctx` ends the stream immediately, dropping settlements the server hasn't read yet.
+Call `Receive` from one goroutine; `Ack`/`DeadLetter`/`Nack` may be called from any. `Close()` half-closes the stream: the server applies every settlement already sent and then releases the session (keep calling `Receive` until it returns an error to wait for that). If the server hasn't ended the stream 5 s after `Close`, the client cancels it. Settling after `Close` returns `ErrSessionStreamClosed`. Cancelling `ctx` ends the stream immediately, dropping settlements the server hasn't read yet, and leaves the session claimed until its lease runs out.
+
+If the stream breaks, or its server shuts down (`io.EOF` with `stream.Drained()` false), the session stays yours until its lease runs out. Resuming it is up to you: keep the session id and token from `OnAssigned`, and open another stream with them in `SessionID` and `ResumeToken`, and the deliveries you still hold in `HeldDeliveries`. `SessionQueueConsumer` does this for you.
 
 ## Sessions: managed consume loop (`SessionQueueConsumer`)
 
@@ -333,14 +335,18 @@ err = consumer.Stop(context.Background())
 | --- | --- | --- |
 | `MaxConcurrentSessions` | 4 | One stream per slot |
 | `TargetSessionID` | any session | Sticky routing; requires `MaxConcurrentSessions: 1` (`NewSessionQueueConsumer` returns an error otherwise) |
-| `LeaseDuration` | 30 s | |
+| `LeaseDuration` | 30 s | Also how long the slot has to reconnect after a break, and how long a session waits for another consumer after a crash. At most 300 s |
 | `PrefetchCount` | 1 | Session order holds only at 1 when messages are nacked |
 | `SessionIdleTimeout` | the lease duration | How long a session may sit empty before the slot moves on |
 | `MinBackoff` / `MaxBackoff` | 1 s / 60 s | After a failed claim; doubles per miss, resets on a successful claim |
 | `OnHandlerError` | `DeadLetterMessage` | Or `NackMessage`, `AbandonSession`, `DeadLetterAndAbandonSession` (the other SDKs' `Both`) |
 | `DrainTimeout` | 30 s | How long `Stop` waits for in-flight handlers |
 
-`Stop(ctx)` stops claiming sessions, lets in-flight handlers finish and settle, then closes the streams, which releases their sessions; prefetched messages not yet handled return with their session. If handlers are still running after `DrainTimeout`, their context is cancelled and `Stop` returns `context.DeadlineExceeded`. Cancelling the context passed to `Start` stops the consumer the same way, and `Done()` is closed once it has fully stopped. The handler's context keeps `Start`'s context values but is cancelled only by that drain timeout, or when the session is lost: `msg.LockLostReason()` is then `SESSION_LOST`, its message isn't settled, `OnHandlerError` doesn't apply, and prefetched messages are dropped.
+`Stop(ctx)` stops claiming sessions, lets in-flight handlers finish and settle, then closes the streams, which releases their sessions; prefetched messages not yet handled return to the session at once, without counting as deliveries. If handlers are still running after `DrainTimeout`, their context is cancelled and `Stop` returns `context.DeadlineExceeded`. Cancelling the context passed to `Start` stops the consumer the same way, and `Done()` is closed once it has fully stopped. The handler's context keeps `Start`'s context values but is cancelled only by that drain timeout, or when the session is lost.
+
+If the stream breaks, or its gateway shuts down in a rollout, the running handler carries on. The slot resumes the session on another stream, usually within half a second, and settles the message there; no other consumer gets the session in between. The slot has `LeaseDuration` to reconnect. Raising it also makes a session wait longer for another consumer after this one crashes.
+
+If the session is lost, the running handler's context is cancelled and `msg.LockLostReason()` says why: `SESSION_LOST` if its lease ran out or was taken, or `STREAM_LOST` if the slot couldn't reconnect within `LeaseDuration`. The message isn't settled and `OnHandlerError` doesn't apply; prefetched messages are dropped, and the slot claims another session.
 
 ### Why one shared client
 
