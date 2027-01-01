@@ -157,16 +157,35 @@ kubectl -n daprmq-throughput exec -it throughput-ledger-0 -- psql -U postgres le
 #   SELECT at, kind, pod, delivery FROM events WHERE run_id = 'tp-...' AND message_id = '...' ORDER BY at;
 ```
 
-## Failover
+## Chaos
 
-`failover.sh` runs a session drain and, once claims start flowing and `--kill-after` seconds after that (default 30), deletes the worker pod
-hosting the queue's SessionCoordinatorActor: the worker logging its claims. It passes only if run.sh's checks
-pass afterwards: every message handled, in order. Other options go to run.sh:
+`chaos.py` breaks DaprMQ while it drains a backlog. It starts a [ledger](#ledger) run with a fixed number of consumers,
+waits until messages are being handled, then injects faults one at a time, letting each recover before the next:
 
 ```bash
-tools/k8s-throughput/failover.sh --context kind-daprmq-e2e --kill-after 60 \
-  --replicas 10 --messages 100000 --sessions 10000 --fast-scale-up
+tools/k8s-throughput/chaos.py --context kind-daprmq-e2e --profile crash                        # a queue
+tools/k8s-throughput/chaos.py --context kind-daprmq-e2e --profile crash --workload sessions
+tools/k8s-throughput/chaos.py --context kind-daprmq-e2e --profile crash --seed 1234 --dry-run  # only print the schedule
 ```
+
+| Profile | Faults |
+|---|---|
+| `rollout` | Rolling restarts of the workers and of the gateways; a worker, a gateway and a consumer deleted |
+| `crash` | SIGKILL of a worker, a worker's sidecar, a gateway and a consumer. Needs a kind cluster |
+| `infra` | DaprMQ's Postgres, Dapr placement and a Dapr scheduler deleted |
+| `failover` | The worker hosting the queue's `SessionCoordinatorActor` deleted. Sessions only |
+
+- **It restarts parts of the DaprMQ release and the Dapr control plane,** so only point it at a test cluster.
+  `--context` is required for that reason.
+- **The seed** fixes the order, timing and choice of faults. It is printed with the command that replays them. What the
+  system was doing at that moment still varies.
+- **The backlog** is sized to outlast the faults. Options it doesn't know go to `run.sh`, so `--messages` and the rest
+  can be overridden.
+- **Exit code:** 0 if the ledger's checks pass, 1 if one fails, and 3 if the run is inconclusive because it ended before
+  every fault or something didn't recover. Unless it's 0, the run's events and faults are saved as CSV in `<out>/chaos/`.
+
+It ends with a line per fault: how long until as many pods were ready as before, and the longest stall around it. That
+is the ledger's `fault_effects` view.
 
 ## In CI
 
@@ -179,8 +198,8 @@ The [Performance (extreme)](../../.github/workflows/perf-extreme.yml) workflow r
 - writes each table to the job summary
 - uploads the records as `perf-sdk-dotnet-k8s`, which the publish job merges into the perf-results branch
 
-Its `k8s-failover` job runs `failover.sh` on a cluster of its own, at r10 with 10,000 sessions, and publishes
-nothing; turn it off with `k8s_failover`.
+Its `k8s-chaos` jobs run each profile of `chaos.py` on a cluster of its own, for a queue and then sessions, with a new
+seed every night. They publish nothing. Turn them off with `k8s_chaos`, or replay a night with `chaos_seed`.
 
 A standard runner has 4 vCPUs shared by every pod, so the larger replica counts can measure the runner as much
 as DaprMQ. Use the workflow's `runner` input for a larger one.

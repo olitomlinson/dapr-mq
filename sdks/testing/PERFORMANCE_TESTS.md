@@ -153,6 +153,8 @@ introduced ([proposals/done/continuous-receive.md](../../proposals/done/continuo
 consumer replicas inside a Kubernetes cluster against one queue. Its records go to `sdk-dotnet-k8s/`, and its key
 includes the replica count. These profiles aren't in `profiles.json` or any suite, since no SDK harness runs them.
 The extreme workflow's `k8s-throughput` job runs them on kind.
+Its [chaos runs](../../tools/k8s-throughput/README.md#chaos) inject faults during the same drains. They check correctness, and their
+results never join these records.
 
 ## Result format
 
