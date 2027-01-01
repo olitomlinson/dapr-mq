@@ -28,7 +28,7 @@ jobs:
   # Decides what to run from the changed paths:
   #   server/**                      -> build image, server integration tests, ALL SDK suites
   #   sdks/<sdk>/**                  -> build image (cached), only that SDK's suite
-  #   sdks/testing/** or this file   -> everything (shared harness changed)
+  #   sdks/testing/** or this file   -> everything (shared harness changed; its *.md files don't count)
   #   workflow_dispatch / nightly    -> everything
   changes:
     name: Detect changes
@@ -64,7 +64,7 @@ jobs:
             go:
               - 'sdks/go/**'
             shared:
-              - 'sdks/testing/**'
+              - 'sdks/testing/**/!(*.md)'
               - '.github/workflows/sdk-integration-tests.yml'
 
       - name: Decide

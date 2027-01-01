@@ -53,7 +53,7 @@ env:
 
 jobs:
   # Which SDKs to run, from the changed paths (same rules as sdk-integration-tests.yml):
-  #   server/** or sdks/testing/** or this file -> every SDK; sdks/<sdk>/** -> that SDK.
+  #   server/** or sdks/testing/** (except *.md) or this file -> every SDK; sdks/<sdk>/** -> that SDK.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
@@ -73,7 +73,7 @@ jobs:
           filters: |
             all:
               - 'server/**'
-              - 'sdks/testing/**'
+              - 'sdks/testing/**/!(*.md)'
               - '.github/workflows/perf.yml'
             dotnet:
               - 'sdks/dotnet/**'
