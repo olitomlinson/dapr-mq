@@ -1,4 +1,12 @@
 import { deliveredPayload, type DeliveredPayload } from "./payload.js";
+import {
+  BREAK_NOTICED_WITHIN_MS,
+  MAX_BACKOFF_HOLDING_LOCKS_MS,
+  MAX_LOCK_TTL_MS,
+  MAX_RECONNECT_JITTER_MS,
+  sleep,
+  STREAM_WORKED_AFTER_MS,
+} from "./reconnect.js";
 import type { ApplicationProperties, ConsumeOptions, HeldLock, MessageExpiry, QueueDelivery } from "./types.js";
 
 /** nack returns the message to its original position for redelivery (+1 delivery count). */
@@ -64,36 +72,6 @@ export interface QueueMessageContext extends MessageExpiry, DeliveredPayload, Ap
 export interface QueueCapableClient {
   consume(queueId: string, options: ConsumeOptions): AsyncIterable<QueueDelivery>;
 }
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const abort = () => {
-      clearTimeout(timer);
-      reject(new DOMException("Aborted", "AbortError"));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", abort);
-      resolve();
-    }, ms);
-    if (signal.aborted) {
-      abort();
-    } else {
-      signal.addEventListener("abort", abort, { once: true });
-    }
-  });
-}
-
-/**
- * How long a dead connection can go unnoticed, with margin: two 10-second keepalive waits. Anything
- * written before that was received.
- */
-const BREAK_NOTICED_WITHIN_MS = 30_000;
-const STREAM_WORKED_AFTER_MS = 10_000;
-const MAX_RECONNECT_JITTER_MS = 500;
-/** Held locks are running out, with as little as 10 seconds left when the stream breaks. */
-const MAX_BACKOFF_HOLDING_LOCKS_MS = 5_000;
-/** The server's limit. */
-const MAX_LOCK_TTL_MS = 300_000;
 
 /** One message, from its delivery until it is settled or its lock is lost. It outlives the stream that delivered it. */
 interface Consumed {
