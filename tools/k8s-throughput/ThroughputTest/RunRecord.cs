@@ -25,6 +25,12 @@ public sealed record RunMeasurements(
     /// <summary>Sessions only: messages a consumer handled after a later message of their session.</summary>
     public int FifoViolations { get; init; }
 
+    /// <summary>
+    /// With a ledger: its account of every message, used instead of the consumers' own counts, which a
+    /// duplicate can balance out and a killed consumer takes with it.
+    /// </summary>
+    public LedgerSummary? Ledger { get; init; }
+
     /// <summary>Sessions only: when the scaler's count of sessions with work first read 0.</summary>
     public double? ScalerDrainSeconds { get; init; }
 }
@@ -53,8 +59,10 @@ public static class RunRecord
               + $"/lease{s.LeaseSeconds}s/idle{s.SessionIdleTimeoutSeconds}s/replicas{s.Replicas}"
               + (s.SessionLengthJitterPercent > 0 ? $"+len{s.SessionLengthJitterPercent}" : "")
               + (s.PublishJitterSeconds > 0 ? $"+pubjitter{s.PublishJitterSeconds}s" : "")
-            : $"k8s-queue:{s.Messages}@{s.ItemDelayMs}ms/active{s.Window}/handlers{s.Handlers}/replicas{s.Replicas}")
-        + (s.ScalingMode == "fixed" ? "+fixed" : s.FastScaleUp ? "+fastscale" : "");
+            : $"k8s-queue:{s.Messages}@{s.ItemDelayMs}ms/active{s.Window}/handlers{s.Handlers}/replicas{s.Replicas}"
+              + (s.PublishSeconds > 0 ? $"+pub{s.PublishSeconds}s" : ""))
+        + (s.ScalingMode == "fixed" ? "+fixed" : s.FastScaleUp ? "+fastscale" : "")
+        + (s.Ledger ? "+ledger" : "");
 
     public static JsonObject Build(Settings s, RunMeasurements m, DateTimeOffset timestamp) =>
         IsSessions(s) ? BuildSessions(s, m, timestamp) : BuildQueue(s, m, timestamp);
@@ -64,13 +72,14 @@ public static class RunRecord
         var concurrency = s.Replicas * Math.Min(s.Handlers, s.Window);
         // The handler work spread over every handler that can run at once, but never less than one handler.
         double? ideal = s.ItemDelayMs > 0 ? Math.Max(s.Messages * s.ItemDelayMs / 1000.0 / concurrency, s.ItemDelayMs / 1000.0) : null;
-        var missing = Math.Max(0, s.Messages - m.MessagesHandled - (long)m.DeadLettered);
+        var missing = m.Ledger?.Missing ?? Math.Max(0, s.Messages - m.MessagesHandled - (long)m.DeadLettered);
 
         var failures = new List<string>();
         if (!m.Drained)
         {
             failures.Add("the queue did not drain");
         }
+        AddNeverAccepted(s, m, failures);
         if (missing > 0)
         {
             failures.Add($"{missing} messages missing");
@@ -79,12 +88,14 @@ public static class RunRecord
         {
             failures.Add($"{m.DeadLettered:0} messages dead-lettered");
         }
+        AddStall(s, m, failures);
 
         var parameters = new JsonObject
         {
             ["messages"] = s.Messages, ["settleMs"] = s.ItemDelayMs, ["maxActiveMessages"] = s.Window,
             ["maxConcurrentHandlers"] = s.Handlers, ["replicas"] = s.Replicas, ["scaling"] = s.ScalingMode,
-            ["fastScaleUp"] = s.FastScaleUp, ["lockTtlSeconds"] = s.LockTtlSeconds, ["publishers"] = s.Publishers
+            ["fastScaleUp"] = s.FastScaleUp, ["lockTtlSeconds"] = s.LockTtlSeconds, ["publishers"] = s.Publishers,
+            ["publishSeconds"] = s.PublishSeconds
         };
         var metrics = Headlines(m, ideal, s.Messages);
         metrics["missing"] = missing;
@@ -110,21 +121,24 @@ public static class RunRecord
     private static JsonObject BuildSessions(Settings s, RunMeasurements m, DateTimeOffset timestamp)
     {
         var ideal = SessionPlan.IdealSeconds(s, SessionPlan.Build(s));
-        var missing = Math.Max(0, s.Messages - m.MessagesHandled);
+        var missing = m.Ledger?.Missing ?? Math.Max(0, s.Messages - m.MessagesHandled);
+        var fifoViolations = m.Ledger?.OrderViolations ?? m.FifoViolations;
 
         var failures = new List<string>();
         if (!m.Drained)
         {
             failures.Add("the sessions did not drain");
         }
+        AddNeverAccepted(s, m, failures);
         if (missing > 0)
         {
             failures.Add($"{missing} messages missing");
         }
-        if (m.FifoViolations > 0)
+        if (fifoViolations > 0)
         {
-            failures.Add($"{m.FifoViolations} FIFO violations");
+            failures.Add($"{fifoViolations} FIFO violations");
         }
+        AddStall(s, m, failures);
 
         var parameters = new JsonObject
         {
@@ -137,7 +151,11 @@ public static class RunRecord
         };
         var metrics = Headlines(m, ideal, s.Messages);
         metrics["missing"] = missing;
-        metrics["fifoViolations"] = m.FifoViolations;
+        metrics["fifoViolations"] = fifoViolations;
+        if (m.Ledger != null)
+        {
+            metrics["sessionOverlaps"] = m.Ledger.SessionOverlaps;
+        }
         metrics["peakDepth"] = m.PeakDepth;
         metrics["scalerDrainSeconds"] = m.ScalerDrainSeconds;
 
@@ -150,18 +168,45 @@ public static class RunRecord
             m.Timeline.BucketMs, failures);
     }
 
-    private static JsonObject Headlines(RunMeasurements m, double? ideal, int messages) => new()
+    private static void AddNeverAccepted(Settings s, RunMeasurements m, List<string> failures)
+    {
+        if (m.Ledger is { } ledger && ledger.Accepted < s.Messages)
+        {
+            failures.Add($"{s.Messages - ledger.Accepted} messages never accepted");
+        }
+    }
+
+    private static void AddStall(Settings s, RunMeasurements m, List<string> failures)
+    {
+        if (m.Ledger is { } ledger && ledger.LongestStallSeconds > s.MaxStallSeconds)
+        {
+            failures.Add($"no message completed for {ledger.LongestStallSeconds:0}s (limit {s.MaxStallSeconds}s)");
+        }
+    }
+
+    private static JsonObject Headlines(RunMeasurements m, double? ideal, int messages)
+    {
+        var handled = m.Ledger?.Completions ?? m.MessagesHandled;
+        var metrics = Headlines(m, ideal, messages, handled);
+        if (m.Ledger != null)
+        {
+            metrics["longestStallSeconds"] = m.Ledger.LongestStallSeconds;
+        }
+        return metrics;
+    }
+
+    private static JsonObject Headlines(RunMeasurements m, double? ideal, int messages, long handled) => new()
     {
         ["seedSeconds"] = m.PublishSeconds,
         ["wallClockSeconds"] = m.WallClockSeconds,
-        ["messagesPerSecond"] = m.WallClockSeconds > 0 ? m.MessagesHandled / m.WallClockSeconds : null,
+        ["messagesPerSecond"] = m.WallClockSeconds > 0 ? handled / m.WallClockSeconds : null,
         ["idealSeconds"] = ideal,
         ["efficiency"] = ideal != null && m.WallClockSeconds > 0 ? ideal / m.WallClockSeconds : null,
         ["timeToFirstMessageSeconds"] = m.TimeToFirstMessageSeconds,
         ["peakConcurrentHandlers"] = m.PeakConcurrentHandlers,
         ["deliveryLatencyMs"] = JsonSerializer.SerializeToNode(m.DeliveryLatencyMs, JsonSerializerOptions.Web),
-        ["messagesHandled"] = m.MessagesHandled,
-        ["duplicates"] = Math.Max(0, m.MessagesHandled - messages),
+        ["messagesHandled"] = handled,
+        ["duplicates"] = m.Ledger?.Duplicates ?? Math.Max(0, handled - messages),
     };
 
     private static JsonObject Envelope(Settings s, DateTimeOffset timestamp, string id, string name, JsonObject parameters,

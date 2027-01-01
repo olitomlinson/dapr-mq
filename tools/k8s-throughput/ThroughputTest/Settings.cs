@@ -61,6 +61,20 @@ public sealed record Settings
     /// <summary>Each session is published at a random time in the first this-many seconds. 0 publishes them all at once.</summary>
     public int PublishJitterSeconds { get; init; }
 
+    /// <summary>queue: publishing is spread evenly over this many seconds. 0 publishes as fast as it can.</summary>
+    public int PublishSeconds { get; init; }
+
+    /// <summary>
+    /// The ledger's Postgres (see Ledger.cs). Empty, the default, runs without one, as performance runs do:
+    /// recording every message costs time.
+    /// </summary>
+    public string LedgerConnectionString { get; init; } = "";
+    public bool Ledger => LedgerConnectionString.Length > 0;
+    /// <summary>With a ledger: the longest the run may go without completing a message while some remain.</summary>
+    public int MaxStallSeconds { get; init; } = 180;
+    /// <summary>Ack every Nth message without handling or recording it, to prove that a loss fails the run. 0 is off.</summary>
+    public int LedgerDropEvery { get; init; }
+
     /// <summary>Most consumer replicas (keda), or exactly this many (fixed).</summary>
     public int Replicas { get; init; } = 20;
     public string ScalingMode { get; init; } = "keda";
@@ -150,6 +164,10 @@ public sealed record Settings
             SessionIdleTimeoutSeconds = Int("SESSION_IDLE_TIMEOUT_SECONDS", defaults.SessionIdleTimeoutSeconds, 0),
             SessionLengthJitterPercent = lengthJitter,
             PublishJitterSeconds = Int("PUBLISH_JITTER_SECONDS", 0, 0),
+            PublishSeconds = Int("PUBLISH_SECONDS", 0, 0),
+            LedgerConnectionString = Text("LEDGER_CONNECTION_STRING", ""),
+            MaxStallSeconds = Int("MAX_STALL_SECONDS", defaults.MaxStallSeconds, 1),
+            LedgerDropEvery = Int("LEDGER_DROP_EVERY", 0, 0),
             Replicas = Int("REPLICAS", defaults.Replicas, 1),
             ScalingMode = Text("SCALING_MODE", defaults.ScalingMode),
             FastScaleUp = env.TryGetValue("FAST_SCALE_UP", out var fast) && fast == "true",

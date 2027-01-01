@@ -122,7 +122,7 @@ public class SessionRunRecordTests
         // 100,000 x 200ms over 20 replicas x 10 sessions = 100s, and no session's own 100 x 200ms is longer.
         Assert.Equal(100, metrics["idealSeconds"]!.GetValue<double>(), 3);
         Assert.Equal(0.4, metrics["efficiency"]!.GetValue<double>(), 3);
-        Assert.Equal(0, metrics["fifoViolations"]!.GetValue<int>());
+        Assert.Equal(0, metrics["fifoViolations"]!.GetValue<long>());
         Assert.Equal(1000, metrics["peakDepth"]!.GetValue<double>());
         Assert.Equal(285, metrics["scalerDrainSeconds"]!.GetValue<double>());
     }

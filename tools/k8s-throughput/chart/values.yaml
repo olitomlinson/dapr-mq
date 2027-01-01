@@ -28,6 +28,8 @@ run:
   publishers: 10
   publishBatch: 100
   timeoutSeconds: 1800
+  # Spread a queue run's publishing evenly over this many seconds (0: as fast as it can).
+  publishSeconds: 0
   # For the result record (sdks/testing/perf/result.schema.json); run.sh fills these in.
   envLabel: local
   gatewayReplicas: 1
@@ -35,6 +37,15 @@ run:
   gitSha: ""
   gitBranch: ""
   gitDirty: "false"
+
+# Record every message published and handled in a Postgres of its own, and check the run from that
+# (run.sh --ledger installs it and sets this). Empty: no ledger, as for performance runs.
+ledger:
+  connectionString: ""
+  # The longest the run may go without completing a message while some remain.
+  maxStallSeconds: 180
+  # Ack every Nth message without handling it, to prove that a loss fails the run.
+  dropEvery: 0
 
 # The competing consumers (QueueConsumer).
 consumer:

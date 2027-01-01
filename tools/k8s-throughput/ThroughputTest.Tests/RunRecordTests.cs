@@ -103,4 +103,70 @@ public class RunRecordTests
     {
         Assert.True(Build(TwentyReplicas(), Drained())["checks"]!["passed"]!.GetValue<bool>());
     }
+
+    private static Settings WithLedger(string workload = "queue") => Settings.Parse(new Dictionary<string, string>
+    {
+        ["QUEUE_ID"] = "tp-1", ["WORKLOAD"] = workload, ["LEDGER_CONNECTION_STRING"] = "Host=ledger", ["MAX_STALL_SECONDS"] = "180"
+    });
+
+    private static LedgerSummary Clean => new()
+    {
+        Accepted = 100_000, Completions = 100_000, LongestStallSeconds = 12.5
+    };
+
+    private static string[] Failures(JsonObject run) =>
+        run["checks"]!["failures"]!.AsArray().Select(f => f!.GetValue<string>()).ToArray();
+
+    [Theory]
+    [InlineData("queue")]
+    [InlineData("sessions")]
+    public void WithALedger_ADuplicateDoesNotHideALostMessage(string workload)
+    {
+        // 100,000 handled of 100,000: counting alone calls this clean.
+        var run = Build(WithLedger(workload), Drained() with { Ledger = Clean with { Missing = 1, Duplicates = 1 } });
+
+        Assert.Equal(["1 messages missing"], Failures(run));
+        Assert.Equal(1, run["metrics"]!["missing"]!.GetValue<long>());
+        Assert.Equal(1, run["metrics"]!["duplicates"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public void WithALedger_TheConsumersOwnCountsAreNotUsed()
+    {
+        // A killed consumer's last report is stale, and its order check never saw the other consumers.
+        var run = Build(WithLedger("sessions"), Drained(handled: 99_000) with { FifoViolations = 3, Ledger = Clean });
+
+        Assert.Empty(Failures(run));
+        Assert.Equal(100_000, run["metrics"]!["messagesHandled"]!.GetValue<long>());
+        Assert.Equal(0, run["metrics"]!["fifoViolations"]!.GetValue<long>());
+        Assert.Equal(12.5, run["metrics"]!["longestStallSeconds"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public void WithALedger_DuplicatesAndOverlapsAreReported_ButDoNotFail()
+    {
+        var run = Build(WithLedger("sessions"), Drained() with { Ledger = Clean with { Duplicates = 7, SessionOverlaps = 2 } });
+
+        Assert.Empty(Failures(run));
+        Assert.Equal(7, run["metrics"]!["duplicates"]!.GetValue<long>());
+        Assert.Equal(2, run["metrics"]!["sessionOverlaps"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public void WithALedger_FailsOnDisorder_AStall_AndMessagesNeverAccepted()
+    {
+        var run = Build(WithLedger("sessions"), Drained() with
+        {
+            Ledger = Clean with { Accepted = 99_990, OrderViolations = 4, LongestStallSeconds = 200.4 }
+        });
+
+        Assert.Equal(["10 messages never accepted", "4 FIFO violations", "no message completed for 200s (limit 180s)"], Failures(run));
+    }
+
+    [Fact]
+    public void Key_NamesTheLedgerAndAPacedPublish()
+    {
+        Assert.Equal("k8s-queue:100000@200ms/active40/handlers10/replicas20+pub60s+ledger",
+            RunRecord.Key(WithLedger() with { PublishSeconds = 60 }));
+    }
 }
