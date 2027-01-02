@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 2,
+  "runId": "20270102T090322Z_dotnet_ci-k8s-ubuntu-latest_k8s-session-drain-10per-r20",
+  "timestampUtc": "2027-01-02T09:03:22.1508560+00:00",
+  "sdk": {
+    "name": "dotnet",
+    "version": "0.0.0-alpha.0",
+    "runtime": ".NET 10.0.16"
+  },
+  "environment": {
+    "label": "ci-k8s-ubuntu-latest",
+    "gitSha": "72ac8d84efe841d2dfca112acd34c01d47611768",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Ubuntu 24.04.5 LTS",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "loadBalancer": true,
+    "server": "kubernetes kind-daprmq"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-04",
+    "name": "session-drain",
+    "profile": "k8s-session-drain-10per-r20",
+    "key": "k8s-sessions:10000x10@200ms/10slots/prefetch1/lease30s/idle1s/replicas20+fastscale",
+    "params": {
+      "sessions": 10000,
+      "messagesPerSession": 10,
+      "settleMs": 200,
+      "maxConcurrentSessions": 10,
+      "prefetchCount": 1,
+      "leaseSeconds": 30,
+      "sessionIdleTimeoutSeconds": 1,
+      "sessionLengthJitterPercent": 0,
+      "publishJitterSeconds": 0,
+      "replicas": 20,
+      "scaling": "keda",
+      "fastScaleUp": true,
+      "publishers": 10
+    }
+  },
+  "metrics": {
+    "seedSeconds": 84.6389988,
+    "wallClockSeconds": 180.429,
+    "messagesPerSecond": 117.5309955716653,
+    "idealSeconds": 100,
+    "efficiency": 0.5542346296881322,
+    "timeToFirstMessageSeconds": 1.737,
+    "peakConcurrentHandlers": 65,
+    "deliveryLatencyMs": {
+      "count": 21233,
+      "mean": 94817.32345876702,
+      "p50": 101979.97569961406,
+      "p95": 157072,
+      "p99": 157072,
+      "max": 157072
+    },
+    "messagesHandled": 21206,
+    "duplicates": 0,
+    "missing": 78794,
+    "fifoViolations": 0,
+    "peakDepth": 1916,
+    "scalerDrainSeconds": 169.1580048,
+    "peakReplicas": 18,
+    "diagnostics": {
+      "actorCalls": {
+        "coordinator": 2691,
+        "queueActor": 64349
+      },
+      "actorCallLatencyMs": {
+        "coordinator": 8560.3,
+        "queueActor": 26.3
+      },
+      "cpuThrottledPercent": {
+        "gateway": 0.0,
+        "worker": 2.2
+      }
+    }
+  },
+  "timeline": {
+    "bucketMs": 5000,
+    "series": {
+      "messagesPerSecond": [
+        0,
+        29.6,
+        30.4,
+        62.8,
+        111.4,
+        114.8,
+        72.2,
+        76.6,
+        99,
+        76.6,
+        77.8,
+        53.4,
+        111.8,
+        103.2,
+        99.2,
+        57.6,
+        115.2,
+        150.4,
+        97.2,
+        196.8,
+        122.6,
+        156.6,
+        183.8,
+        153.6,
+        151.4,
+        99,
+        215.8,
+        125.2,
+        228.6,
+        112,
+        224.4,
+        122,
+        176.4,
+        65.2,
+        90.8,
+        196,
+        81.8
+      ],
+      "busySlots": [
+        0,
+        10,
+        0,
+        35,
+        37,
+        27,
+        4,
+        7,
+        28,
+        30,
+        18,
+        11,
+        14,
+        23,
+        20,
+        25,
+        26,
+        11,
+        44,
+        33,
+        11,
+        50,
+        19,
+        43,
+        9,
+        42,
+        36,
+        40,
+        36,
+        25,
+        30,
+        31,
+        24,
+        2,
+        65,
+        22,
+        11
+      ]
+    }
+  },
+  "checks": {
+    "passed": false,
+    "failures": [
+      "78794 messages missing"
+    ]
+  }
+}

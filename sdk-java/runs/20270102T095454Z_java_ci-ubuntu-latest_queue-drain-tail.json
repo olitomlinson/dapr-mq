@@ -1,0 +1,74 @@
+{
+  "schemaVersion" : 2,
+  "runId" : "20270102T095454Z_java_ci-ubuntu-latest_queue-drain-tail",
+  "timestampUtc" : "2027-01-02T09:54:54.379137675Z",
+  "sdk" : {
+    "name" : "java",
+    "version" : null,
+    "runtime" : "OpenJDK 64-Bit Server VM 17.0.21.1"
+  },
+  "environment" : {
+    "label" : "ci-ubuntu-latest",
+    "gitSha" : "72ac8d84efe841d2dfca112acd34c01d47611768",
+    "gitBranch" : "main",
+    "gitDirty" : false,
+    "os" : "Linux 7.0.0-1024-azure",
+    "cpuCount" : 4
+  },
+  "topology" : {
+    "apiReplicas" : 3,
+    "schedulerReplicas" : 3,
+    "loadBalancer" : true,
+    "server" : "testcontainers daprmq-api:test"
+  },
+  "scale" : "extreme",
+  "scenario" : {
+    "id" : "P-05",
+    "name" : "queue-drain",
+    "profile" : "queue-drain-tail",
+    "key" : "queue:2000@100ms/active100+tail5000ms/20",
+    "params" : {
+      "messages" : 2000,
+      "settleMs" : 100,
+      "maxActiveMessages" : 100,
+      "maxConcurrentHandlers" : 0,
+      "strictOrder" : false,
+      "publishIntervalMs" : 0,
+      "publishJitterMs" : 0,
+      "tailEvery" : 20,
+      "tailMs" : 5000
+    }
+  },
+  "metrics" : {
+    "seedSeconds" : 0.212167045,
+    "wallClockSeconds" : 11.847495033,
+    "messagesPerSecond" : 168.81205642451863,
+    "idealSeconds" : 6.9,
+    "efficiency" : 0.5824015946645893,
+    "timeToFirstMessageSeconds" : 0.047863914,
+    "peakConcurrentHandlers" : 100,
+    "deliveryLatencyMs" : {
+      "count" : 2000,
+      "mean" : 2881.43,
+      "p50" : 2041.0,
+      "p95" : 6708.0,
+      "p99" : 6950.0,
+      "max" : 6952.0
+    },
+    "messagesHandled" : 2000,
+    "duplicates" : 0,
+    "missing" : 0,
+    "orderViolations" : 207
+  },
+  "checks" : {
+    "passed" : true,
+    "failures" : [ ]
+  },
+  "timeline" : {
+    "bucketMs" : 1000,
+    "series" : {
+      "messagesPerSecond" : [ 556, 422, 173, 172, 132, 163, 333, 11, 9, 5, 9, 15 ],
+      "busyHandlers" : [ 73.725, 82.651, 77.027, 80.316, 86.59, 79.403, 79.46, 43.185, 34.108, 26.54, 19.865, 7.376 ]
+    }
+  }
+}

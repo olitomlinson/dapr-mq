@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 2,
+  "runId": "20270102T095428Z_python_ci-ubuntu-latest_queue-drain-large",
+  "timestampUtc": "2027-01-02T09:54:28.002801+00:00",
+  "sdk": {
+    "name": "python",
+    "version": "0.0.0a0",
+    "runtime": "CPython 3.12.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "72ac8d84efe841d2dfca112acd34c01d47611768",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "schedulerReplicas": 3,
+    "loadBalancer": true,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "queue-drain-large",
+    "key": "queue:50000@10ms/active500",
+    "params": {
+      "messages": 50000,
+      "settleMs": 10,
+      "maxActiveMessages": 500,
+      "maxConcurrentHandlers": 0,
+      "strictOrder": false,
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0,
+      "tailEvery": 0,
+      "tailMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 3.980926714999441,
+    "wallClockSeconds": 25.853803553000034,
+    "messagesPerSecond": 1933.9514163747901,
+    "idealSeconds": 1.0,
+    "efficiency": 0.038679028327495805,
+    "timeToFirstMessageSeconds": 0.10935996700027317,
+    "peakConcurrentHandlers": 71,
+    "deliveryLatencyMs": {
+      "count": 50000,
+      "mean": 14966.48474,
+      "p50": 14915,
+      "p95": 24813,
+      "p99": 25740,
+      "max": 25927
+    },
+    "messagesHandled": 50000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 14
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "messagesPerSecond": [
+        1762,
+        1921,
+        1957,
+        1695,
+        2038,
+        2050,
+        1934,
+        2000,
+        1988,
+        2069,
+        1881,
+        2053,
+        1943,
+        2052,
+        1500,
+        1934,
+        1873,
+        1955,
+        2130,
+        1994,
+        1998,
+        2038,
+        1688,
+        1875,
+        2024,
+        1648
+      ],
+      "busyHandlers": [
+        18.554,
+        19.769,
+        20.464,
+        17.442,
+        21.742,
+        21.297,
+        20.006,
+        20.565,
+        20.943,
+        21.385,
+        19.91,
+        21.098,
+        19.936,
+        21.187,
+        15.267,
+        20.497,
+        19.252,
+        20.481,
+        21.939,
+        21.155,
+        20.326,
+        21.798,
+        17.284,
+        19.982,
+        20.633,
+        18.076
+      ]
+    }
+  }
+}

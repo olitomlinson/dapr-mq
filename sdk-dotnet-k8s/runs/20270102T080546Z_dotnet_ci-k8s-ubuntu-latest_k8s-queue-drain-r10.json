@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 2,
+  "runId": "20270102T080546Z_dotnet_ci-k8s-ubuntu-latest_k8s-queue-drain-r10",
+  "timestampUtc": "2027-01-02T08:05:46.1047268+00:00",
+  "sdk": {
+    "name": "dotnet",
+    "version": "0.0.0-alpha.0",
+    "runtime": ".NET 10.0.16"
+  },
+  "environment": {
+    "label": "ci-k8s-ubuntu-latest",
+    "gitSha": "72ac8d84efe841d2dfca112acd34c01d47611768",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Ubuntu 24.04.5 LTS",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "loadBalancer": true,
+    "server": "kubernetes kind-daprmq"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-05",
+    "name": "queue-drain",
+    "profile": "k8s-queue-drain-r10",
+    "key": "k8s-queue:100000@200ms/active40/handlers10/replicas10+fastscale",
+    "params": {
+      "messages": 100000,
+      "settleMs": 200,
+      "maxActiveMessages": 40,
+      "maxConcurrentHandlers": 10,
+      "replicas": 10,
+      "scaling": "keda",
+      "fastScaleUp": true,
+      "lockTtlSeconds": 60,
+      "publishers": 10,
+      "publishSeconds": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 18.8685259,
+    "wallClockSeconds": 211.4036373,
+    "messagesPerSecond": 473.02875805344524,
+    "idealSeconds": 200,
+    "efficiency": 0.9460575161068905,
+    "timeToFirstMessageSeconds": 1.558,
+    "peakConcurrentHandlers": 100,
+    "deliveryLatencyMs": {
+      "count": 100000,
+      "mean": 103597.60668,
+      "p50": 112177.97326957548,
+      "p95": 192540,
+      "p99": 192540,
+      "max": 192540
+    },
+    "messagesHandled": 100000,
+    "duplicates": 0,
+    "missing": 0,
+    "orderViolations": 0,
+    "deadLettered": 0,
+    "peakDepth": 95837,
+    "peakReplicas": 10,
+    "diagnostics": {
+      "actorCalls": {
+        "coordinator": 0,
+        "queueActor": 48040
+      },
+      "actorCallLatencyMs": {
+        "coordinator": null,
+        "queueActor": 27.1
+      },
+      "cpuThrottledPercent": {
+        "gateway": 0.0,
+        "worker": 3.0
+      }
+    }
+  },
+  "timeline": {
+    "bucketMs": 5000,
+    "series": {
+      "messagesPerSecond": [
+        0,
+        46,
+        348,
+        438,
+        450,
+        496,
+        500.4,
+        403.6,
+        500.4,
+        500,
+        452,
+        450,
+        500,
+        510.4,
+        500.2,
+        502.8,
+        500,
+        500,
+        400,
+        500.8,
+        500,
+        501.4,
+        499.8,
+        500.2,
+        499.8,
+        501.6,
+        502.2,
+        499.6,
+        499.6,
+        500,
+        500,
+        500,
+        500.6,
+        500,
+        500.2,
+        499.8,
+        500.4,
+        499.6,
+        497.4,
+        498,
+        500,
+        500,
+        454
+      ],
+      "busyHandlers": [
+        0,
+        10,
+        81,
+        90,
+        90,
+        90,
+        98,
+        80,
+        100,
+        100,
+        90,
+        90,
+        97,
+        100,
+        100,
+        100,
+        100,
+        100,
+        80,
+        100,
+        100,
+        100,
+        100,
+        99,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        85,
+        100,
+        100,
+        100,
+        100,
+        80
+      ]
+    }
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  }
+}

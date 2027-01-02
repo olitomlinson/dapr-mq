@@ -1,0 +1,175 @@
+{
+  "schemaVersion": 2,
+  "runId": "20270102T095222Z_dotnet_ci-ubuntu-latest_wide-drain",
+  "timestampUtc": "2027-01-02T09:52:22.5094881\u002B00:00",
+  "sdk": {
+    "name": "dotnet",
+    "version": "0.0.0-alpha.0",
+    "runtime": ".NET 10.0.16"
+  },
+  "environment": {
+    "label": "ci-ubuntu-latest",
+    "gitSha": "72ac8d84efe841d2dfca112acd34c01d47611768",
+    "gitBranch": "main",
+    "gitDirty": false,
+    "os": "Ubuntu 26.04.1 LTS",
+    "cpuCount": 4
+  },
+  "topology": {
+    "apiReplicas": 3,
+    "schedulerReplicas": 3,
+    "loadBalancer": true,
+    "server": "testcontainers daprmq-api:test"
+  },
+  "scale": "extreme",
+  "scenario": {
+    "id": "P-04",
+    "name": "session-drain",
+    "profile": "wide-drain",
+    "key": "2000x10@50ms/200slots\u002Bidle1s",
+    "params": {
+      "sessions": 2000,
+      "messagesPerSession": 10,
+      "settleMs": 50,
+      "maxConcurrentSessions": 200,
+      "prefetchCount": 10,
+      "leaseSeconds": 30,
+      "sessionIdleTimeoutSeconds": 1,
+      "publishMode": "before",
+      "publishIntervalMs": 0,
+      "publishJitterMs": 0
+    }
+  },
+  "metrics": {
+    "seedSeconds": 7.688329,
+    "wallClockSeconds": 49.409168,
+    "idealSeconds": 5,
+    "efficiency": 0.10119579427040747,
+    "timeToFirstMessageSeconds": 0.1081551,
+    "tailSeconds": 0.5051224000000002,
+    "peak": {
+      "startSeconds": 0.1081551,
+      "endSeconds": 48.904045599999996,
+      "capacitySlotSeconds": 9759.1781,
+      "handlingSeconds": 999.1328573999998,
+      "claimSeconds": 7366.955940500002,
+      "inSessionWaitSeconds": 3.5540951000004464,
+      "drainWaitSeconds": 1389.5099940000007,
+      "betweenStreamsSeconds": 0.025213000010699035,
+      "idleSlotSeconds": 8760.0452426,
+      "utilization": 0.10237879124267646
+    },
+    "overall": {
+      "startSeconds": 0,
+      "endSeconds": 49.409168,
+      "capacitySlotSeconds": 9881.8336,
+      "handlingSeconds": 1005.1668931000003,
+      "claimSeconds": 7451.7485671,
+      "inSessionWaitSeconds": 3.5787724000003944,
+      "drainWaitSeconds": 1403.6835970999998,
+      "betweenStreamsSeconds": 17.65577030002512,
+      "idleSlotSeconds": 8876.6667069,
+      "utilization": 0.10171866212157228
+    },
+    "claimLatencyMs": {
+      "count": 2000,
+      "mean": 3590.189141799999,
+      "p50": 3505.9125999999997,
+      "p95": 5231.478999999999,
+      "p99": 5486.058499999999,
+      "max": 5671.2641
+    },
+    "drainWaitMs": {
+      "count": 2000,
+      "mean": 710.4391995499997,
+      "p50": 711.390800000001,
+      "p95": 1123.8624999999993,
+      "p99": 1134.2553999999946,
+      "max": 1251.1998000000021
+    },
+    "interMessageGapMs": {
+      "count": 18000,
+      "mean": 0.19253329444445427,
+      "p50": 0.10429999999905704,
+      "p95": 0.5301999999937834,
+      "p99": 0.99029999999766,
+      "max": 43.28439999999682
+    },
+    "deliveryLatencyMs": {
+      "count": 20000,
+      "mean": 28073.6654,
+      "p50": 26607,
+      "p95": 47657,
+      "p99": 48871,
+      "max": 49385
+    },
+    "streams": 2163,
+    "failedClaims": 163,
+    "sessionsClaimedMoreThanOnce": 0,
+    "messagesHandled": 20000,
+    "duplicates": 0,
+    "missing": 0,
+    "fifoViolations": 0
+  },
+  "checks": {
+    "passed": true,
+    "failures": []
+  },
+  "timeline": {
+    "bucketMs": 1000,
+    "series": {
+      "busySlots": [
+        23.826,
+        31.057,
+        26.179,
+        20.085,
+        12.022,
+        20.469,
+        21.733,
+        21.322,
+        23.564,
+        24.151,
+        24.232,
+        18.617,
+        24.429,
+        23.347,
+        21.177,
+        18.855,
+        23.406,
+        23.014,
+        23.401,
+        21.245,
+        24.183,
+        20.66,
+        16.39,
+        10.994,
+        19.588,
+        20.229,
+        15.537,
+        12.609,
+        15.334,
+        14.023,
+        19.585,
+        22.719,
+        16.635,
+        18.492,
+        20.76,
+        20.168,
+        11.661,
+        13.466,
+        11.568,
+        12.884,
+        20.491,
+        24.364,
+        24.062,
+        25.956,
+        25.049,
+        24.565,
+        22.127,
+        25.852,
+        25.17,
+        3.917
+      ]
+    }
+  }
+}
